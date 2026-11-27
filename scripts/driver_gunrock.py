@@ -9,6 +9,18 @@ __all__ = [
 
 
 class DriverGunrock(driver.Driver):
+    """
+    Gunrock v2.x ("essentials") driver.
+
+    Note: the v2.x examples use a different CLI than v1.x:
+      * graph file is passed via ``--market`` (was ``--graph-file``)
+      * runs count is ``--num_runs`` (was ``--num-runs``)
+      * ``--undirected`` / ``--graph-type`` / ``--device`` were removed
+      * only the *last* run's time is printed as ``GPU Elapsed Time : X (ms)``
+
+    Because only one time is printed per invocation, we collect samples by
+    invoking the executable repeatedly (first invocation = warm-up).
+    """
 
     def __init__(self):
         super().__init__()
@@ -18,60 +30,38 @@ class DriverGunrock(driver.Driver):
         self.pr = "pr"
         self.tc = "tc"
 
-        # type of the graph file, market (mtx) by default
-        self.type = "market"
-        # Device for evaluations
-        self.device = 0
-        # Type of graph
-        self.undirected = 0
-
-    def name(self) -> str:
+    def name(self):
         return "gunrock"
 
+    def _run(self, exe, graph, source_vertex=None, num_iterations=10):
+        """Invoke the gunrock example num_iterations+1 times and collect times."""
+        times = []
+        for _ in range(num_iterations + 1):
+            cmd = [str(self.exec_dir / exe),
+                   f"--market={graph.path()}",
+                   f"--num_runs=1"]
+            if source_vertex is not None:
+                cmd.append(f"--src={source_vertex}")
+            output = subprocess.check_output(cmd)
+            times.append(self._parse_time(output))
+        return driver.ExecutionResult(times[0], times[1:])
+
     def run_bfs(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
-        output = subprocess.check_output([str(self.exec_dir / self.bfs),
-                                          f"--src={source_vertex}",
-                                          f"--num-runs={num_iterations + 1}",
-                                          f"--undirected={self.undirected}",
-                                          f"--graph-file={graph.path()}",
-                                          f"--graph-type={self.type}",
-                                          f"--device={self.device}"])
-        return DriverGunrock._parse_output(output)
+        return self._run(self.bfs, graph, source_vertex, num_iterations)
 
     def run_sssp(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
-        output = subprocess.check_output([str(self.exec_dir / self.sssp),
-                                          f"--src={source_vertex}",
-                                          f"--num-runs={num_iterations + 1}",
-                                          f"--undirected={self.undirected}",
-                                          f"--graph-file={graph.path()}",
-                                          f"--graph-type={self.type}",
-                                          f"--device={self.device}"])
-        return DriverGunrock._parse_output(output)
+        return self._run(self.sssp, graph, source_vertex, num_iterations)
 
     def run_pr(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
-        output = subprocess.check_output([str(self.exec_dir / self.pr),
-                                          f"--num-runs={num_iterations + 1}",
-                                          f"--undirected={self.undirected}",
-                                          f"--graph-file={graph.path()}",
-                                          f"--graph-type={self.type}",
-                                          f"--device={self.device}"])
-        return DriverGunrock._parse_output(output)
+        return self._run(self.pr, graph, None, num_iterations)
 
     def run_tc(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
-        output = subprocess.check_output([str(self.exec_dir / self.sssp),
-                                          f"--num-runs={num_iterations + 1}",
-                                          f"--undirected=1",
-                                          f"--graph-file={graph.path()}",
-                                          f"--graph-type={self.type}",
-                                          f"--device={self.device}"])
-        return DriverGunrock._parse_output(output)
+        return self._run(self.tc, graph, None, num_iterations)
 
     @staticmethod
-    def _parse_output(output):
-        lines = output.decode("ASCII").replace("\r", "").split("\n")
-        runs = []
-        for line in lines:
-            if line.startswith("Run ") and not line.startswith("Run CPU"):
-                runs.append(float(line.split(" ")[3]))
-        # First one is warm-up (we add it implicitly)
-        return driver.ExecutionResult(runs[0], runs[1:])
+    def _parse_time(output):
+        for line in output.decode("ASCII").replace("\r", "").split("\n"):
+            if line.startswith("GPU Elapsed Time"):
+                # e.g. "GPU Elapsed Time : 12.34 (ms)"
+                return float(line.split(":")[1].split("(")[0].strip())
+        raise ValueError("Could not parse 'GPU Elapsed Time' from gunrock output")

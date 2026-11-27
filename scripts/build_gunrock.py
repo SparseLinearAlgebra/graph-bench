@@ -12,14 +12,27 @@ GUNROCK_TARGETS = ["bfs", "sssp", "pr", "tc"]
 def build(args):
     try:
         env = os.environ.copy()
-        env["CC"] = args.cc
-        env["CXX"] = args.cxx
-        env["CUDAHOSTCXX"] = args.cudacxx
-        print(f"Build gunrock inside {GUNROCK_PATH} directory")
-        print(f"Using env: CC={args.cc} CXX={args.cxx} CUDAHOSTCXX={args.cudacxx}")
+        if args.cc:
+            env["CC"] = args.cc
+        if args.cxx:
+            env["CXX"] = args.cxx
+        if args.cudacxx:
+            env["CUDAHOSTCXX"] = args.cudacxx
+
+        # Gunrock v2.x ("essentials") requires exactly one backend to be ON.
+        if args.backend == "nvidia":
+            backend_flags = ["-DESSENTIALS_NVIDIA_BACKEND=ON",
+                             "-DESSENTIALS_AMD_BACKEND=OFF"]
+            arch_flag = f"-DCMAKE_CUDA_ARCHITECTURES={args.arch}"
+        else:
+            backend_flags = ["-DESSENTIALS_AMD_BACKEND=ON",
+                             "-DESSENTIALS_NVIDIA_BACKEND=OFF"]
+            arch_flag = f"-DCMAKE_HIP_ARCHITECTURES={args.arch}"
+
+        print(f"Build gunrock ({args.backend} backend) inside {GUNROCK_PATH} directory")
+        print(f"Using env: CC={env.get('CC')} CXX={env.get('CXX')} CUDAHOSTCXX={env.get('CUDAHOSTCXX')}")
         subprocess.check_call(["cmake", str(GUNROCK_PATH), "-B", str(GUNROCK_BUILD),
-                               "-DCUDA_AUTODETECT_GENCODE=ON" if args.autodetect
-                               else f"-DGUNROCK_GENCODE_{args.gencode}=ON"],
+                               *backend_flags, arch_flag],
                               env=env)
         subprocess.check_call(["cmake", "--build", str(GUNROCK_BUILD)] +
                               list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS])) +
@@ -35,13 +48,14 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--j", default=4, help="Number of threads used to build")
-    parser.add_argument("--cc", default="/usr/bin/gcc-8", help="Path to CC compiler")
-    parser.add_argument("--cxx", default="/usr/bin/g++-8", help="Path to CXX compiler")
-    parser.add_argument("--cudacxx", default="/usr/bin/g++-8", help="Path to CUDAHOSTCXX compiler")
-    parser.add_argument("--autodetect", default=True, help="Autodetect target architecture")
-    parser.add_argument("--gencode", default="SM61", help="Target sm and compute architecture. Available: "
-                                                          "SM10, SM13, SM20, SM30, SM35, SM37, SM50, "
-                                                          "SM52, SM60, SM61, SM70, SM72, SM75, SM80")
+    parser.add_argument("--backend", default="nvidia", choices=["nvidia", "amd"],
+                        help="GPU backend to build for (nvidia=CUDA, amd=HIP)")
+    parser.add_argument("--arch", default="70",
+                        help="Target architecture. NVIDIA: compute cap e.g. 70 (V100), 80 (A100). "
+                             "AMD: gfx target e.g. gfx90a, gfx90c, gfx942")
+    parser.add_argument("--cc", default=None, help="Path to CC compiler")
+    parser.add_argument("--cxx", default=None, help="Path to CXX compiler")
+    parser.add_argument("--cudacxx", default=None, help="Path to CUDAHOSTCXX compiler")
     args = parser.parse_args()
     return build(args)
 
