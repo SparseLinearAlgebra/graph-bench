@@ -8,7 +8,7 @@ from typing import List, Dict, Tuple
 
 import config
 
-DEFAULT_GRB_VERSION = '9.4.5'
+DEFAULT_GRB_VERSION = '10.5.3'
 DEFAULT_CONDA_GRB_PACKAGE_HASH = {
     'macos': 'h4a89273',
     'windows': 'h0e60522',
@@ -26,7 +26,7 @@ LAGRAPH_TARGETS = [
     'sssp_demo' + config.EXECUTABLE_EXT
 ]
 SUITESPARSE_GITHUB = 'https://github.com/DrTimothyAldenDavis/GraphBLAS'
-SUITESPRSE_BRANCH = 'v9.4.5'
+SUITESPRSE_BRANCH = 'v10.5.3'
 SUITESPRSE_PATH = config.DEPS / "graphblas"
 
 
@@ -198,6 +198,7 @@ def main():
 
     parser.add_argument('--j',
                         default=4,
+                        type=int,
                         help='Number of threads used to build (set to 0 to remove this flag)',
                         dest='jobs')
     parser.add_argument('--cc',
