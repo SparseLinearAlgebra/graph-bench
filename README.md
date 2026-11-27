@@ -9,7 +9,6 @@ Benchmarks suite for performance study of various graph analysis frameworks for 
 | Name       | Brief                                                              | Platform | Technology |                                        Source Page |
 |:-----------|:-------------------------------------------------------------------|---------:|-----------:|---------------------------------------------------:|
 | Spla       | Generalized linear sparse linear algebra for multi-GPU computation |      GPU |     OpenCL | [link](https://github.com/JetBrains-Research/spla) |
-| GraphBLAST | High-performance linear algebra-based graph primitives on GPUs     |      GPU |       CUDA |      [link](https://github.com/gunrock/graphblast) |
 | Gunrock    | High-performance graph primitives on GPUs                          |      GPU |       CUDA |         [link](https://github.com/gunrock/gunrock) |
 | LaGraph    | Collection of graph algorithms for SuiteSparse:GraphBLAS libray    |      CPU |     OpenMP |       [link](https://github.com/GraphBLAS/LAGraph) |
 
@@ -67,15 +66,7 @@ Build bundled Gunrock library.
 python3 scripts/build_gunrock.py
 ```
 
-#### 2.3 GraphBLAST
-
-Build bundled GraphBLAST library.
-
-```shell
-python3 scripts/build_graphblast.py
-```
-
-#### 2.4 LaGraph
+#### 2.3 LaGraph
 
 Build bundled SuiteSparse and LaGraph libraries.
 
@@ -110,11 +101,11 @@ python3 scripts/benchmark.py
 Run particular tool for performance measurements. Use comma and no space to select multiple.
 
 ```shell
-python3 scripts/benchmark.py --tool=[all, spla, lagraph, gunrock, graphblast]
+python3 scripts/benchmark.py --tool=[all, spla, lagraph, gunrock]
 ```
 
 ```shell
-python3 scripts/benchmark.py --tool=spla,lagraph,gunrock,graphblast
+python3 scripts/benchmark.py --tool=spla,lagraph,gunrock
 ```
 
 Run particular algorithm for performance measurements. Use comma and no space to select multiple.
