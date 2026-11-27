@@ -7,9 +7,48 @@ import argparse
 GUNROCK_PATH = config.DEPS / "gunrock"
 GUNROCK_BUILD = GUNROCK_PATH / "build"
 GUNROCK_TARGETS = ["bfs", "sssp", "pr", "tc"]
+GUNROCK_PATCH = config.ROOT / "patches" / "gunrock-v2.2.0-atomic-fix.patch"
+# Marker string that indicates the atomic fix is already present in math.hxx.
+_ATOMIC_FIX_MARKER = "defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__)"
+
+
+def apply_patches():
+    """Apply the gunrock v2.2.0 atomic fix (idempotent).
+
+    gunrock v2.2.0 regressed the device-atomic guard in
+    include/gunrock/util/math.hxx from ``#ifdef __CUDA_ARCH__`` (v2.0/v2.1) to
+    ``#if __HIP_DEVICE_COMPILE__``. The latter is only defined by hipcc (AMD),
+    so the NVIDIA/NVCC build falls into a host fallback where atomic::min/max
+    do not write back to *address -- silently breaking BFS/SSSP (no edges are
+    ever traversed). The patch restores the CUDA path for both backends.
+    """
+    math_hxx = GUNROCK_PATH / "include" / "gunrock" / "util" / "math.hxx"
+    if not math_hxx.exists():
+        print(f"WARNING: {math_hxx} not found; skipping patch")
+        return 0
+    if _ATOMIC_FIX_MARKER in math_hxx.read_text():
+        print("gunrock atomic fix already applied; skipping")
+        return 0
+    if not GUNROCK_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_PATCH}")
+        return 1
+    print(f"Applying {GUNROCK_PATCH.name} to gunrock...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_PATCH)],
+        cwd=str(GUNROCK_PATH), capture_output=True, text=True)
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply gunrock patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("gunrock atomic fix applied")
+    return 0
 
 
 def build(args):
+    if apply_patches() != 0:
+        return 1
     try:
         env = os.environ.copy()
         if args.cc:
