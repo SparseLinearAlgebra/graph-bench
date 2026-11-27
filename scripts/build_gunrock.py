@@ -29,10 +29,15 @@ def build(args):
                              "-DESSENTIALS_NVIDIA_BACKEND=OFF"]
             arch_flag = f"-DCMAKE_HIP_ARCHITECTURES={args.arch}"
 
+        # Unit tests: gunrock defaults to ON for NVIDIA, OFF for AMD.
+        if args.tests:
+            backend_flags.append(
+                f"-DESSENTIALS_BUILD_TESTS={'ON' if args.tests == 'on' else 'OFF'}")
+
         print(f"Build gunrock ({args.backend} backend) inside {GUNROCK_PATH} directory")
         print(f"Using env: CC={env.get('CC')} CXX={env.get('CXX')} CUDAHOSTCXX={env.get('CUDAHOSTCXX')}")
         subprocess.check_call(["cmake", str(GUNROCK_PATH), "-B", str(GUNROCK_BUILD),
-                               *backend_flags, arch_flag],
+                               *backend_flags, arch_flag, *args.extra_cmake],
                               env=env)
         subprocess.check_call(["cmake", "--build", str(GUNROCK_BUILD)] +
                               list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS])) +
@@ -56,6 +61,11 @@ def main():
     parser.add_argument("--cc", default=None, help="Path to CC compiler")
     parser.add_argument("--cxx", default=None, help="Path to CXX compiler")
     parser.add_argument("--cudacxx", default=None, help="Path to CUDAHOSTCXX compiler")
+    parser.add_argument("--tests", default=None, choices=["on", "off"],
+                        help="Build unit tests (gunrock default: on for nvidia, off for amd)")
+    parser.add_argument("--extra-cmake", nargs="*", default=[],
+                        help="Extra cmake -D flags. NOTE: values starting with '-' "
+                             "must use the '=' form, e.g. --extra-cmake=-DFOO=bar")
     args = parser.parse_args()
     return build(args)
 
