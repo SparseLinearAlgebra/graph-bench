@@ -14,32 +14,28 @@ def plot_cpu_gpu_performance(file_path, bar_width=0.1, bar_space=0.01, group_spa
         algo = df[0][0]
         timings = df[2:]
 
-        gb = list()
         gr = list()
         sp = list()
         graphs = list()
 
         for t in timings:
             graphs.append(dataset.GRAPHS_NAMES_SHORT[t[0]])
-            lg = float(t[3])
-            gb.append(lg / float(t[1]) if t[1] != 'none' else 0)
-            gr.append(lg / float(t[2]))
-            sp.append(lg / float(t[4]))
+            lg = float(t[2])
+            gr.append(lg / float(t[1]))
+            sp.append(lg / float(t[3]))
 
-        br1 = list(map(lambda x: group_space * x, range(len(gb))))
+        br1 = list(map(lambda x: group_space * x, range(len(gr))))
         br2 = [x + bar_width + bar_space for x in br1]
-        br3 = [x + bar_width + bar_space for x in br2]
 
         plt.style.use(style)
         plt.figure(figsize=fig_size, tight_layout=True)
 
-        plt.bar(br1, gb, width=bar_width, label='GraphBLAST')
-        plt.bar(br2, gr, width=bar_width, label='Gunrock')
-        plt.bar(br3, sp, width=bar_width, label='Spla')
+        plt.bar(br1, gr, width=bar_width, label='Gunrock')
+        plt.bar(br2, sp, width=bar_width, label='Spla')
 
         plt.xlabel('Graph', fontweight='bold', fontsize=font_size)
         plt.ylabel('Speedup over LaGraph', fontweight='bold', fontsize=font_size)
-        plt.xticks(list(map(lambda x: group_space * x + bar_width + bar_space, range(len(gb)))), graphs,
+        plt.xticks(list(map(lambda x: group_space * x + bar_width + bar_space, range(len(gr)))), graphs,
                    fontsize=font_size * 0.8, rotation=20)
         plt.yscale('log')
 

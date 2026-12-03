@@ -5,3 +5,11 @@
 !/dataset/instructions.txt
 /**/*.csv
 /**/*.pdf
+/dashboard/
+# large canonical dataset archive (kept per-host, never committed)
+/dataset.zip
+# mock smoke graphs: regenerable via scripts/gen_smoke_graphs.py (SEED=42)
+/dataset-mock/
+# per-host working files for the final benchmark; the merged
+# results/runs.jsonl is the canonical committed artifact
+/results/runs_*_final.jsonl

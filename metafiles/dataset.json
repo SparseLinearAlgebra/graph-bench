@@ -467,6 +467,146 @@
         "179 2997488 0.0415125"
       ],
       "size": "41652230 41652230 2405026092"
+    },
+    {
+      "meta-info": "synthetic undirected graph (mock data for smoke bench)",
+      "link": "synthetic",
+      "source-file": "synth1k.mtx",
+      "type": "unordered",
+      "deg-avg": 4.0,
+      "deg-sd": 1.95448,
+      "deg-min": 0,
+      "deg-max": 13,
+      "deg-distribution": [
+        "0 1 0.0140000",
+        "1 2 0.0780000",
+        "2 3 0.1460000",
+        "3 4 0.1720000",
+        "4 5 0.2060000",
+        "5 6 0.1800000",
+        "6 7 0.1160000",
+        "7 8 0.0500000",
+        "8 9 0.0200000",
+        "9 10 0.0060000",
+        "10 11 0.0060000",
+        "11 12 0.0040000",
+        "13 14 0.0020000"
+      ],
+      "size": "500 500 2000"
+    },
+    {
+      "meta-info": "synthetic undirected graph (mock data for smoke bench)",
+      "link": "synthetic",
+      "source-file": "synth10k.mtx",
+      "type": "unordered",
+      "deg-avg": 20.0,
+      "deg-sd": 4.26989,
+      "deg-min": 4,
+      "deg-max": 34,
+      "deg-distribution": [
+        "3 6 0.0010000",
+        "6 9 0.0010000",
+        "9 12 0.0170000",
+        "12 15 0.0790000",
+        "15 18 0.1820000",
+        "18 21 0.2830000",
+        "21 24 0.2380000",
+        "24 27 0.1320000",
+        "27 30 0.0480000",
+        "30 33 0.0160000",
+        "33 35 0.0030000"
+      ],
+      "size": "1000 1000 20000"
+    },
+    {
+      "meta-info": "synthetic undirected graph (mock data for smoke bench)",
+      "link": "synthetic",
+      "source-file": "synth100k.mtx",
+      "type": "unordered",
+      "deg-avg": 100.0,
+      "deg-sd": 9.73668,
+      "deg-min": 67,
+      "deg-max": 134,
+      "deg-distribution": [
+        "65 78 0.0075000",
+        "78 91 0.1615000",
+        "91 104 0.4805000",
+        "104 117 0.3000000",
+        "117 130 0.0485000",
+        "130 135 0.0020000"
+      ],
+      "size": "2000 2000 200000"
+    },
+    {
+      "meta-info": "<none>",
+      "link": "https://suitesparse-collection-website.herokuapp.com/MM/HB/1138_bus.tar.gz",
+      "source-file": "1138_bus.mtx",
+      "type": "unordered",
+      "deg-avg": 2.56239,
+      "deg-sd": 1.80298,
+      "deg-min": 1,
+      "deg-max": 17,
+      "deg-distribution": [
+        "1 2 0.3",
+        "2 3 0.31",
+        "3 4 0.18",
+        "4 5 0.082",
+        "5 6 0.04",
+        "6 7 0.039",
+        "7 8 0.019",
+        "8 9 0",
+        "9 10 0",
+        "10 18 0"
+      ],
+      "size": "1138 1138 2916"
+    },
+    {
+      "meta-info": "<none>",
+      "link": "https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk08.tar.gz",
+      "source-file": "bcsstk08.mtx",
+      "type": "unordered",
+      "deg-avg": 11.067,
+      "deg-sd": 21.0846,
+      "deg-min": 0,
+      "deg-max": 338,
+      "deg-distribution": [
+        "0 4 0.13",
+        "4 6 0.074",
+        "6 8 0.12",
+        "8 10 0.21",
+        "10 11 0.12",
+        "11 12 0.13",
+        "12 13 0.098",
+        "13 14 0.059",
+        "14 15 0.024",
+        "15 339 0.031"
+      ],
+      "size": "1074 1074 11886"
+    },
+    {
+      "meta-info": "<none>",
+      "link": "https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk33.tar.gz",
+      "source-file": "bcsstk33.mtx",
+      "type": "unordered",
+      "deg-avg": 66.7391,
+      "deg-sd": 16.1078,
+      "deg-min": 19,
+      "deg-max": 140,
+      "deg-distribution": [
+        "19 45 0.096",
+        "45 54 0.29",
+        "54 55 0",
+        "55 56 0",
+        "56 63 0.077",
+        "63 79 0.061",
+        "79 81 0.45",
+        "81 82 0",
+        "82 83 0",
+        "83 84 0",
+        "84 85 0",
+        "85 141 0.024"
+      ],
+      "size": "8738 8738 583166"
     }
   ]
 }

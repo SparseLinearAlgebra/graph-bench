@@ -22,6 +22,9 @@ class ExecutionResult:
     def sd(self):
         return statistics.stdev(self.times)
 
+    def safe_sd(self):
+        return statistics.stdev(self.times) if len(self.times) >= 2 else 0.0
+
     def maximum(self):
         return max(self.times)
 

@@ -8,7 +8,7 @@ from typing import List, Dict, Tuple
 
 import config
 
-DEFAULT_GRB_VERSION = '6.1.4'
+DEFAULT_GRB_VERSION = '10.5.3'
 DEFAULT_CONDA_GRB_PACKAGE_HASH = {
     'macos': 'h4a89273',
     'windows': 'h0e60522',
@@ -26,7 +26,7 @@ LAGRAPH_TARGETS = [
     'sssp_demo' + config.EXECUTABLE_EXT
 ]
 SUITESPARSE_GITHUB = 'https://github.com/DrTimothyAldenDavis/GraphBLAS'
-SUITESPRSE_BRANCH = 'v6.1.4'
+SUITESPRSE_BRANCH = 'v10.5.3'
 SUITESPRSE_PATH = config.DEPS / "graphblas"
 
 
@@ -67,6 +67,10 @@ def build_graphblas(output_directory: str, env_vars: Dict[str, str], jobs: int, 
         print(f'GraphBLAS is already cloned to the {output_directory}')
 
     print(f'Building GraphBLAS in the {gb_build}')
+
+    # The build dir is a git-tracked placeholder in the GraphBLAS repo, but it
+    # is absent in tarball transfers (which exclude */build) - create it.
+    os.makedirs(gb_build, exist_ok=True)
 
     env = os.environ.copy()
     for env_var, env_value in env_vars.items():
@@ -198,6 +202,7 @@ def main():
 
     parser.add_argument('--j',
                         default=4,
+                        type=int,
                         help='Number of threads used to build (set to 0 to remove this flag)',
                         dest='jobs')
     parser.add_argument('--cc',

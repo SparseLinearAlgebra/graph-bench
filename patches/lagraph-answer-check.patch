@@ -1,0 +1,59 @@
+diff --git a/src/benchmark/LAGraph_demo.h b/src/benchmark/LAGraph_demo.h
+index d96c116..b07e01e 100644
+--- a/src/benchmark/LAGraph_demo.h
++++ b/src/benchmark/LAGraph_demo.h
+@@ -28,7 +28,8 @@
+ #endif
+ 
+ // set this to 1 to check the results using a slow method
+-#define LG_CHECK_RESULT 0
++// (benchmark cross-tool verification: enabled)
++#define LG_CHECK_RESULT 1
+ 
+ #define DEAD_CODE -911
+ #define CATCH(status)                                                         \
+diff --git a/src/benchmark/gappagerank_demo.c b/src/benchmark/gappagerank_demo.c
+index 1391257..f631f69 100644
+--- a/src/benchmark/gappagerank_demo.c
++++ b/src/benchmark/gappagerank_demo.c
+@@ -162,6 +162,27 @@ int main (int argc, char **argv)
+         fflush (stdout) ; fflush (stderr) ;
+     }
+ 
++    // Answer dump (benchmark cross-tool verification instrumentation)
++    // PR holds the result of the last trial of the last thread count.
++    if (getenv ("ANSWER_DUMP") != NULL)
++    {
++        f = fopen (getenv ("ANSWER_DUMP"), "w") ;
++        if (f != NULL)
++        {
++            for (GrB_Index i = 0 ; i < n ; i++)
++            {
++                float v = 0.f ;
++                if (GrB_Vector_extractElement (&v, PR, i) == GrB_NO_VALUE)
++                {
++                    v = 0.f ;
++                }
++                fprintf (f, "%g\n", (double) v) ;
++            }
++            fclose (f) ;
++            f = NULL ;
++        }
++    }
++
+     //--------------------------------------------------------------------------
+     // compute the standard pagerank
+     //--------------------------------------------------------------------------
+diff --git a/src/benchmark/tc_demo.c b/src/benchmark/tc_demo.c
+index 833dc2d..cbc4626 100644
+--- a/src/benchmark/tc_demo.c
++++ b/src/benchmark/tc_demo.c
+@@ -165,7 +165,7 @@ int main (int argc, char **argv)
+ 
+     GrB_Index ntriangles, ntsimple = 0 ;
+ 
+-#if 0
++#if LG_CHECK_RESULT
+     // check # of triangles
+     double tsimple = LAGraph_WallClockTime ( ) ;
+     LAGRAPH_TRY (LG_check_tri (&ntsimple, G, NULL)) ;

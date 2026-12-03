@@ -7,19 +7,76 @@ import argparse
 GUNROCK_PATH = config.DEPS / "gunrock"
 GUNROCK_BUILD = GUNROCK_PATH / "build"
 GUNROCK_TARGETS = ["bfs", "sssp", "pr", "tc"]
+GUNROCK_PATCH = config.ROOT / "patches" / "gunrock-v2.2.0-atomic-fix.patch"
+# Marker string that indicates the atomic fix is already present in math.hxx.
+_ATOMIC_FIX_MARKER = "defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__)"
+
+
+def apply_patches():
+    """Apply the gunrock v2.2.0 atomic fix (idempotent).
+
+    gunrock v2.2.0 regressed the device-atomic guard in
+    include/gunrock/util/math.hxx from ``#ifdef __CUDA_ARCH__`` (v2.0/v2.1) to
+    ``#if __HIP_DEVICE_COMPILE__``. The latter is only defined by hipcc (AMD),
+    so the NVIDIA/NVCC build falls into a host fallback where atomic::min/max
+    do not write back to *address -- silently breaking BFS/SSSP (no edges are
+    ever traversed). The patch restores the CUDA path for both backends.
+    """
+    math_hxx = GUNROCK_PATH / "include" / "gunrock" / "util" / "math.hxx"
+    if not math_hxx.exists():
+        print(f"WARNING: {math_hxx} not found; skipping patch")
+        return 0
+    if _ATOMIC_FIX_MARKER in math_hxx.read_text():
+        print("gunrock atomic fix already applied; skipping")
+        return 0
+    if not GUNROCK_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_PATCH}")
+        return 1
+    print(f"Applying {GUNROCK_PATCH.name} to gunrock...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_PATCH)],
+        cwd=str(GUNROCK_PATH), capture_output=True, text=True)
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply gunrock patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("gunrock atomic fix applied")
+    return 0
 
 
 def build(args):
+    if apply_patches() != 0:
+        return 1
     try:
         env = os.environ.copy()
-        env["CC"] = args.cc
-        env["CXX"] = args.cxx
-        env["CUDAHOSTCXX"] = args.cudacxx
-        print(f"Build gunrock inside {GUNROCK_PATH} directory")
-        print(f"Using env: CC={args.cc} CXX={args.cxx} CUDAHOSTCXX={args.cudacxx}")
+        if args.cc:
+            env["CC"] = args.cc
+        if args.cxx:
+            env["CXX"] = args.cxx
+        if args.cudacxx:
+            env["CUDAHOSTCXX"] = args.cudacxx
+
+        # Gunrock v2.x ("essentials") requires exactly one backend to be ON.
+        if args.backend == "nvidia":
+            backend_flags = ["-DESSENTIALS_NVIDIA_BACKEND=ON",
+                             "-DESSENTIALS_AMD_BACKEND=OFF"]
+            arch_flag = f"-DCMAKE_CUDA_ARCHITECTURES={args.arch}"
+        else:
+            backend_flags = ["-DESSENTIALS_AMD_BACKEND=ON",
+                             "-DESSENTIALS_NVIDIA_BACKEND=OFF"]
+            arch_flag = f"-DCMAKE_HIP_ARCHITECTURES={args.arch}"
+
+        # Unit tests: gunrock defaults to ON for NVIDIA, OFF for AMD.
+        if args.tests:
+            backend_flags.append(
+                f"-DESSENTIALS_BUILD_TESTS={'ON' if args.tests == 'on' else 'OFF'}")
+
+        print(f"Build gunrock ({args.backend} backend) inside {GUNROCK_PATH} directory")
+        print(f"Using env: CC={env.get('CC')} CXX={env.get('CXX')} CUDAHOSTCXX={env.get('CUDAHOSTCXX')}")
         subprocess.check_call(["cmake", str(GUNROCK_PATH), "-B", str(GUNROCK_BUILD),
-                               "-DCUDA_AUTODETECT_GENCODE=ON" if args.autodetect
-                               else f"-DGUNROCK_GENCODE_{args.gencode}=ON"],
+                               *backend_flags, arch_flag, *args.extra_cmake],
                               env=env)
         subprocess.check_call(["cmake", "--build", str(GUNROCK_BUILD)] +
                               list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS])) +
@@ -35,13 +92,19 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--j", default=4, help="Number of threads used to build")
-    parser.add_argument("--cc", default="/usr/bin/gcc-8", help="Path to CC compiler")
-    parser.add_argument("--cxx", default="/usr/bin/g++-8", help="Path to CXX compiler")
-    parser.add_argument("--cudacxx", default="/usr/bin/g++-8", help="Path to CUDAHOSTCXX compiler")
-    parser.add_argument("--autodetect", default=True, help="Autodetect target architecture")
-    parser.add_argument("--gencode", default="SM61", help="Target sm and compute architecture. Available: "
-                                                          "SM10, SM13, SM20, SM30, SM35, SM37, SM50, "
-                                                          "SM52, SM60, SM61, SM70, SM72, SM75, SM80")
+    parser.add_argument("--backend", default="nvidia", choices=["nvidia", "amd"],
+                        help="GPU backend to build for (nvidia=CUDA, amd=HIP)")
+    parser.add_argument("--arch", default="70",
+                        help="Target architecture. NVIDIA: compute cap e.g. 70 (V100), 80 (A100). "
+                             "AMD: gfx target e.g. gfx90a, gfx90c, gfx942")
+    parser.add_argument("--cc", default=None, help="Path to CC compiler")
+    parser.add_argument("--cxx", default=None, help="Path to CXX compiler")
+    parser.add_argument("--cudacxx", default=None, help="Path to CUDAHOSTCXX compiler")
+    parser.add_argument("--tests", default=None, choices=["on", "off"],
+                        help="Build unit tests (gunrock default: on for nvidia, off for amd)")
+    parser.add_argument("--extra-cmake", nargs="*", default=[],
+                        help="Extra cmake -D flags. NOTE: values starting with '-' "
+                             "must use the '=' form, e.g. --extra-cmake=-DFOO=bar")
     args = parser.parse_args()
     return build(args)
 

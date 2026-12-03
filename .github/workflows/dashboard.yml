@@ -1,0 +1,71 @@
+# Results pipeline CI.
+#
+#   pull_request      -> validate results/ (hosts.json + runs.jsonl)
+#   push main         -> validate, build dashboard/index.html, upload it as
+#                        an Actions artifact, and deploy it to GitHub Pages
+#   workflow_dispatch -> same as push main (manual re-deploy)
+#
+# Both scripts are pure-stdlib Python; no pip installs needed.
+#
+# GitHub Pages: set Settings -> Pages -> Build and deployment -> Source to
+# "GitHub Actions" so this workflow can deploy (actions/deploy-pages).
+
+name: dashboard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Allow the GITHUB_TOKEN to deploy to GitHub Pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One concurrent Pages deployment; queue (don't cancel) in-flight deploys.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate results
+        run: python3 scripts/validate.py
+
+  dashboard:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    needs: validate
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Render dashboard
+        run: python3 scripts/render_dashboard.py
+      - name: Upload dashboard artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard
+          path: dashboard/index.html
+          if-no-files-found: error
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dashboard
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

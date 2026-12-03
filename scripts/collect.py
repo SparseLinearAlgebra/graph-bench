@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""
+Host survey for the results registry.
+
+Detects hostname, OS, CPU, OpenCL platforms/devices and tool versions, then
+prints a hosts.json entry (stdout) or merges it into results/hosts.json (--merge).
+
+Usage:
+  python3 scripts/collect.py                # print entry for this host
+  python3 scripts/collect.py --merge        # merge entry into results/hosts.json
+  python3 scripts/collect.py --host=ryzen-v100 --tool-version spla=816e64fa
+
+Device ids are deterministic (alias table + slug fallback); the host id is the
+--host value (default: this machine's hostname). After collecting, set display
+labels for the dashboard/figures:
+  python3 scripts/label_devices.py --host=<id>
+"""
+import argparse
+import json
+import platform
+import re
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import config
+
+HOSTS_FILE = config.ROOT / "results" / "hosts.json"
+TOOLS = ("spla", "gunrock", "lagraph")
+
+
+def run_cmd(cmd):
+    try:
+        return subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8", "replace")
+    except Exception:
+        return None
+
+
+def detect_os():
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if line.startswith("PRETTY_NAME="):
+                return line.split("=", 1)[1].strip().strip('"')
+    except Exception:
+        pass
+    return platform.platform()
+
+
+def detect_cpu():
+    out = run_cmd(["lscpu"])
+    if out:
+        for line in out.splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except Exception:
+        pass
+    return platform.processor() or "unknown"
+
+
+def detect_opencl_clinfo():
+    """Parse `clinfo -l` into [{platform, device, name, type}].
+
+    NOTE: clinfo's platform order comes from the system ICD loader and can
+    differ from what spla's bundled loader sees. Use only for discovering
+    CPU-only devices (which no tool can target) and as a fallback when the
+    spla binary is not built.
+    """
+    out = run_cmd(["clinfo", "-l"])
+    if not out:
+        return []
+    devices = []
+    plat = None
+    for line in out.splitlines():
+        m = re.match(r"\s*Platform #(\d+):\s*(.+)", line)
+        if m:
+            plat = (int(m.group(1)), m.group(2).strip())
+            continue
+        m = re.match(r"\s*`--\s*Device #(\d+):\s*(.+)", line)
+        if m and plat is not None:
+            name = m.group(2).strip()
+            is_cpu = ("Portable Computing Language" in plat[1]) or re.search(r"\bcpu\b", name, re.I)
+            devices.append({
+                "platform": plat[0],
+                "device": int(m.group(1)),
+                "name": name,
+                "type": "cpu" if is_cpu else "gpu",
+            })
+    return devices
+
+
+def detect_opencl():
+    """Detect OpenCL devices for the registry.
+
+    GPU devices and PoCL CPU devices: authoritative platform/device mapping
+    from the spla binary probe (opencl_enum.enumerate) - clinfo's order is
+    not reliable for spla. Since spla >= b7d2159 (gh-235) set_device falls
+    back to CPU devices on GPU-less platforms, the probe also sees PoCL CPU
+    devices (vendor 'pocl_cpu'); their registry vendor is derived from the
+    device name (the host CPU's vendor). clinfo CPU devices are added only
+    when the probe did not see them (e.g. spla binary not built yet -
+    indices then unverified, run scripts/discover_opencl.py after building
+    spla).
+    """
+    clinfo_devices = detect_opencl_clinfo()
+    try:
+        import opencl_enum
+        spla_mapping = opencl_enum.enumerate(config.ROOT)
+    except opencl_enum.OpenCLEnumError:
+        spla_mapping = None
+
+    if spla_mapping is None:
+        return [
+            {
+                "id": derive_id(d["name"]),
+                "vendor": vendor_of(d["name"], d["type"]),
+                "type": d["type"],
+                "name": d["name"],
+                "opencl": {"platform": d["platform"], "device": d["device"]},
+                **device_attrs(d["name"], d["type"]),
+            }
+            for d in clinfo_devices
+        ]
+
+    devices = []
+    probed_cpu_names = []
+    for p in spla_mapping:
+        for d in p["devices"]:
+            is_pocl_cpu = d["vendor"] == opencl_enum.POCL_VENDOR
+            dev_type = "cpu" if is_pocl_cpu else "gpu"
+            devices.append({
+                "id": derive_id(d["name"], is_pocl_cpu=is_pocl_cpu),
+                "vendor": vendor_of(d["name"], dev_type) if is_pocl_cpu else d["vendor"],
+                "type": dev_type,
+                "name": d["name"],
+                "opencl": {"platform": p["platform"], "device": d["device"]},
+                **device_attrs(d["name"], dev_type),
+            })
+            if is_pocl_cpu:
+                probed_cpu_names.append(d["name"])
+    for d in clinfo_devices:
+        if d["type"] == "cpu" and not any(_names_match(n, d["name"]) for n in probed_cpu_names):
+            devices.append({
+                "id": derive_id(d["name"]),
+                "vendor": vendor_of(d["name"], d["type"]),
+                "type": "cpu",
+                "name": d["name"],
+            })
+    return devices
+
+
+def detect_tool_version(tool):
+    dep = config.DEPS / tool
+    if (dep / ".git").exists():
+        out = run_cmd(["git", "-C", str(dep), "describe", "--tags", "--always"])
+        if out:
+            return out.strip()
+    return None
+
+
+def slug(name):
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return s or "device"
+
+
+# Known devices -> short, stable ids. Reproduces the curated registry ids so
+# re-runs and new contributors get the same id without hand-editing; extend it
+# when adding a new GPU. Unknown devices fall back to slug(name).
+DEVICE_ALIAS = (
+    ("gfx90c", "vega8"),
+    ("v100", "v100"),
+    ("iris", "irisxe"),
+    ("6750 xt", "rx6750xt"),
+    ("powervr", "powervr"),
+)
+POCL_CPU_ID = "pocl-cpu"
+
+
+def derive_id(name, is_pocl_cpu=False):
+    """Deterministic device id: canonical PoCL id, alias-table match, or slug."""
+    if is_pocl_cpu:
+        return POCL_CPU_ID
+    nl = name.lower()
+    for pattern, dev_id in DEVICE_ALIAS:
+        if pattern in nl:
+            return dev_id
+    return slug(name)
+
+
+def vendor_of(name, dev_type):
+    nl = name.lower()
+    if "nvidia" in nl:
+        return "nvidia"
+    if "amd" in nl or "radeon" in nl or "radv" in nl:
+        return "amd"
+    if "intel" in nl:
+        return "intel"
+    if "powervr" in nl or "imagin" in nl:
+        return "img"
+    return "unknown"
+
+
+# Name markers for GPU form factor / mobile detection (heuristic only;
+# curated values in hosts.json always win on merge).
+INTEGRATED_MARKERS = (
+    "igpu", "integrated", "iris", "uhd graphics", "hd graphics",
+    "powervr", "adreno", "mali", "apple m", "apple a",
+)
+DISCRETE_MARKERS = (
+    "geforce", "radeon rx", "radeon pro", "radeon hd", "firepro", "tesla",
+    "quadro", "rtx", "gtx", "gt ",
+)
+MOBILE_MARKERS = ("laptop", "mobile", "max-q", "max q")
+
+
+def device_attrs(name, dev_type):
+    """Derive form_factor / mobile for a GPU from its name; {} for CPUs.
+
+    - form_factor: "integrated" | "discrete" (omitted when unrecognized)
+    - mobile: bool, only for discrete GPUs (GTX 980M, RTX 4070 Laptop GPU,
+      MX550, ... vs the desktop full version)
+    """
+    if dev_type != "gpu":
+        return {}
+    nl = name.lower()
+    # AMD APUs name their iGPU "Radeon 680M" (no "RX") -> integrated
+    if re.search(r"\bradeon\s+\d+m\b", nl) or any(m in nl for m in INTEGRATED_MARKERS):
+        return {"form_factor": "integrated"}
+    if any(m in nl for m in DISCRETE_MARKERS):
+        mobile = bool(re.search(r"\bmx\d+\b|\b\d+m\b", nl)
+                      or any(m in nl for m in MOBILE_MARKERS))
+        return {"form_factor": "discrete", "mobile": mobile}
+    return {}
+
+
+def _names_match(a, b):
+    """Fuzzy device-name match: substring, or >=2 significant shared tokens
+    (equality or prefix), e.g. 'NVIDIA Tesla V100' ~ 'Tesla V100-SXM2-32GB'."""
+    a, b = a.lower(), b.lower()
+    if a in b or b in a:
+        return True
+    ta = set(re.split(r"[\s\-()]+", a))
+    tb = set(re.split(r"[\s\-()]+", b))
+    common = 0
+    for x in ta:
+        for y in tb:
+            if len(x) >= 3 and len(y) >= 3 and (x == y or x.startswith(y) or y.startswith(x)):
+                common += 1
+                break
+    return common >= 2
+
+
+def build_entry(host_id, tool_versions, existing=None):
+    detected = detect_opencl()
+
+    if existing is not None:
+        # Idempotent merge: keep curated device ids AND names, refresh the
+        # opencl mapping (it can drift - the spla probe is authoritative),
+        # add newly detected devices with slug ids, keep curated devices the
+        # probe does not see (e.g. GPUs invisible to spla's ICD loader).
+        devices = [dict(d) for d in existing.get("devices", [])]
+        for d in detected:
+            match = None
+            if d.get("type") == "cpu" and "opencl" in d:
+                # PoCL CPU device (spla >= b7d2159): match the curated
+                # non-native cpu entry, whether or not it already carries an
+                # opencl mapping (keeps re-runs idempotent).
+                match = next((m for m in devices
+                              if m.get("id") != "host-cpu"
+                              and m.get("type") == "cpu"), None)
+            elif "opencl" in d:
+                match = next((m for m in devices
+                              if m.get("type") == "gpu"
+                              and _names_match(m.get("name", ""), d["name"])), None)
+                if match is None:
+                    match = next((m for m in devices
+                                  if m.get("opencl") == d["opencl"]), None)
+            else:
+                # CPU-only OpenCL device: match a curated non-native cpu entry
+                match = next((m for m in devices
+                              if "opencl" not in m and m.get("id") != "host-cpu"
+                              and m.get("type") == "cpu"), None)
+            if match is not None:
+                match["vendor"] = d["vendor"]
+                match["type"] = d["type"]
+                if "opencl" in d:
+                    match["opencl"] = d["opencl"]
+                # curated name is kept; only fill in when missing
+                if not match.get("name"):
+                    match["name"] = d["name"]
+                # curated form_factor/mobile win; fill in from detection
+                for attr in ("form_factor", "mobile"):
+                    if attr not in match and attr in d:
+                        match[attr] = d[attr]
+            else:
+                devices.append(d)
+    else:
+        devices = [
+            # native host CPU (for CPU-only tools like lagraph; not an OpenCL device)
+            {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+        ] + detected
+
+    tools = {}
+    for t in TOOLS:
+        if t in tool_versions:
+            tools[t] = tool_versions[t]                      # explicit override wins
+        elif existing is not None and t in existing.get("tools", {}):
+            tools[t] = existing["tools"][t]                   # curated wins over auto-detect
+        else:
+            v = detect_tool_version(t)
+            if v:
+                tools[t] = v
+
+    entry = {"id": host_id, "os": detect_os(), "cpu": detect_cpu()}
+    # Preserve curated host-level fields (ram_gib, swap_gib, ...) across
+    # re-runs; os/cpu/devices/tools are refreshed. hostname is dropped (a
+    # local, non-publish-safe string).
+    if existing is not None:
+        for k, v in existing.items():
+            if k not in ("id", "os", "cpu", "devices", "tools", "hostname"):
+                entry[k] = v
+    entry["devices"] = devices
+    entry["tools"] = tools
+    return entry
+
+
+def load_hosts_doc():
+    if HOSTS_FILE.exists():
+        return json.loads(HOSTS_FILE.read_text())
+    return {"hosts": []}
+
+
+def _print_followup(host_id, used_default_host):
+    """Print the host id + next-step hint to stderr, so stdout stays pure
+    JSON (redirectable / pipeable) while the user still sees the hint."""
+    lines = [
+        "",
+        f"Host id: {host_id}",
+        f"Next:    python3 scripts/label_devices.py --host={host_id}",
+    ]
+    if used_default_host:
+        lines.append(f"note: host id defaults to this machine's hostname ('{host_id}');")
+        lines.append("      for a publish-safe id re-run with --host=<slug> (e.g. --host=i5-irisxe)")
+    print("\n".join(lines), file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default=None,
+                        help="Host id to register (default: this machine's hostname)")
+    parser.add_argument("--merge", action="store_true",
+                        help="Merge entry into results/hosts.json (replaces existing entry)")
+    parser.add_argument("--tool-version", action="append", default=[], metavar="TOOL=VERSION",
+                        help="Override detected tool version (repeatable)")
+    args = parser.parse_args()
+
+    tool_versions = {}
+    for kv in args.tool_version:
+        if "=" not in kv:
+            sys.exit(f"--tool-version expects TOOL=VERSION, got '{kv}'")
+        k, v = kv.split("=", 1)
+        tool_versions[k.strip()] = v.strip()
+
+    used_default_host = args.host is None
+    host_id = args.host if not used_default_host else socket.gethostname()
+
+    doc = load_hosts_doc()
+    existing = next((h for h in doc["hosts"] if h.get("id") == host_id), None)
+    entry = build_entry(host_id, tool_versions, existing=existing)
+
+    if args.merge:
+        doc["hosts"] = [h for h in doc["hosts"] if h.get("id") != host_id]
+        doc["hosts"].append(entry)
+        doc["hosts"].sort(key=lambda h: h["id"])
+        HOSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+        print(f"Merged host '{host_id}' into {HOSTS_FILE}")
+    else:
+        print(json.dumps(entry, indent=2))
+
+    _print_followup(host_id, used_default_host)
+
+
+if __name__ == "__main__":
+    main()
