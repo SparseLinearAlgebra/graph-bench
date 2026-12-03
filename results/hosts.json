@@ -10,7 +10,8 @@
           "id": "host-cpu",
           "vendor": "unknown",
           "type": "cpu",
-          "name": "Host CPU (native)"
+          "name": "Host CPU (native)",
+          "label": "Host CPU"
         },
         {
           "id": "powervr",
@@ -22,7 +23,8 @@
             "device": 0
           },
           "cores": 32,
-          "form_factor": "integrated"
+          "form_factor": "integrated",
+          "label": "PowerVR BXE-2-32"
         },
         {
           "id": "pocl-cpu",
@@ -32,7 +34,8 @@
           "opencl": {
             "platform": 1,
             "device": 0
-          }
+          },
+          "label": "PoCL CPU"
         }
       ],
       "tools": {
@@ -51,7 +54,8 @@
           "id": "host-cpu",
           "vendor": "unknown",
           "type": "cpu",
-          "name": "Host CPU (native)"
+          "name": "Host CPU (native)",
+          "label": "Host CPU"
         },
         {
           "id": "rx6750xt",
@@ -65,7 +69,8 @@
           "cores": 2560,
           "memory_gb": 12,
           "form_factor": "discrete",
-          "mobile": false
+          "mobile": false,
+          "label": "AMD Radeon RX 6750 XT"
         },
         {
           "id": "pocl-cpu",
@@ -75,7 +80,8 @@
           "opencl": {
             "platform": 0,
             "device": 0
-          }
+          },
+          "label": "PoCL CPU"
         }
       ],
       "tools": {
@@ -94,7 +100,8 @@
           "id": "host-cpu",
           "vendor": "intel",
           "type": "cpu",
-          "name": "Host CPU (native)"
+          "name": "Host CPU (native)",
+          "label": "Host CPU"
         },
         {
           "id": "irisxe",
@@ -106,7 +113,8 @@
             "device": 0
           },
           "cores": 640,
-          "form_factor": "integrated"
+          "form_factor": "integrated",
+          "label": "Intel Iris Xe (iGPU)"
         },
         {
           "id": "pocl-cpu",
@@ -116,7 +124,8 @@
           "opencl": {
             "platform": 0,
             "device": 0
-          }
+          },
+          "label": "PoCL CPU"
         }
       ],
       "tools": {
@@ -136,7 +145,8 @@
           "id": "host-cpu",
           "vendor": "amd",
           "type": "cpu",
-          "name": "Host CPU (native)"
+          "name": "Host CPU (native)",
+          "label": "Host CPU"
         },
         {
           "id": "vega8",
@@ -148,7 +158,8 @@
             "device": 0
           },
           "cores": 512,
-          "form_factor": "integrated"
+          "form_factor": "integrated",
+          "label": "AMD Radeon Vega 8 (iGPU)"
         },
         {
           "id": "v100",
@@ -162,7 +173,8 @@
           "cores": 5120,
           "memory_gb": 32,
           "form_factor": "discrete",
-          "mobile": false
+          "mobile": false,
+          "label": "NVIDIA Tesla V100"
         },
         {
           "id": "pocl-cpu",
@@ -172,7 +184,8 @@
           "opencl": {
             "platform": 1,
             "device": 0
-          }
+          },
+          "label": "PoCL CPU"
         }
       ],
       "tools": {

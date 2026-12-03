@@ -40,6 +40,7 @@ Usage:
 """
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -68,24 +69,13 @@ GPU_COLORS = {
     "rx6750xt": "#16a34a",
     "v100": "#9333ea",
 }
-# Full display names for the legend (core count appended at runtime).
-GPU_NAMES = {
-    "powervr": "PowerVR BXE-2-32",
-    "vega8": "AMD Radeon Vega 8 (iGPU)",
-    "irisxe": "Intel Iris Xe (iGPU)",
-    "rx6750xt": "AMD Radeon RX 6750 XT",
-    "v100": "NVIDIA Tesla V100",
-}
-
 # Integrated GPU devices for the iGPU comparison figure (bar and
 # legend order): AMD Vega 8, Intel Iris Xe, IMG PowerVR.
 IGPU_DEVICES = ("vega8", "irisxe", "powervr")
-# Legend labels for the iGPU figure: "<host CPU>, <iGPU>".
-IGPU_LEGEND = {
-    "vega8": "AMD Ryzen 7 PRO 5755G, Radeon Vega 8",
-    "irisxe": "Intel Core i5-1340P, Iris Xe",
-    "powervr": "Spacemit X60, PowerVR BXE-2-32",
-}
+
+# Display names are read from the registry `label` field (set by
+# scripts/label_devices.py); the iGPU legend pairs each iGPU with its host
+# CPU ("<host CPU>, <iGPU>").
 
 
 def load_data():
@@ -96,9 +86,14 @@ def load_data():
         graphs[gid] = nnz
 
     hosts = {}
+    host_cpu = {}
     for h in json.loads(HOSTS_FILE.read_text())["hosts"]:
+        host_cpu[h["id"]] = h.get("cpu", "")
         for d in h["devices"]:
-            hosts[(h["id"], d["id"])] = d.get("cores")
+            hosts[(h["id"], d["id"])] = {
+                "cores": d.get("cores"),
+                "label": d.get("label") or d.get("name", d["id"]),
+            }
 
     # avg_ms indexed by (host, device, tool, algo, graph); keep the latest
     # record per key (append-only file, re-runs supersede).
@@ -113,12 +108,22 @@ def load_data():
         prev = rec.get(key)
         if prev is None or r["ts"] >= prev["ts"]:
             rec[key] = r
-    return graphs, hosts, rec
+    return graphs, hosts, host_cpu, rec
 
 
 def by_nnz(graphs, ids):
     """Order graph ids by ascending nnz (small data left, large right)."""
     return sorted(ids, key=lambda g: graphs[g])
+
+
+def clean_cpu(cpu):
+    """Clean a raw CPU model string for the iGPU legend: strip marketing and
+    trademark noise ('13th Gen Intel(R) Core(TM) i5-1340P' ->
+    'Intel Core i5-1340P')."""
+    s = re.sub(r"\s+with Radeon Graphics$", "", cpu)
+    s = re.sub(r"\b\d+(st|nd|rd|th) Gen\s+", "", s)
+    s = re.sub(r"\((R|TM|C)\)", "", s)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def gpu_pairs(rec):
@@ -230,7 +235,8 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
         x = range(len(gs))
         w = 0.16
         for di, (h, d) in enumerate(pairs):
-            cores = hosts.get((h, d))
+            info = hosts.get((h, d))
+            cores = info["cores"] if info else None
             if not cores:
                 continue
             vals = []
@@ -243,7 +249,7 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
                     vals.append(nnz / (r["avg_ms"] / 1000.0) / cores)
             xs = [i + (di - 2) * w for i in x]
             plot_bars(ax, xs, vals, w,
-                      label=f"{GPU_NAMES[d]} ({cores} cores)",
+                      label=f"{info['label']} ({cores} cores)",
                       color=GPU_COLORS[d])
         ax.set_yscale("log")
         ax.set_title(algo.upper(), fontweight="bold")
@@ -256,7 +262,7 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
     save_fig(fig, out, formats)
 
 
-def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out, formats):
+def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
     """spla on the three integrated GPUs, each normalized against
     LAGraph on its own host's CPU; one panel per algorithm."""
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
@@ -264,7 +270,8 @@ def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out, formats):
         x = range(len(gs))
         w = 0.25
         for si, (h, d) in enumerate(pairs):
-            cores = hosts.get((h, d))
+            info = hosts.get((h, d))
+            cores = info["cores"] if info else None
             if not cores:
                 continue
             base_key = (h, "host-cpu", "lagraph", algo)
@@ -277,7 +284,8 @@ def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out, formats):
                 else:
                     vals.append(b["avg_ms"] / a["avg_ms"])
             xs = [i + (si - 1) * w for i in x]
-            plot_bars(ax, xs, vals, w, label=IGPU_LEGEND[d],
+            plot_bars(ax, xs, vals, w,
+                      label=f"{clean_cpu(host_cpu[h])}, {info['label']}",
                       color=GPU_COLORS[d])
         ax.axhline(1.0, color="#475569", lw=1, ls="--")  # CPU baseline
         ax.set_yscale("log")
@@ -309,7 +317,7 @@ def main():
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
 
-    graphs, hosts, rec = load_data()
+    graphs, hosts, host_cpu, rec = load_data()
     pairs = gpu_pairs(rec)
     ipairs = igpu_pairs(rec)
     gs = common_graphs(rec, graphs, pairs, ipairs, args.host)
@@ -318,7 +326,7 @@ def main():
                           formats, args.host)
     fig_gpu_scalability(rec, graphs, hosts, pairs, gs,
                         outdir / "gpu_scalability.png", formats)
-    fig_igpu_comparison(rec, graphs, hosts, ipairs, gs,
+    fig_igpu_comparison(rec, graphs, hosts, host_cpu, ipairs, gs,
                         outdir / "igpu_comparison.png", formats)
 
 

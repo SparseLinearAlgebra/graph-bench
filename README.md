@@ -117,10 +117,12 @@ Host entries carry an `id` (a hardware slug, e.g. `ryzen-v100`), `os`, `cpu`,
 `ram_gib` (and `swap_gib` where known), the device list, and per-tool versions.
 Device entries carry optional attributes: `vendor` (nvidia/amd/intel/img/unknown),
 `type` (cpu/gpu), `form_factor` (integrated/discrete, GPU only), `mobile` (bool,
-discrete GPUs only), `memory_gb`, and `cores`. `cores` is the count of the
-*smallest shader unit* of the GPU (CUDA cores, AMD SPs, Intel EU×8 ALUs, ...),
-the same convention as the original benchmark figures — it is used to
-normalize throughput (nnz/s/core).
+discrete GPUs only), `memory_gb`, `cores`, and `label`. `cores` is the count of
+the *smallest shader unit* of the GPU (CUDA cores, AMD SPs, Intel EU×8 ALUs,
+...), the same convention as the original benchmark figures — it is used to
+normalize throughput (nnz/s/core). `label` is the human-readable name shown by
+the dashboard and figures (set by `scripts/label_devices.py`); scripts key off
+the device `id`, so labels are display-only and never affect the results.
 
 #### 5.1 Register your host
 
@@ -135,9 +137,24 @@ python3 scripts/collect.py            # print the detected host entry
 python3 scripts/collect.py --merge    # merge it into results/hosts.json
 ```
 
-Review the merged entry (device ids, tool versions) before committing.
+Device ids are assigned deterministically: a small alias table maps known GPUs
+to short stable ids (`v100`, `vega8`, `irisxe`, ...), and unknown devices fall
+back to a slug of the vendor name. The host id is the `--host` value (default:
+this machine's hostname) — pass a publish-safe slug, e.g. `--host=i5-irisxe`.
 Re-running `--merge` is idempotent: curated device ids are kept, names and
 versions are refreshed.
+
+Once the host is registered, set display labels for its devices — the
+human-readable names shown by the dashboard and figures. This step is
+hardware-independent (it edits the registry, not the hardware), so it can be
+run from any machine:
+
+```shell
+python3 scripts/label_devices.py --host=<id>        # interactive
+python3 scripts/label_devices.py --all --yes        # fill derived defaults
+```
+
+Review the merged entry (device ids, labels, tool versions) before committing.
 
 #### 5.2 Run benchmarks
 
@@ -212,9 +229,10 @@ To add results from your own hardware:
 
 1. Build the tools on your machine (steps 2.1–2.3).
 2. Register the host: `python3 scripts/collect.py --merge`.
-3. Run the benchmarks: `python3 scripts/benchmark.py`.
-4. Validate: `python3 scripts/validate.py`.
-5. Commit `results/hosts.json` + `results/runs.jsonl` and open a pull request.
+3. Set device labels: `python3 scripts/label_devices.py --host=<id>`.
+4. Run the benchmarks: `python3 scripts/benchmark.py`.
+5. Validate: `python3 scripts/validate.py`.
+6. Commit `results/hosts.json` + `results/runs.jsonl` and open a pull request.
 
 CI validates the results on the PR and rebuilds the dashboard on merge
 (uploaded as a GitHub Actions artifact). To render the dashboard locally:

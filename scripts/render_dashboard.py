@@ -70,6 +70,8 @@ def load_payload():
             info = {"name": d.get("name", d["id"]),
                     "vendor": d.get("vendor", ""),
                     "type": d.get("type", "")}
+            if d.get("label"):
+                info["label"] = d["label"]
             if d.get("form_factor"):
                 info["ff"] = d["form_factor"]
             if "mobile" in d:
@@ -249,7 +251,8 @@ const okRuns = DATA.runs.filter(r => r.st === "ok");
 
 const devSymbol = {};
 deviceIds.forEach((d, i) => devSymbol[d] = SYMBOLS[i % SYMBOLS.length]);
-const devName = (h, d) => DATA.hosts[h]?.devices[d]?.name ?? d;
+const devName = (h, d) => DATA.hosts[h]?.devices[d]?.label
+  ?? DATA.hosts[h]?.devices[d]?.name ?? d;
 const devHostsOf = (d) => hostIds.filter(h => DATA.hosts[h].devices[d]);
 const devMulti = {};
 deviceIds.forEach(d => devMulti[d] = devHostsOf(d).length > 1);
@@ -520,13 +523,13 @@ function buildSidebar() {
         for (const d of ds.sort()) {
           const info = devInfo(d);
           const idSpan = document.createElement("span");
-          idSpan.textContent = d;
+          idSpan.textContent = info.label ?? info.name;
           idSpan.style.flex = "1";
           const l = makeItem(gid, "hw", d, idSpan);
           const b = document.createElement("span");
           b.className = "badge";
           b.textContent = devBadge(info);
-          l.title = `${info.name} — ${devHosts(d)}`;
+          l.title = `${d} — ${devHosts(d)}`;
           l.append(b);
           sec.append(l);
         }
@@ -558,7 +561,7 @@ function buildSidebar() {
       for (const d of allGPUs) {
         const info = devInfo(d);
         const idSpan = document.createElement("span");
-        idSpan.textContent = info.name;
+        idSpan.textContent = info.label ?? info.name;
         idSpan.style.flex = "1";
         const l = single ? makeRadio(gid, "gpu", d, idSpan)
                          : makeItem(gid, "gpu", d, idSpan);
@@ -909,7 +912,7 @@ function renderHosts() {
   tb.innerHTML = hostIds.map(h => {
     const H = DATA.hosts[h];
     const gpus = Object.values(H.devices)
-      .filter(d => d.type === "gpu").map(d => d.name).join(", ") || "—";
+      .filter(d => d.type === "gpu").map(d => d.label ?? d.name).join(", ") || "—";
     let ram = H.ram != null ? H.ram + " GiB" : "—";
     if (H.swap > 0) ram += ` + ${H.swap} GiB swap`;
     else if (H.swap === 0) ram += " (no swap)";

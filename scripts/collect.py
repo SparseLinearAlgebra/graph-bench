@@ -9,6 +9,11 @@ Usage:
   python3 scripts/collect.py                # print entry for this host
   python3 scripts/collect.py --merge        # merge entry into results/hosts.json
   python3 scripts/collect.py --host=ryzen-v100 --tool-version spla=816e64fa
+
+Device ids are deterministic (alias table + slug fallback); the host id is the
+--host value (default: this machine's hostname). After collecting, set display
+labels for the dashboard/figures:
+  python3 scripts/label_devices.py --host=<id>
 """
 import argparse
 import json
@@ -111,7 +116,7 @@ def detect_opencl():
     if spla_mapping is None:
         return [
             {
-                "id": slug(d["name"]),
+                "id": derive_id(d["name"]),
                 "vendor": vendor_of(d["name"], d["type"]),
                 "type": d["type"],
                 "name": d["name"],
@@ -128,7 +133,7 @@ def detect_opencl():
             is_pocl_cpu = d["vendor"] == opencl_enum.POCL_VENDOR
             dev_type = "cpu" if is_pocl_cpu else "gpu"
             devices.append({
-                "id": slug(d["name"]),
+                "id": derive_id(d["name"], is_pocl_cpu=is_pocl_cpu),
                 "vendor": vendor_of(d["name"], dev_type) if is_pocl_cpu else d["vendor"],
                 "type": dev_type,
                 "name": d["name"],
@@ -140,7 +145,7 @@ def detect_opencl():
     for d in clinfo_devices:
         if d["type"] == "cpu" and not any(_names_match(n, d["name"]) for n in probed_cpu_names):
             devices.append({
-                "id": slug(d["name"]),
+                "id": derive_id(d["name"]),
                 "vendor": vendor_of(d["name"], d["type"]),
                 "type": "cpu",
                 "name": d["name"],
@@ -160,6 +165,30 @@ def detect_tool_version(tool):
 def slug(name):
     s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return s or "device"
+
+
+# Known devices -> short, stable ids. Reproduces the curated registry ids so
+# re-runs and new contributors get the same id without hand-editing; extend it
+# when adding a new GPU. Unknown devices fall back to slug(name).
+DEVICE_ALIAS = (
+    ("gfx90c", "vega8"),
+    ("v100", "v100"),
+    ("iris", "irisxe"),
+    ("6750 xt", "rx6750xt"),
+    ("powervr", "powervr"),
+)
+POCL_CPU_ID = "pocl-cpu"
+
+
+def derive_id(name, is_pocl_cpu=False):
+    """Deterministic device id: canonical PoCL id, alias-table match, or slug."""
+    if is_pocl_cpu:
+        return POCL_CPU_ID
+    nl = name.lower()
+    for pattern, dev_id in DEVICE_ALIAS:
+        if pattern in nl:
+            return dev_id
+    return slug(name)
 
 
 def vendor_of(name, dev_type):
@@ -238,9 +267,10 @@ def build_entry(host_id, tool_versions, existing=None):
             match = None
             if d.get("type") == "cpu" and "opencl" in d:
                 # PoCL CPU device (spla >= b7d2159): match the curated
-                # non-native cpu entry (may lack an opencl key pre-update)
+                # non-native cpu entry, whether or not it already carries an
+                # opencl mapping (keeps re-runs idempotent).
                 match = next((m for m in devices
-                              if "opencl" not in m and m.get("id") != "host-cpu"
+                              if m.get("id") != "host-cpu"
                               and m.get("type") == "cpu"), None)
             elif "opencl" in d:
                 match = next((m for m in devices
@@ -285,14 +315,17 @@ def build_entry(host_id, tool_versions, existing=None):
             if v:
                 tools[t] = v
 
-    return {
-        "id": host_id,
-        "hostname": socket.gethostname(),
-        "os": detect_os(),
-        "cpu": detect_cpu(),
-        "devices": devices,
-        "tools": tools,
-    }
+    entry = {"id": host_id, "os": detect_os(), "cpu": detect_cpu()}
+    # Preserve curated host-level fields (ram_gib, swap_gib, ...) across
+    # re-runs; os/cpu/devices/tools are refreshed. hostname is dropped (a
+    # local, non-publish-safe string).
+    if existing is not None:
+        for k, v in existing.items():
+            if k not in ("id", "os", "cpu", "devices", "tools", "hostname"):
+                entry[k] = v
+    entry["devices"] = devices
+    entry["tools"] = tools
+    return entry
 
 
 def load_hosts_doc():
@@ -301,10 +334,24 @@ def load_hosts_doc():
     return {"hosts": []}
 
 
+def _print_followup(host_id, used_default_host):
+    """Print the host id + next-step hint to stderr, so stdout stays pure
+    JSON (redirectable / pipeable) while the user still sees the hint."""
+    lines = [
+        "",
+        f"Host id: {host_id}",
+        f"Next:    python3 scripts/label_devices.py --host={host_id}",
+    ]
+    if used_default_host:
+        lines.append(f"note: host id defaults to this machine's hostname ('{host_id}');")
+        lines.append("      for a publish-safe id re-run with --host=<slug> (e.g. --host=i5-irisxe)")
+    print("\n".join(lines), file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default=socket.gethostname(),
-                        help="Host id to register (default: this hostname)")
+    parser.add_argument("--host", default=None,
+                        help="Host id to register (default: this machine's hostname)")
     parser.add_argument("--merge", action="store_true",
                         help="Merge entry into results/hosts.json (replaces existing entry)")
     parser.add_argument("--tool-version", action="append", default=[], metavar="TOOL=VERSION",
@@ -318,19 +365,24 @@ def main():
         k, v = kv.split("=", 1)
         tool_versions[k.strip()] = v.strip()
 
+    used_default_host = args.host is None
+    host_id = args.host if not used_default_host else socket.gethostname()
+
     doc = load_hosts_doc()
-    existing = next((h for h in doc["hosts"] if h.get("id") == args.host), None)
-    entry = build_entry(args.host, tool_versions, existing=existing)
+    existing = next((h for h in doc["hosts"] if h.get("id") == host_id), None)
+    entry = build_entry(host_id, tool_versions, existing=existing)
 
     if args.merge:
-        doc["hosts"] = [h for h in doc["hosts"] if h.get("id") != args.host]
+        doc["hosts"] = [h for h in doc["hosts"] if h.get("id") != host_id]
         doc["hosts"].append(entry)
         doc["hosts"].sort(key=lambda h: h["id"])
         HOSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
         HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
-        print(f"Merged host '{args.host}' into {HOSTS_FILE}")
+        print(f"Merged host '{host_id}' into {HOSTS_FILE}")
     else:
         print(json.dumps(entry, indent=2))
+
+    _print_followup(host_id, used_default_host)
 
 
 if __name__ == "__main__":
