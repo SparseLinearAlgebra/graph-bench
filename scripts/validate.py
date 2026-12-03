@@ -67,9 +67,9 @@ def validate_hosts(doc):
                 for f in ("platform", "device"):
                     if not isinstance(oc.get(f), int):
                         errors.append(f"hosts.json: host '{hid}' device '{did}' opencl.{f} must be int")
-                if d.get("type") != "gpu":
-                    errors.append(f"hosts.json: host '{hid}' device '{did}' has an opencl "
-                                  f"mapping but type is not 'gpu' (spla only runs on GPU devices)")
+                # spla targets both GPU devices and PoCL CPU devices
+                # (spla >= b7d2159, gh-235), so opencl mappings are valid
+                # on any device type.
     return errors
 
 

@@ -29,11 +29,15 @@
           "id": "pocl-cpu",
           "vendor": "intel",
           "type": "cpu",
-          "name": "PoCL (host CPU)"
+          "name": "PoCL (host CPU)",
+          "opencl": {
+            "platform": 0,
+            "device": 0
+          }
         }
       ],
       "tools": {
-        "spla": "816e64fa",
+        "spla": "b7d2159",
         "gunrock": "v2.2.0+atomic-fix (CCCL 2.5.0)",
         "lagraph": "v1.2.2"
       },
@@ -59,17 +63,22 @@
             "platform": 0,
             "device": 0
           },
+          "cores": 32,
           "form_factor": "integrated"
         },
         {
           "id": "pocl-cpu",
           "vendor": "unknown",
           "type": "cpu",
-          "name": "PoCL (host CPU)"
+          "name": "PoCL (host CPU)",
+          "opencl": {
+            "platform": 1,
+            "device": 0
+          }
         }
       ],
       "tools": {
-        "spla": "816e64fa",
+        "spla": "b7d2159",
         "lagraph": "v1.2.2"
       },
       "hostname": "hype"
@@ -103,11 +112,15 @@
           "id": "pocl-cpu",
           "vendor": "intel",
           "type": "cpu",
-          "name": "PoCL (host CPU)"
+          "name": "PoCL (host CPU)",
+          "opencl": {
+            "platform": 0,
+            "device": 0
+          }
         }
       ],
       "tools": {
-        "spla": "816e64fa",
+        "spla": "b7d2159",
         "gunrock": "v2.2.0+atomic-fix",
         "lagraph": "v1.2.2"
       },
@@ -133,17 +146,22 @@
             "platform": 1,
             "device": 0
           },
+          "cores": 640,
           "form_factor": "integrated"
         },
         {
           "id": "pocl-cpu",
           "vendor": "intel",
           "type": "cpu",
-          "name": "cpu-haswell-13th Gen Intel(R) Core(TM) i5-1340P"
+          "name": "cpu-haswell-13th Gen Intel(R) Core(TM) i5-1340P",
+          "opencl": {
+            "platform": 0,
+            "device": 0
+          }
         }
       ],
       "tools": {
-        "spla": "816e64f",
+        "spla": "b7d2159",
         "gunrock": "v2.2.0",
         "lagraph": "v1.2.2"
       },
@@ -169,6 +187,7 @@
             "platform": 0,
             "device": 0
           },
+          "cores": 512,
           "form_factor": "integrated"
         },
         {
@@ -189,11 +208,15 @@
           "id": "pocl-cpu",
           "vendor": "amd",
           "type": "cpu",
-          "name": "PoCL (host CPU)"
+          "name": "PoCL (host CPU)",
+          "opencl": {
+            "platform": 1,
+            "device": 0
+          }
         }
       ],
       "tools": {
-        "spla": "816e64fa",
+        "spla": "b7d2159",
         "gunrock": "v2.2.0+atomic-fix",
         "lagraph": "v1.2.2"
       },

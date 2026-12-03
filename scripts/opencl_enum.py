@@ -16,13 +16,16 @@ How it works
 ------------
 On startup `spla::Library::get()` initializes the OpenCL accelerator with
 platform/device taken from the SPLA_OPENCL_PLATFORM / SPLA_OPENCL_DEVICE
-environment variables (default 0/0). If that platform has no GPU-type
-device (spla's set_device filters CL_DEVICE_TYPE_GPU), initialization
-fails and the library falls back to CPU-only, printing `env: none`.
+environment variables (default 0/0). spla's set_device prefers GPU-type
+devices and falls back to CPU devices (e.g. PoCL) when the platform has
+no GPU (spla >= b7d2159, gh-235); if the platform has no device at all,
+initialization fails and the library falls back to CPU-only, printing
+`env: none`.
 
 So probing platform p with SPLA_OPENCL_PLATFORM=p yields:
-  env: none                                      -> p has no GPU device
-  env: OpenCL Acc <P> device: <D> vendor:<v> ... -> p has a GPU device
+  env: none                                      -> p has no device
+  env: OpenCL Acc <P> device: <D> vendor:<v> ... -> p has a device;
+      v in {nvidia, amd, intel, img} -> GPU, v == pocl_cpu -> PoCL CPU
 
 Device index d > 0 on a working platform is probed with --device=d; if
 the resulting env line is unchanged (stale), device d does not exist.
@@ -46,6 +49,9 @@ import config
 MAX_PLATFORMS = 8
 MAX_DEVICES = 4
 PROBE_TIMEOUT = 60  # seconds; a hung probe counts as "no device"
+
+GPU_VENDORS = ("nvidia", "amd", "intel", "img")
+POCL_VENDOR = "pocl_cpu"  # spla's vendor code for PoCL CPU devices
 
 ENV_RE = re.compile(
     r"^env: OpenCL Acc (?P<platform>.+) device: (?P<device>.+) "
@@ -109,8 +115,9 @@ def _parse_env(line: str):
 
 def enumerate(repo_root: Path):
     """Return [{platform, name, devices: [{device, name, vendor}]}] for every
-    platform that has at least one GPU-type device, as seen by the spla
-    binary. Platforms without GPU devices (e.g. PoCL CPU) are omitted."""
+    platform that has at least one device, as seen by the spla binary.
+    GPU devices carry vendor in {nvidia, amd, intel, img}; PoCL CPU
+    devices carry vendor 'pocl_cpu' (spla >= b7d2159, gh-235)."""
     mapping = []
     for p in range(MAX_PLATFORMS):
         line0 = _probe(repo_root, p, 0)
@@ -145,10 +152,12 @@ def lookup(mapping, platform: int, device: int):
 
 def verify_device(mapping, device_entry) -> str | None:
     """Check that the (platform, device) in a hosts.json device entry resolves
-    to a GPU device with a matching vendor, as seen by the spla binary.
+    to a device with a matching vendor, as seen by the spla binary.
 
-    Returns None if OK, else an error message. Entries without an `opencl`
-    key are not OpenCL targets and are skipped.
+    GPU entries (vendor nvidia/amd/intel/img) must resolve to the same GPU
+    vendor; cpu entries must resolve to a 'pocl_cpu' device. Returns None if
+    OK, else an error message. Entries without an `opencl` key are not
+    OpenCL targets and are skipped.
     """
     oc = device_entry.get("opencl")
     if oc is None:
@@ -159,10 +168,15 @@ def verify_device(mapping, device_entry) -> str | None:
                          + ", ".join(d["name"] for d in p["devices"])
                          for p in mapping) or "none"
         return (f"opencl platform {oc['platform']}/device {oc['device']} has no "
-                f"GPU device (spla sees: {seen})")
+                f"device (spla sees: {seen})")
     expected_vendor = device_entry.get("vendor")
-    if expected_vendor in ("nvidia", "amd", "intel", "img") \
-            and actual["vendor"] != expected_vendor:
+    if device_entry.get("type") == "cpu":
+        if actual["vendor"] != POCL_VENDOR:
+            return (f"opencl platform {oc['platform']}/device {oc['device']} "
+                    f"resolves to vendor '{actual['vendor']}' ({actual['name']}), "
+                    f"expected a PoCL CPU device")
+        return None
+    if expected_vendor in GPU_VENDORS and actual["vendor"] != expected_vendor:
         return (f"opencl platform {oc['platform']}/device {oc['device']} resolves "
                 f"to vendor '{actual['vendor']}' ({actual['name']}), expected "
                 f"'{expected_vendor}'")
@@ -174,6 +188,7 @@ def format_table(mapping) -> str:
     for p in mapping:
         lines.append(f"  platform {p['platform']}: {p['name']}")
         for d in p["devices"]:
-            lines.append(f"    device {d['device']}: [gpu] {d['name']} "
+            kind = "cpu" if d["vendor"] == POCL_VENDOR else "gpu"
+            lines.append(f"    device {d['device']}: [{kind}] {d['name']} "
                          f"(vendor: {d['vendor']})")
     return "\n".join(lines)

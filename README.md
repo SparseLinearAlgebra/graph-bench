@@ -97,6 +97,13 @@ and devices lives in [results/hosts.json](./results/hosts.json); measurements
 are appended to [results/runs.jsonl](./results/runs.jsonl) (one JSON record per
 tool × algorithm × graph run, with host/device metadata and avg/sd/min/max timings).
 
+Device entries carry optional attributes: `vendor` (nvidia/amd/intel/img/unknown),
+`type` (cpu/gpu), `form_factor` (integrated/discrete, GPU only), `mobile` (bool,
+discrete GPUs only), `memory_gb`, and `cores`. `cores` is the count of the
+*smallest shader unit* of the GPU (CUDA cores, AMD SPs, Intel EU×8 ALUs, ...),
+the same convention as the original benchmark figures — it is used to
+normalize throughput (nnz/s/core).
+
 #### 6.1 Register your host
 
 On the machine you want to benchmark, run the host survey. It detects the OS,

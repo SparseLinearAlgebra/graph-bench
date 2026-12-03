@@ -12,9 +12,9 @@ runs. If --audit reports a mismatch, fix the opencl.platform/device values
 in results/hosts.json to match the table (or re-run this script after
 changing the ICD configuration).
 
-Note: only platforms with GPU-type devices are listed - spla's set_device
-filters CL_DEVICE_TYPE_GPU, so CPU-only platforms (e.g. PoCL) are not
-usable by spla and must not carry an opencl mapping in hosts.json.
+Since spla >= b7d2159 (gh-235), set_device falls back to CPU devices on
+GPU-less platforms, so the table also lists PoCL CPU devices (marked
+[cpu], vendor pocl_cpu); they are valid opencl targets in hosts.json.
 """
 import argparse
 import json
@@ -39,7 +39,7 @@ def main():
     except opencl_enum.OpenCLEnumError as e:
         sys.exit(f"error: {e}")
 
-    print(f"OpenCL GPU devices as seen by the spla binary "
+    print(f"OpenCL devices as seen by the spla binary "
           f"({opencl_enum.find_spla_bin(repo_root)}):")
     print(opencl_enum.format_table(mapping))
 

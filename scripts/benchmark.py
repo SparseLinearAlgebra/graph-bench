@@ -23,11 +23,12 @@ def load_hosts():
 def applicable_tools(device):
     """Tools that can run on the given device entry from hosts.json.
 
-    spla only runs on GPU devices: its set_device filters CL_DEVICE_TYPE_GPU,
-    so CPU-only OpenCL platforms (e.g. PoCL) are not usable by spla.
+    spla runs on any device with an `opencl` mapping: GPU devices, and
+    PoCL CPU devices (spla >= b7d2159, gh-235: set_device falls back to
+    CPU devices on GPU-less platforms).
     """
     tools = []
-    if "opencl" in device and device.get("type") == "gpu":
+    if "opencl" in device:
         tools.append("spla")
     if device.get("type") == "gpu" and device.get("vendor") in ("nvidia", "amd"):
         tools.append("gunrock")
@@ -77,8 +78,7 @@ def main():
     # vendor ICDs in raw readdir() order, which can differ from clinfo's and
     # even change between runs - see opencl_enum.py). A stale mapping would
     # silently run on the wrong device or fall back to CPU-only.
-    spla_devices = [d for d in devices
-                    if "opencl" in d and d.get("type") == "gpu"]
+    spla_devices = [d for d in devices if "opencl" in d]
     if spla_devices and (tool_filter is None or "spla" in tool_filter):
         import opencl_enum
         try:

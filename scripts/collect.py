@@ -91,13 +91,15 @@ def detect_opencl_clinfo():
 def detect_opencl():
     """Detect OpenCL devices for the registry.
 
-    GPU devices: authoritative platform/device mapping from the spla binary
-    probe (opencl_enum.enumerate) - clinfo's order is not reliable for spla.
-    CPU-only devices (e.g. PoCL): discovered via clinfo and recorded WITHOUT
-    an `opencl` key, since no tool can target them (spla filters
-    CL_DEVICE_TYPE_GPU). Falls back to clinfo for everything if the spla
-    binary is not built yet (indices then unverified - run
-    scripts/discover_opencl.py after building spla).
+    GPU devices and PoCL CPU devices: authoritative platform/device mapping
+    from the spla binary probe (opencl_enum.enumerate) - clinfo's order is
+    not reliable for spla. Since spla >= b7d2159 (gh-235) set_device falls
+    back to CPU devices on GPU-less platforms, the probe also sees PoCL CPU
+    devices (vendor 'pocl_cpu'); their registry vendor is derived from the
+    device name (the host CPU's vendor). clinfo CPU devices are added only
+    when the probe did not see them (e.g. spla binary not built yet -
+    indices then unverified, run scripts/discover_opencl.py after building
+    spla).
     """
     clinfo_devices = detect_opencl_clinfo()
     try:
@@ -119,20 +121,24 @@ def detect_opencl():
             for d in clinfo_devices
         ]
 
-    devices = [
-        {
-            "id": slug(d["name"]),
-            "vendor": d["vendor"],
-            "type": "gpu",
-            "name": d["name"],
-            "opencl": {"platform": p["platform"], "device": d["device"]},
-            **device_attrs(d["name"], "gpu"),
-        }
-        for p in spla_mapping
-        for d in p["devices"]
-    ]
+    devices = []
+    probed_cpu_names = []
+    for p in spla_mapping:
+        for d in p["devices"]:
+            is_pocl_cpu = d["vendor"] == opencl_enum.POCL_VENDOR
+            dev_type = "cpu" if is_pocl_cpu else "gpu"
+            devices.append({
+                "id": slug(d["name"]),
+                "vendor": vendor_of(d["name"], dev_type) if is_pocl_cpu else d["vendor"],
+                "type": dev_type,
+                "name": d["name"],
+                "opencl": {"platform": p["platform"], "device": d["device"]},
+                **device_attrs(d["name"], dev_type),
+            })
+            if is_pocl_cpu:
+                probed_cpu_names.append(d["name"])
     for d in clinfo_devices:
-        if d["type"] == "cpu":
+        if d["type"] == "cpu" and not any(_names_match(n, d["name"]) for n in probed_cpu_names):
             devices.append({
                 "id": slug(d["name"]),
                 "vendor": vendor_of(d["name"], d["type"]),
@@ -230,7 +236,13 @@ def build_entry(host_id, tool_versions, existing=None):
         devices = [dict(d) for d in existing.get("devices", [])]
         for d in detected:
             match = None
-            if "opencl" in d:
+            if d.get("type") == "cpu" and "opencl" in d:
+                # PoCL CPU device (spla >= b7d2159): match the curated
+                # non-native cpu entry (may lack an opencl key pre-update)
+                match = next((m for m in devices
+                              if "opencl" not in m and m.get("id") != "host-cpu"
+                              and m.get("type") == "cpu"), None)
+            elif "opencl" in d:
                 match = next((m for m in devices
                               if m.get("type") == "gpu"
                               and _names_match(m.get("name", ""), d["name"])), None)
