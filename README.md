@@ -16,6 +16,9 @@ Benchmarks suite for performance study of various graph analysis frameworks for 
 
 | Name              | Vertices |   Edges | Avg Deg | Sd Deg | Min Deg |   Max Deg |                                                                                              Link |
 |:------------------|---------:|--------:|--------:|-------:|--------:|----------:|--------------------------------------------------------------------------------------------------:|
+| bcsstk08          |     1.1K |    5.9K |    11.1 |   21.1 |     0.0 |     338.0 | [link](https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk08.tar.gz) |
+| 1138_bus          |     1.1K |    1.5K |     2.6 |    1.8 |     1.0 |      17.0 | [link](https://suitesparse-collection-website.herokuapp.com/MM/HB/1138_bus.tar.gz) |
+| bcsstk33          |     8.7K |  291.6K |    66.7 |   16.1 |    19.0 |     140.0 | [link](https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk33.tar.gz) |
 | coAuthorsCiteseer |   227.3K |    1.6M |     7.2 |   10.6 |     0.0 |    1372.0 | [link](https://suitesparse-collection-website.herokuapp.com/MM/DIMACS10/coAuthorsCiteseer.tar.gz) |
 | mycielskian19     |   393.2K |  903.2M |  2296.4 | 3950.8 |     0.0 |  196606.0 |                                            [link](http://sparse.tamu.edu/Mycielski/mycielskian19) |
 | coPapersDBLP      |   540.5K |   30.5M |    56.4 |   66.2 |     0.0 |    3299.0 |      [link](https://suitesparse-collection-website.herokuapp.com/MM/DIMACS10/coPapersDBLP.tar.gz) |
