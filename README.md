@@ -35,6 +35,18 @@ Benchmarks suite for performance study of various graph analysis frameworks for 
 | road_central      |    14.1M |   33.9M |     2.4 |    0.9 |     0.0 |       8.0 |                                              [link](http://sparse.tamu.edu/DIMACS10/road_central) |
 | twitter7          |    41.7M | 2405.0M |    57.7 |  401.5 |     0.0 | 2997490.0 |                                                      [link](http://sparse.tamu.edu/SNAP/twitter7) |
 
+## Patches
+
+The `deps/*` submodules are pinned at upstream commits and are never modified
+in place; all local changes live in [patches/](./patches):
+
+| Patch | Purpose | Applied |
+|:------|:--------|:--------|
+| `gunrock-v2.2.0-atomic-fix.patch` | Bug fix: gunrock v2.2.0 atomic-add loses the CUDA path | automatically by `scripts/build_gunrock.py` |
+| `spla-answer-dump.patch` | Verification: spla examples dump their answers | on demand, for verify builds |
+| `gunrock-answer-dump.patch` | Verification: gunrock BFS dumps its answer | on demand, for verify builds |
+| `lagraph-answer-check.patch` | Verification: enables `LG_CHECK_RESULT=1` + answer dump/check in the LAGraph demos | on demand (e.g. `scripts/lagraph_verify.sh`) |
+
 ## Instructions
 
 ### 1. How to get source code
@@ -63,7 +75,8 @@ python3 scripts/build_spla.py
 
 #### 2.2 Gunrock
 
-Build bundled Gunrock library.
+Build bundled Gunrock library. The build automatically applies
+`patches/gunrock-v2.2.0-atomic-fix.patch` (see [Patches](#patches)).
 
 ```shell
 python3 scripts/build_gunrock.py
@@ -83,7 +96,7 @@ Download all graphs one by one archives and extract into [dataset](./dataset) fo
 Alternatively, download all graphs within single archive
 from [Google Drive](https://drive.google.com/file/d/14RHaC_Ze_qoeb2GuhXOkirVaTvkRlv35/view?usp=share_link).
 
-### 5. How to prepare data
+### 4. How to prepare data
 
 After dataset unpack into [dataset](./dataset) folder you have to run convert tool to prepare graphs.
 
@@ -93,13 +106,15 @@ python3 scripts/convert.py
 
 This tool uses spla `convert.exe` to convert source `.mtx` files into undirected `.mtx` graphs.
 
-### 6. How to run benchmarks
+### 5. How to run benchmarks
 
 Benchmarks are recorded per host and per device. The registry of known hosts
 and devices lives in [results/hosts.json](./results/hosts.json); measurements
 are appended to [results/runs.jsonl](./results/runs.jsonl) (one JSON record per
 tool × algorithm × graph run, with host/device metadata and avg/sd/min/max timings).
 
+Host entries carry an `id` (a hardware slug, e.g. `ryzen-v100`), `os`, `cpu`,
+`ram_gib` (and `swap_gib` where known), the device list, and per-tool versions.
 Device entries carry optional attributes: `vendor` (nvidia/amd/intel/img/unknown),
 `type` (cpu/gpu), `form_factor` (integrated/discrete, GPU only), `mobile` (bool,
 discrete GPUs only), `memory_gb`, and `cores`. `cores` is the count of the
@@ -107,10 +122,13 @@ discrete GPUs only), `memory_gb`, and `cores`. `cores` is the count of the
 the same convention as the original benchmark figures — it is used to
 normalize throughput (nnz/s/core).
 
-#### 6.1 Register your host
+#### 5.1 Register your host
 
 On the machine you want to benchmark, run the host survey. It detects the OS,
-CPU, OpenCL platforms/devices (via `clinfo`) and tool versions:
+CPU, OpenCL platforms/devices and tool versions. OpenCL indices are taken from
+the spla binary's own ICD loader (authoritative — `clinfo`'s alphabetical
+ordering is not what applications see); audit them with
+`python3 scripts/discover_opencl.py --audit`:
 
 ```shell
 python3 scripts/collect.py            # print the detected host entry
@@ -121,7 +139,7 @@ Review the merged entry (device ids, tool versions) before committing.
 Re-running `--merge` is idempotent: curated device ids are kept, names and
 versions are refreshed.
 
-#### 6.2 Run benchmarks
+#### 5.2 Run benchmarks
 
 Run all algorithms & graphs & tools on all devices of this host.
 
@@ -167,7 +185,28 @@ See help for more options.
 python3 scripts/benchmark.py -h
 ```
 
-### 7. Contributing results
+#### 5.3 Verify correctness
+
+Timings are only meaningful if the answers are right. `scripts/verify.py`
+runs each tool's built-in CPU-reference self-checks and reports PASS/FAIL:
+
+```shell
+python3 scripts/verify.py --host <host-id> --device <device> --tool <tool>
+```
+
+- **spla** — the examples always compute a naive CPU reference and compare
+  (`CHECK acc` / `VERIFY:` lines).
+- **gunrock** — `--validate` (GPU vs its own CPU reference).
+- **lagraph** — built-in `LG_check_*` checks; requires a build with
+  `LG_CHECK_RESULT=1` (apply `patches/lagraph-answer-check.patch`, see
+  `scripts/lagraph_verify.sh`). PageRank is checked **sink-aware**: LAGraph's
+  GAP method ignores sinks, so the expected rank sum is `1 − d·N/n` when the
+  graph has isolated vertices.
+
+Small-graph spot checks additionally compare answer dumps against the
+pure-Python reference (`scripts/reference.py`).
+
+### 6. Contributing results
 
 To add results from your own hardware:
 
@@ -185,7 +224,29 @@ python3 scripts/render_dashboard.py   # -> dashboard/index.html (self-contained)
 ```
 
 The dashboard derives everything (hosts, devices, tools, algorithms, graphs)
-from the data, so new hardware needs no code changes.
+from the data, so new hardware needs no code changes. Its Data tab shows a
+Hosts panel (OS, CPU, RAM, GPUs per host) alongside the raw records.
+
+## Results
+
+The live view of all results is the interactive dashboard (see
+[Contributing results](#6-contributing-results)): it derives hosts, devices,
+tools, algorithms and graphs from `results/` and is rebuilt by CI on every
+merge.
+
+Static figures (spla-README style, all sharing the same 9-graph set) live in
+[docs/figures/](./docs/figures) and are regenerated deterministically:
+
+```shell
+python3 scripts/render_figures.py                # PNG (150 dpi)
+python3 scripts/render_figures.py --formats pdf  # vector PDF (for LaTeX)
+```
+
+| Figure | Shows |
+|:-------|:------|
+| `nvidia_comparison` | spla (PoCL/CPU), spla (V100) and gunrock (V100) vs the LAGraph-on-CPU baseline, per algorithm |
+| `gpu_scalability` | spla throughput in edges/s per smallest shader unit on all five GPUs, per algorithm |
+| `igpu_comparison` | spla on three integrated GPUs (Vega 8, Iris Xe, PowerVR) vs LAGraph on each iGPU's own host CPU, per algorithm |
 
 ## License
 
