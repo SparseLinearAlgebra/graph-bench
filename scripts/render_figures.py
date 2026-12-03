@@ -11,7 +11,9 @@ All figures show the SAME set of graphs: those with ok records on
 every platform of all figures, for all four algorithms (no failures
 anywhere in any figure).
 
-Figures (PNG, 150 dpi, written to --outdir, default docs/figures/):
+Figures (written to --outdir, default docs/figures/) in the formats
+given by --formats (comma-separated, default "png"; "pdf" is vector
+output for LaTeX):
 
   1. nvidia_comparison.png
      "Comparison on a Nvidia GPU" (spla README style): one panel per
@@ -34,6 +36,7 @@ Figures (PNG, 150 dpi, written to --outdir, default docs/figures/):
 
 Usage:
   python3 scripts/render_figures.py [--outdir docs/figures]
+                                    [--formats png,pdf]
 """
 import argparse
 import json
@@ -160,6 +163,19 @@ def common_graphs(rec, graphs, pairs, ipairs, host="ryzen-v100"):
     return sel
 
 
+def save_fig(fig, out, formats):
+    """Save the figure in each requested format (png rasterized at
+    150 dpi, pdf as vector — for LaTeX). `out` supplies the base name."""
+    for fmt in formats:
+        p = out.with_suffix("." + fmt)
+        if fmt == "png":
+            fig.savefig(p, dpi=150)
+        else:
+            fig.savefig(p)
+        print(f"wrote {p}")
+    plt.close(fig)
+
+
 def plot_bars(ax, xs, vals, width, label=None, color=None):
     """Bars with NaN gaps (keeps x positions aligned)."""
     arr = np.ma.masked_invalid(
@@ -168,7 +184,7 @@ def plot_bars(ax, xs, vals, width, label=None, color=None):
     ax.bar(xs, arr, width=width, label=label, color=color)
 
 
-def fig_nvidia_comparison(rec, graphs, gs, out, host="ryzen-v100"):
+def fig_nvidia_comparison(rec, graphs, gs, out, formats, host="ryzen-v100"):
     """spla & gunrock on the V100 vs spla-PoCL on the CPU; the dashed
     1.0 line is the LAGraph-on-CPU baseline (no LAGraph bar)."""
     base_dev, cpu_dev, gpu_dev = "host-cpu", "pocl-cpu", "v100"
@@ -203,12 +219,10 @@ def fig_nvidia_comparison(rec, graphs, gs, out, host="ryzen-v100"):
         ax.set_ylabel("speedup vs LAGraph")
     axes[0][0].legend(fontsize=8, loc="upper left")
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
-    plt.close(fig)
-    print(f"wrote {out}")
+    save_fig(fig, out, formats)
 
 
-def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out):
+def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
     """spla throughput per core on every GPU device, one panel per
     algorithm; floating legend with full device names + core counts."""
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
@@ -239,12 +253,10 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out):
         ax.set_ylabel("edges / s / core")
     axes[0][0].legend(fontsize=9, loc="upper left", framealpha=0.55)
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
-    plt.close(fig)
-    print(f"wrote {out}")
+    save_fig(fig, out, formats)
 
 
-def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out):
+def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out, formats):
     """spla on the three integrated GPUs, each normalized against
     LAGraph on its own host's CPU; one panel per algorithm."""
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
@@ -277,16 +289,22 @@ def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out):
         ax.set_ylabel("speedup vs LAGraph")
     axes[0][0].legend(fontsize=8, loc="upper left", framealpha=0.55)
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
-    plt.close(fig)
-    print(f"wrote {out}")
+    save_fig(fig, out, formats)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--outdir", default=str(config.ROOT / "docs" / "figures"))
     ap.add_argument("--host", default="ryzen-v100")
+    ap.add_argument("--formats", default="png",
+                    help="comma-separated output formats: png, pdf "
+                         "(pdf is vector, for LaTeX)")
     args = ap.parse_args()
+
+    formats = [f.strip() for f in args.formats.split(",") if f.strip()]
+    for f in formats:
+        if f not in ("png", "pdf"):
+            ap.error(f"unsupported format {f!r} (use png, pdf)")
 
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -297,11 +315,11 @@ def main():
     gs = common_graphs(rec, graphs, pairs, ipairs, args.host)
     print(f"common graphs ({len(gs)}): {', '.join(gs)}")
     fig_nvidia_comparison(rec, graphs, gs, outdir / "nvidia_comparison.png",
-                          args.host)
+                          formats, args.host)
     fig_gpu_scalability(rec, graphs, hosts, pairs, gs,
-                        outdir / "gpu_scalability.png")
+                        outdir / "gpu_scalability.png", formats)
     fig_igpu_comparison(rec, graphs, hosts, ipairs, gs,
-                        outdir / "igpu_comparison.png")
+                        outdir / "igpu_comparison.png", formats)
 
 
 if __name__ == "__main__":
