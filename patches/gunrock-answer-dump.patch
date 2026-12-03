@@ -1,0 +1,111 @@
+diff --git a/examples/algorithms/bfs/bfs.cu b/examples/algorithms/bfs/bfs.cu
+index ef92ac0..82d6980 100644
+--- a/examples/algorithms/bfs/bfs.cu
++++ b/examples/algorithms/bfs/bfs.cu
+@@ -5,6 +5,9 @@
+ 
+ #include "bfs_cpu.hxx"  // Reference implementation
+ 
++#include <cstdlib>
++#include <fstream>
++
+ using namespace gunrock;
+ using namespace memory;
+ 
+@@ -96,6 +99,13 @@ void test_bfs(int num_arguments, char** argument_array) {
+   std::cout << "GPU Elapsed Time : " << run_times[n_runs - 1] << " (ms)"
+             << std::endl;
+ 
++  // Answer dump (benchmark cross-tool verification instrumentation)
++  if (const char* dump = std::getenv("ANSWER_DUMP")) {
++    thrust::host_vector<vertex_t> h_dump(distances);
++    std::ofstream f(dump);
++    for (size_t i = 0; i < n_vertices; i++) f << h_dump[i] << "\n";
++  }
++
+   // --
+   // CPU Run
+ 
+diff --git a/examples/algorithms/pr/pr.cu b/examples/algorithms/pr/pr.cu
+index 4dac21b..0a70b01 100644
+--- a/examples/algorithms/pr/pr.cu
++++ b/examples/algorithms/pr/pr.cu
+@@ -2,6 +2,9 @@
+ #include <gunrock/util/performance.hxx>
+ #include <gunrock/io/parameters.hxx>
+ 
++#include <cstdlib>
++#include <fstream>
++
+ using namespace gunrock;
+ using namespace memory;
+ 
+@@ -89,6 +92,13 @@ void test_pr(int num_arguments, char** argument_array) {
+ 
+   std::cout << "GPU Elapsed Time : " << run_times[arguments.num_runs - 1]
+             << " (ms)" << std::endl;
++
++  // Answer dump (benchmark cross-tool verification instrumentation)
++  if (const char* dump = std::getenv("ANSWER_DUMP")) {
++    thrust::host_vector<weight_t> h_dump(p);
++    std::ofstream f(dump);
++    for (size_t i = 0; i < n_vertices; i++) f << h_dump[i] << "\n";
++  }
+ }
+ 
+ int main(int argc, char** argv) {
+diff --git a/examples/algorithms/sssp/sssp.cu b/examples/algorithms/sssp/sssp.cu
+index 54b3c77..819496f 100644
+--- a/examples/algorithms/sssp/sssp.cu
++++ b/examples/algorithms/sssp/sssp.cu
+@@ -3,6 +3,9 @@
+ #include <gunrock/util/performance.hxx>
+ #include <gunrock/io/parameters.hxx>
+ 
++#include <cstdlib>
++#include <fstream>
++
+ using namespace gunrock;
+ using namespace memory;
+ 
+@@ -99,6 +102,13 @@ void test_sssp(int num_arguments, char** argument_array) {
+   std::cout << "GPU Elapsed Time : " << run_times[arguments.num_runs - 1]
+             << " (ms)" << std::endl;
+ 
++  // Answer dump (benchmark cross-tool verification instrumentation)
++  if (const char* dump = std::getenv("ANSWER_DUMP")) {
++    thrust::host_vector<vertex_t> h_dump(distances);
++    std::ofstream f(dump);
++    for (size_t i = 0; i < n_vertices; i++) f << h_dump[i] << "\n";
++  }
++
+   // --
+   // CPU Run
+ 
+diff --git a/examples/algorithms/tc/tc.cu b/examples/algorithms/tc/tc.cu
+index f4935bf..97fa940 100644
+--- a/examples/algorithms/tc/tc.cu
++++ b/examples/algorithms/tc/tc.cu
+@@ -3,6 +3,8 @@
+ #include <gunrock/algorithms/tc.hxx>
+ #include "tc_cpu.hxx"
+ 
++#include <cstdlib>
++#include <fstream>
+ #include <cxxopts.hpp>
+ 
+ using namespace gunrock;
+@@ -106,6 +108,13 @@ void test_tc(int num_arguments, char** argument_array) {
+   }
+   std::cout << "GPU Elapsed Time : " << gpu_elapsed << " (ms)" << std::endl;
+ 
++  // Answer dump (benchmark cross-tool verification instrumentation)
++  if (const char* dump = std::getenv("ANSWER_DUMP")) {
++    thrust::host_vector<count_t> h_dump(triangles_count);
++    std::ofstream f(dump);
++    for (size_t i = 0; i < n_vertices; i++) f << h_dump[i] << "\n";
++  }
++
+   // --
+   // CPU validation
+   if (arguments.validate) {

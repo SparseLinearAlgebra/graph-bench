@@ -1,0 +1,113 @@
+diff --git a/examples/bfs.cpp b/examples/bfs.cpp
+index e51dad8..0a17a4e 100644
+--- a/examples/bfs.cpp
++++ b/examples/bfs.cpp
+@@ -104,6 +104,9 @@ int main(int argc, const char* const* argv) {
+             spla::bfs(v_acc, A, s, desc);
+             timer_gpu.lap_end();
+         }
++
++        std::string dump_path;
++        if (answer_dump_enabled(dump_path)) dump_answer_int(dump_path.c_str(), v_acc);
+     }
+ 
+     if (args[OPT_RUN_REF].as<bool>()) {
+diff --git a/examples/common.hpp b/examples/common.hpp
+index 5b1f96e..bd25db7 100644
+--- a/examples/common.hpp
++++ b/examples/common.hpp
+@@ -31,7 +31,10 @@
+ #include <spla.hpp>
+ 
+ #include <cmath>
++#include <cstdlib>
++#include <fstream>
+ #include <iostream>
++#include <string>
+ #include <vector>
+ 
+ void verify_exact(const char* where, int a, int b) {
+@@ -79,5 +82,38 @@ void verify_exact(const char* where, const spla::ref_ptr<spla::Vector>& a, const
+         }
+     }
+ }
++// ---------------------------------------------------------------------------
++// Answer dumping (benchmark cross-tool verification instrumentation).
++// When the ANSWER_DUMP env var is set to a file path, the computed result
++// vector is written there (one value per line). This is pure instrumentation:
++// it runs after the timed computation and does not alter any algorithm.
++// ---------------------------------------------------------------------------
++void dump_answer_int(const char* path, const spla::ref_ptr<spla::Vector>& v) {
++    std::ofstream f(path);
++    if (!f) return;
++    const auto N = v->get_n_rows();
++    for (spla::uint i = 0; i < N; i++) {
++        int val;
++        v->get_int(i, val);
++        f << val << "\n";
++    }
++}
++
++void dump_answer_float(const char* path, const spla::ref_ptr<spla::Vector>& v) {
++    std::ofstream f(path);
++    if (!f) return;
++    const auto N = v->get_n_rows();
++    for (spla::uint i = 0; i < N; i++) {
++        float val;
++        v->get_float(i, val);
++        f << val << "\n";
++    }
++}
++
++inline bool answer_dump_enabled(std::string& path) {
++    const char* p = std::getenv("ANSWER_DUMP");
++    if (p && *p) { path = p; return true; }
++    return false;
++}
+ 
+ #endif//SPLA_COMMON_HPP
+diff --git a/examples/pr.cpp b/examples/pr.cpp
+index 3cf9c76..3dcc612 100644
+--- a/examples/pr.cpp
++++ b/examples/pr.cpp
+@@ -111,6 +111,9 @@ int main(int argc, const char* const* argv) {
+             spla::pr(v_acc, A, alpha, eps, desc);
+             timer_gpu.lap_end();
+         }
++
++        std::string dump_path;
++        if (answer_dump_enabled(dump_path)) dump_answer_float(dump_path.c_str(), v_acc);
+     }
+ 
+     if (args[OPT_RUN_REF].as<bool>()) {
+diff --git a/examples/sssp.cpp b/examples/sssp.cpp
+index d5ddf04..01d648c 100644
+--- a/examples/sssp.cpp
++++ b/examples/sssp.cpp
+@@ -105,6 +105,9 @@ int main(int argc, const char* const* argv) {
+             spla::sssp(v_acc, A, s, desc);
+             timer_gpu.lap_end();
+         }
++
++        std::string dump_path;
++        if (answer_dump_enabled(dump_path)) dump_answer_float(dump_path.c_str(), v_acc);
+     }
+ 
+     if (args[OPT_RUN_REF].as<bool>()) {
+diff --git a/examples/tc.cpp b/examples/tc.cpp
+index 90b07e3..10b303a 100644
+--- a/examples/tc.cpp
++++ b/examples/tc.cpp
+@@ -109,6 +109,12 @@ int main(int argc, const char* const* argv) {
+             spla::tc(ntrins_acc, A, B_acc, desc);
+             timer_gpu.lap_end();
+         }
++
++        std::string dump_path;
++        if (answer_dump_enabled(dump_path)) {
++            std::ofstream f(dump_path);
++            f << ntrins_acc << "\n";
++        }
+     }
+ 
+     if (args[OPT_RUN_REF].as<bool>()) {
