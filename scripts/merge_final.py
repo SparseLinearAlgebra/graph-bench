@@ -39,6 +39,27 @@ HOST_FILES = [
 REQUIRED = ("ts", "host", "device", "tool", "algo", "graph", "status")
 
 
+def dedupe(records):
+    """One record per (host, device, tool, algo, graph): prefer status ok,
+    then latest ts. Re-runs (e.g. the streamer resume re-running 10 partial
+    gunrock bfs graphs) supersede earlier records; an ok record is never
+    discarded in favor of a later error record (transient hardware failure).
+    Returns (kept, n_dropped)."""
+    best = {}
+    for r in records:
+        key = (r["host"], r["device"], r["tool"], r["algo"], r["graph"])
+        cur = best.get(key)
+        if cur is None:
+            best[key] = r
+            continue
+        # (status ok first, then ts) — higher wins
+        rank_new = (r["status"] == "ok", r["ts"])
+        rank_cur = (cur["status"] == "ok", cur["ts"])
+        if rank_new > rank_cur:
+            best[key] = r
+    return list(best.values()), len(records) - len(best)
+
+
 def check_file(path: Path, expect_host: str):
     """Return (records, problems)."""
     problems = []
@@ -75,7 +96,7 @@ def main():
     ap.add_argument("--skip-render", action="store_true")
     args = ap.parse_args()
 
-    all_lines = []
+    all_records = []
     ok = True
     for host, fname in HOST_FILES:
         path = ROOT / "results" / fname
@@ -94,14 +115,19 @@ def main():
         for p in problems:
             print(f"   PROBLEM: {p}")
             ok = False
-        all_lines.extend(lines)
+        all_records.extend(json.loads(line) for line in lines)
 
     if not ok:
         print("\nProblems found — aborting, runs.jsonl untouched.")
         sys.exit(1)
 
-    RUNS.write_text("\n".join(all_lines) + "\n")
-    print(f"\nWrote {RUNS} ({len(all_lines)} records)")
+    kept, dropped = dedupe(all_records)
+    if dropped:
+        print(f"\nDeduplicated {dropped} superseded records "
+              f"(prefer ok, then latest ts); {len(kept)} kept.")
+
+    RUNS.write_text("\n".join(json.dumps(r) for r in kept) + "\n")
+    print(f"Wrote {RUNS} ({len(kept)} records)")
 
     print("\n=== validate.py ===")
     rc = subprocess.call([sys.executable, str(Path(__file__).parent / "validate.py")])
