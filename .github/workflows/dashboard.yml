@@ -1,0 +1,43 @@
+# Results pipeline CI.
+#
+#   pull_request -> validate results/ (hosts.json + runs.jsonl)
+#   push main    -> build dashboard/index.html, upload as an Actions artifact
+#
+# Experimental stage: artifact only, no GH Pages, no release attachment.
+# Both scripts are pure-stdlib Python; no pip installs needed.
+
+name: dashboard
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate results
+        run: python3 scripts/validate.py
+
+  dashboard:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    needs: validate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Render dashboard
+        run: python3 scripts/render_dashboard.py
+      - name: Upload dashboard artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard
+          path: dashboard/index.html
+          if-no-files-found: error
