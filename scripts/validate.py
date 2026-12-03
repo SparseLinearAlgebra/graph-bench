@@ -49,6 +49,19 @@ def validate_hosts(doc):
             seen_devs.add(did)
             if d.get("type") not in ("gpu", "cpu"):
                 errors.append(f"hosts.json: host '{hid}' device '{did}' invalid type '{d.get('type')}'")
+            ff = d.get("form_factor")
+            if ff is not None:
+                if ff not in ("integrated", "discrete"):
+                    errors.append(f"hosts.json: host '{hid}' device '{did}' invalid form_factor '{ff}'")
+                elif d.get("type") != "gpu":
+                    errors.append(f"hosts.json: host '{hid}' device '{did}' has form_factor "
+                                  f"but type is not 'gpu'")
+            if "mobile" in d:
+                if not isinstance(d["mobile"], bool):
+                    errors.append(f"hosts.json: host '{hid}' device '{did}' mobile must be bool")
+                elif d.get("form_factor") != "discrete":
+                    errors.append(f"hosts.json: host '{hid}' device '{did}' has 'mobile' "
+                                  f"but form_factor is not 'discrete'")
             oc = d.get("opencl")
             if oc is not None:
                 for f in ("platform", "device"):

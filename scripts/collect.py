@@ -114,6 +114,7 @@ def detect_opencl():
                 "type": d["type"],
                 "name": d["name"],
                 "opencl": {"platform": d["platform"], "device": d["device"]},
+                **device_attrs(d["name"], d["type"]),
             }
             for d in clinfo_devices
         ]
@@ -125,6 +126,7 @@ def detect_opencl():
             "type": "gpu",
             "name": d["name"],
             "opencl": {"platform": p["platform"], "device": d["device"]},
+            **device_attrs(d["name"], "gpu"),
         }
         for p in spla_mapping
         for d in p["devices"]
@@ -162,7 +164,42 @@ def vendor_of(name, dev_type):
         return "amd"
     if "intel" in nl:
         return "intel"
+    if "powervr" in nl or "imagin" in nl:
+        return "img"
     return "unknown"
+
+
+# Name markers for GPU form factor / mobile detection (heuristic only;
+# curated values in hosts.json always win on merge).
+INTEGRATED_MARKERS = (
+    "igpu", "integrated", "iris", "uhd graphics", "hd graphics",
+    "powervr", "adreno", "mali", "apple m", "apple a",
+)
+DISCRETE_MARKERS = (
+    "geforce", "radeon rx", "radeon pro", "radeon hd", "firepro", "tesla",
+    "quadro", "rtx", "gtx", "gt ",
+)
+MOBILE_MARKERS = ("laptop", "mobile", "max-q", "max q")
+
+
+def device_attrs(name, dev_type):
+    """Derive form_factor / mobile for a GPU from its name; {} for CPUs.
+
+    - form_factor: "integrated" | "discrete" (omitted when unrecognized)
+    - mobile: bool, only for discrete GPUs (GTX 980M, RTX 4070 Laptop GPU,
+      MX550, ... vs the desktop full version)
+    """
+    if dev_type != "gpu":
+        return {}
+    nl = name.lower()
+    # AMD APUs name their iGPU "Radeon 680M" (no "RX") -> integrated
+    if re.search(r"\bradeon\s+\d+m\b", nl) or any(m in nl for m in INTEGRATED_MARKERS):
+        return {"form_factor": "integrated"}
+    if any(m in nl for m in DISCRETE_MARKERS):
+        mobile = bool(re.search(r"\bmx\d+\b|\b\d+m\b", nl)
+                      or any(m in nl for m in MOBILE_MARKERS))
+        return {"form_factor": "discrete", "mobile": mobile}
+    return {}
 
 
 def _names_match(a, b):
@@ -213,6 +250,10 @@ def build_entry(host_id, tool_versions, existing=None):
                 # curated name is kept; only fill in when missing
                 if not match.get("name"):
                     match["name"] = d["name"]
+                # curated form_factor/mobile win; fill in from detection
+                for attr in ("form_factor", "mobile"):
+                    if attr not in match and attr in d:
+                        match[attr] = d[attr]
             else:
                 devices.append(d)
     else:

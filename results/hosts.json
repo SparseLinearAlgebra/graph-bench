@@ -21,7 +21,9 @@
             "device": 0
           },
           "cores": 1920,
-          "memory_gb": 8
+          "memory_gb": 8,
+          "form_factor": "discrete",
+          "mobile": false
         },
         {
           "id": "pocl-cpu",
@@ -56,7 +58,8 @@
           "opencl": {
             "platform": 0,
             "device": 0
-          }
+          },
+          "form_factor": "integrated"
         },
         {
           "id": "pocl-cpu",
@@ -92,7 +95,9 @@
             "device": 0
           },
           "cores": 2560,
-          "memory_gb": 12
+          "memory_gb": 12,
+          "form_factor": "discrete",
+          "mobile": false
         },
         {
           "id": "pocl-cpu",
@@ -127,7 +132,8 @@
           "opencl": {
             "platform": 1,
             "device": 0
-          }
+          },
+          "form_factor": "integrated"
         },
         {
           "id": "pocl-cpu",
@@ -162,7 +168,8 @@
           "opencl": {
             "platform": 0,
             "device": 0
-          }
+          },
+          "form_factor": "integrated"
         },
         {
           "id": "v100",
@@ -174,7 +181,9 @@
             "device": 0
           },
           "cores": 5120,
-          "memory_gb": 32
+          "memory_gb": 32,
+          "form_factor": "discrete",
+          "mobile": false
         },
         {
           "id": "pocl-cpu",
