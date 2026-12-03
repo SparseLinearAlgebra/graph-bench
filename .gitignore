@@ -5,3 +5,4 @@
 !/dataset/instructions.txt
 /**/*.csv
 /**/*.pdf
+/dashboard/

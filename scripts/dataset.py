@@ -64,6 +64,13 @@ GRAPH_NAME_rgg_n_2_23_s0 = 'rgg_n_2_23_s0'
 GRAPH_NAME_road_central = 'road_central'
 GRAPH_NAME_twitter7 = 'twitter7'
 
+# Synthetic mock graphs for the smoke bench (see scripts/gen_smoke_graphs.py).
+# Intentionally NOT part of the GRAPHS_* per-algo default lists: select them
+# explicitly via `benchmark.py --graph=synth1k,synth10k,synth100k`.
+GRAPH_NAME_synth1k = 'synth1k'
+GRAPH_NAME_synth10k = 'synth10k'
+GRAPH_NAME_synth100k = 'synth100k'
+
 GRAPHS_NAMES_ALL = [
     GRAPH_NAME_coAuthorsCiteseer,
     GRAPH_NAME_mycielskian19,
@@ -97,7 +104,10 @@ GRAPHS_NAMES_SHORT = {
     GRAPH_NAME_indochina2004: "i2004",
     GRAPH_NAME_rgg_n_2_23_s0: "rggn223s0",
     GRAPH_NAME_road_central: "roadcent",
-    GRAPH_NAME_twitter7: "twit7"
+    GRAPH_NAME_twitter7: "twit7",
+    GRAPH_NAME_synth1k: "synth1k",
+    GRAPH_NAME_synth10k: "synth10k",
+    GRAPH_NAME_synth100k: "synth100k"
 }
 
 GRAPHS_NAMES_DEFAULT = [
@@ -131,6 +141,9 @@ GRAPH_indochina2004 = Graph(GRAPH_NAME_indochina2004)
 GRAPH_rgg_n_2_23_s0 = Graph(GRAPH_NAME_rgg_n_2_23_s0)
 GRAPH_road_central = Graph(GRAPH_NAME_road_central)
 GRAPH_twitter7 = Graph(GRAPH_NAME_twitter7)
+GRAPH_synth1k = Graph(GRAPH_NAME_synth1k)
+GRAPH_synth10k = Graph(GRAPH_NAME_synth10k)
+GRAPH_synth100k = Graph(GRAPH_NAME_synth100k)
 
 GRAPHS_DATA = {
     GRAPH_NAME_coAuthorsCiteseer: GRAPH_coAuthorsCiteseer,
@@ -147,7 +160,10 @@ GRAPHS_DATA = {
     GRAPH_NAME_indochina2004: GRAPH_indochina2004,
     GRAPH_NAME_rgg_n_2_23_s0: GRAPH_rgg_n_2_23_s0,
     GRAPH_NAME_road_central: GRAPH_road_central,
-    GRAPH_NAME_twitter7: GRAPH_twitter7
+    GRAPH_NAME_twitter7: GRAPH_twitter7,
+    GRAPH_NAME_synth1k: GRAPH_synth1k,
+    GRAPH_NAME_synth10k: GRAPH_synth10k,
+    GRAPH_NAME_synth100k: GRAPH_synth100k
 }
 
 GRAPHS_BFS = [

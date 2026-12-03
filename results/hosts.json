@@ -1,0 +1,194 @@
+{
+  "hosts": [
+    {
+      "id": "jblab",
+      "os": "Ubuntu 20.04.6 LTS",
+      "cpu": "Intel(R) Core(TM) i7-6700 CPU @ 3.40GHz",
+      "devices": [
+        {
+          "id": "host-cpu",
+          "vendor": "unknown",
+          "type": "cpu",
+          "name": "Host CPU (native)"
+        },
+        {
+          "id": "gtx1070",
+          "vendor": "nvidia",
+          "type": "gpu",
+          "name": "NVIDIA GeForce GTX 1070",
+          "opencl": {
+            "platform": 1,
+            "device": 0
+          },
+          "cores": 1920,
+          "memory_gb": 8
+        },
+        {
+          "id": "pocl-cpu",
+          "vendor": "intel",
+          "type": "cpu",
+          "name": "PoCL (host CPU)"
+        }
+      ],
+      "tools": {
+        "spla": "816e64fa",
+        "gunrock": "v2.2.0+atomic-fix (CCCL 2.5.0)",
+        "lagraph": "v1.2.2"
+      },
+      "hostname": "jblab"
+    },
+    {
+      "id": "jupiter",
+      "os": "Bianbu 3.0.1",
+      "cpu": "Spacemit(R) X60",
+      "devices": [
+        {
+          "id": "host-cpu",
+          "vendor": "unknown",
+          "type": "cpu",
+          "name": "Host CPU (native)"
+        },
+        {
+          "id": "powervr",
+          "vendor": "img",
+          "type": "gpu",
+          "name": "PowerVR B-Series BXE-2-32",
+          "opencl": {
+            "platform": 0,
+            "device": 0
+          }
+        },
+        {
+          "id": "pocl-cpu",
+          "vendor": "unknown",
+          "type": "cpu",
+          "name": "PoCL (host CPU)"
+        }
+      ],
+      "tools": {
+        "spla": "816e64fa",
+        "lagraph": "v1.2.2"
+      },
+      "hostname": "hype"
+    },
+    {
+      "id": "streamer",
+      "os": "Debian GNU/Linux forky/sid",
+      "cpu": "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz",
+      "devices": [
+        {
+          "id": "host-cpu",
+          "vendor": "unknown",
+          "type": "cpu",
+          "name": "Host CPU (native)"
+        },
+        {
+          "id": "rx6750xt",
+          "vendor": "amd",
+          "type": "gpu",
+          "name": "AMD Radeon RX 6750 XT (gfx1031)",
+          "opencl": {
+            "platform": 1,
+            "device": 0
+          },
+          "cores": 2560,
+          "memory_gb": 12
+        },
+        {
+          "id": "pocl-cpu",
+          "vendor": "intel",
+          "type": "cpu",
+          "name": "PoCL (host CPU)"
+        }
+      ],
+      "tools": {
+        "spla": "816e64fa",
+        "gunrock": "v2.2.0+atomic-fix",
+        "lagraph": "v1.2.2"
+      },
+      "hostname": "streamerboy"
+    },
+    {
+      "id": "vkutuev-pc",
+      "os": "Arch Linux",
+      "cpu": "13th Gen Intel(R) Core(TM) i5-1340P",
+      "devices": [
+        {
+          "id": "host-cpu",
+          "vendor": "intel",
+          "type": "cpu",
+          "name": "Host CPU (native)"
+        },
+        {
+          "id": "irisxe",
+          "vendor": "intel",
+          "type": "gpu",
+          "name": "Intel(R) Iris(R) Xe Graphics",
+          "opencl": {
+            "platform": 1,
+            "device": 0
+          }
+        },
+        {
+          "id": "pocl-cpu",
+          "vendor": "intel",
+          "type": "cpu",
+          "name": "cpu-haswell-13th Gen Intel(R) Core(TM) i5-1340P"
+        }
+      ],
+      "tools": {
+        "spla": "816e64f",
+        "gunrock": "v2.2.0",
+        "lagraph": "v1.2.2"
+      },
+      "hostname": "vkutuev-pc"
+    },
+    {
+      "id": "zhigul",
+      "os": "Ubuntu 26.04.1 LTS",
+      "cpu": "AMD Ryzen 7 PRO 5755G with Radeon Graphics",
+      "devices": [
+        {
+          "id": "host-cpu",
+          "vendor": "amd",
+          "type": "cpu",
+          "name": "Host CPU (native)"
+        },
+        {
+          "id": "vega8",
+          "vendor": "amd",
+          "type": "gpu",
+          "name": "AMD Radeon gfx90c (iGPU)",
+          "opencl": {
+            "platform": 0,
+            "device": 0
+          }
+        },
+        {
+          "id": "v100",
+          "vendor": "nvidia",
+          "type": "gpu",
+          "name": "NVIDIA Tesla V100-SXM2-32GB",
+          "opencl": {
+            "platform": 2,
+            "device": 0
+          },
+          "cores": 5120,
+          "memory_gb": 32
+        },
+        {
+          "id": "pocl-cpu",
+          "vendor": "amd",
+          "type": "cpu",
+          "name": "PoCL (host CPU)"
+        }
+      ],
+      "tools": {
+        "spla": "816e64fa",
+        "gunrock": "v2.2.0+atomic-fix",
+        "lagraph": "v1.2.2"
+      },
+      "hostname": "zhigul"
+    }
+  ]
+}

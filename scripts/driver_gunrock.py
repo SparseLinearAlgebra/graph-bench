@@ -20,11 +20,20 @@ class DriverGunrock(driver.Driver):
 
     Because only one time is printed per invocation, we collect samples by
     invoking the executable repeatedly (first invocation = warm-up).
+
+    Gunrock is built per vendor backend into separate build dirs:
+      * ``build-nvidia`` (CUDA backend, NVIDIA GPUs)
+      * ``build-amd``    (HIP backend, AMD GPUs)
+    The driver picks the dir by the ``backend`` argument; benchmark.py selects
+    the backend from the device vendor in results/hosts.json.
     """
 
-    def __init__(self):
+    def __init__(self, backend="nvidia"):
         super().__init__()
-        self.exec_dir = config.DEPS / "gunrock" / "build" / "bin"
+        if backend not in ("nvidia", "amd"):
+            raise ValueError(f"Unsupported gunrock backend: {backend}")
+        self.backend = backend
+        self.exec_dir = config.DEPS / "gunrock" / f"build-{backend}" / "bin"
         self.bfs = "bfs"
         self.sssp = "sssp"
         self.pr = "pr"
