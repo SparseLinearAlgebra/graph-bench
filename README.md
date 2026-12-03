@@ -234,8 +234,9 @@ To add results from your own hardware:
 5. Validate: `python3 scripts/validate.py`.
 6. Commit `results/hosts.json` + `results/runs.jsonl` and open a pull request.
 
-CI validates the results on the PR and rebuilds the dashboard on merge
-(uploaded as a GitHub Actions artifact). To render the dashboard locally:
+CI validates the results on the PR and, on merge, rebuilds the
+dashboard and deploys it to GitHub Pages (also uploaded as a GitHub
+Actions artifact). To render the dashboard locally:
 
 ```shell
 python3 scripts/render_dashboard.py   # -> dashboard/index.html (self-contained)
