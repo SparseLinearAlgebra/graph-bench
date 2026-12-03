@@ -7,24 +7,33 @@ Data sources (same as render_dashboard.py):
   results/runs.jsonl     benchmark records
   metafiles/dataset.json graph metadata (nnz)
 
+All figures show the SAME set of graphs: those with ok records on
+every platform of all figures, for all four algorithms (no failures
+anywhere in any figure).
+
 Figures (PNG, 150 dpi, written to --outdir, default docs/figures/):
 
-  1. tools_vs_lagraph.png
-     One subplot per algorithm, host = zhigul (the only NVIDIA host):
-     bars = speedup of spla-on-v100 and gunrock-on-v100 vs LAGraph on the
-     same host's CPU (baseline = 1.0 line). Shows spla vs gunrock vs
-     lagraph per algo on the shared NVIDIA device.
+  1. nvidia_comparison.png
+     "Comparison on a Nvidia GPU" (spla README style): one panel per
+     algorithm, host = zhigul. Three bars per graph: spla on PoCL
+     (CPU), spla on the V100 and Gunrock on the V100. y = relative
+     speedup vs LAGraph on the host CPU (dashed 1.0 line = LAGraph
+     baseline).
 
-  2. spla_portability.png
-     spla on every device (all hosts): one line per host:device,
-     y = nnz/s/core (throughput normalized by the device's smallest
-     shader-unit count). Shows the same spla code running across
-     Intel/AMD/NVIDIA/PowerVR GPUs and PoCL CPUs.
+  2. gpu_scalability.png
+     "Scalability on different GPUs" (spla README style): one panel
+     per algorithm; one bar per GPU device (all five), y = spla
+     throughput in edges/s per smallest shader unit.
+     Floating legend with full device names and core counts.
+
+  3. igpu_comparison.png
+     "Comparison running on integrated GPUs" (spla README style):
+     one panel per algorithm; one bar per integrated GPU (AMD Vega 8,
+     Intel Iris Xe, IMG PowerVR), y = relative speedup vs LAGraph on
+     the iGPU's own host CPU (dashed 1.0 line = CPU baseline).
 
 Usage:
   python3 scripts/render_figures.py [--outdir docs/figures]
-                                    [--graphs g1,g2,...]
-                                    [--host zhigul] [--device v100]
 """
 import argparse
 import json
@@ -35,6 +44,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
 import config  # noqa: E402
@@ -45,11 +55,34 @@ DATASET_FILE = config.ROOT / "metafiles" / "dataset.json"
 
 ALGOS = ("bfs", "sssp", "pr", "tc")
 
-# Representative spread across ~5 orders of magnitude of nnz.
-DEFAULT_GRAPHS = [
-    "1138_bus", "bcsstk08", "coAuthorsCiteseer", "hollywood-2009",
-    "com-Orkut", "indochina-2004", "mycielskian19", "twitter7",
-]
+# GPU devices for the scalability figure (bar and legend order):
+# AMD Vega 8, AMD RX 6750 XT, NVIDIA Tesla V100, Intel Iris Xe, IMG PowerVR.
+GPU_DEVICES = ("vega8", "rx6750xt", "v100", "irisxe", "powervr")
+GPU_COLORS = {
+    "powervr": "#ef4444",
+    "vega8": "#f59e0b",
+    "irisxe": "#2563eb",
+    "rx6750xt": "#16a34a",
+    "v100": "#9333ea",
+}
+# Full display names for the legend (core count appended at runtime).
+GPU_NAMES = {
+    "powervr": "PowerVR BXE-2-32",
+    "vega8": "AMD Radeon Vega 8 (iGPU)",
+    "irisxe": "Intel Iris Xe (iGPU)",
+    "rx6750xt": "AMD Radeon RX 6750 XT",
+    "v100": "NVIDIA Tesla V100",
+}
+
+# Integrated GPU devices for the iGPU comparison figure (bar and
+# legend order): AMD Vega 8, Intel Iris Xe, IMG PowerVR.
+IGPU_DEVICES = ("vega8", "irisxe", "powervr")
+# Legend labels for the iGPU figure: "<host CPU>, <iGPU>".
+IGPU_LEGEND = {
+    "vega8": "AMD Ryzen 7 PRO 5755G, Radeon Vega 8",
+    "irisxe": "Intel Core i5-1340P, Iris Xe",
+    "powervr": "Spacemit X60, PowerVR BXE-2-32",
+}
 
 
 def load_data():
@@ -80,84 +113,169 @@ def load_data():
     return graphs, hosts, rec
 
 
-def speedup(rec, host, dev, tool, algo, graph, base_key):
-    """tool-on-dev time divided by baseline time (None if either missing)."""
-    a = rec.get((host, dev, tool, algo, graph))
-    b = rec.get(base_key)
-    if not a or not b or b["avg_ms"] <= 0:
-        return None
-    return b["avg_ms"] / a["avg_ms"]
+def by_nnz(graphs, ids):
+    """Order graph ids by ascending nnz (small data left, large right)."""
+    return sorted(ids, key=lambda g: graphs[g])
 
 
-def fig_tools_vs_lagraph(rec, graphs, out, host, device, graph_list):
-    """spla & gunrock on `device` vs LAGraph on the same host's CPU."""
-    base_dev = "host-cpu"
-    fig, axes = plt.subplots(2, 2, figsize=(13, 8.5))
-    fig.suptitle(f"spla vs gunrock vs LAGraph — {host} / {device} "
-                 f"(speedup vs LAGraph on {host} CPU)", fontsize=13, fontweight="bold")
+def gpu_pairs(rec):
+    """(host, device) for each GPU device, in GPU_DEVICES order."""
+    pairs = []
+    for d in GPU_DEVICES:
+        hs = {r["host"] for r in rec.values()
+              if r["tool"] == "spla" and r["device"] == d}
+        if len(hs) == 1:
+            pairs.append((next(iter(hs)), d))
+    return pairs
+
+
+def igpu_pairs(rec):
+    """(host, device) for each iGPU device, in IGPU_DEVICES order."""
+    pairs = []
+    for d in IGPU_DEVICES:
+        hs = {r["host"] for r in rec.values()
+              if r["tool"] == "spla" and r["device"] == d}
+        if len(hs) == 1:
+            pairs.append((next(iter(hs)), d))
+    return pairs
+
+
+def common_graphs(rec, graphs, pairs, ipairs, host="zhigul"):
+    """Graphs with ok records on every platform of ALL figures, for
+    all algorithms — the shared graph set."""
+    plats = [(host, "host-cpu", "lagraph"),
+             (host, "pocl-cpu", "spla"),
+             (host, "v100", "spla"),
+             (host, "v100", "gunrock")]
+    plats += [(h, d, "spla") for h, d in pairs]
+    plats += [(h, "host-cpu", "lagraph") for h, _ in ipairs]
+    sel = [g for g in graphs
+           if all((h, d, t, a, g) in rec
+                  for h, d, t in plats for a in ALGOS)]
+    sel = by_nnz(graphs, sel)
+    # Visual tweak: show roadNet-CA before coAuthorsCiteseer.
+    if "coAuthorsCiteseer" in sel and "roadNet-CA" in sel:
+        i, j = sel.index("coAuthorsCiteseer"), sel.index("roadNet-CA")
+        sel[i], sel[j] = sel[j], sel[i]
+    return sel
+
+
+def plot_bars(ax, xs, vals, width, label=None, color=None):
+    """Bars with NaN gaps (keeps x positions aligned)."""
+    arr = np.ma.masked_invalid(
+        np.array([v if v is not None else np.nan for v in vals],
+                 dtype=float))
+    ax.bar(xs, arr, width=width, label=label, color=color)
+
+
+def fig_nvidia_comparison(rec, graphs, gs, out, host="zhigul"):
+    """spla & gunrock on the V100 vs spla-PoCL on the CPU; the dashed
+    1.0 line is the LAGraph-on-CPU baseline (no LAGraph bar)."""
+    base_dev, cpu_dev, gpu_dev = "host-cpu", "pocl-cpu", "v100"
+    series = (
+        ("spla (PoCL/CPU)", cpu_dev, "spla", "#93c5fd"),
+        (f"spla ({gpu_dev})", gpu_dev, "spla", "#2563eb"),
+        (f"gunrock ({gpu_dev})", gpu_dev, "gunrock", "#f59e0b"),
+    )
+    fig, axes = plt.subplots(2, 2, figsize=(14, 9))
     for ax, algo in zip(axes.flat, ALGOS):
-        xs = []
-        sp_vals, gr_vals = [], []
-        for g in graph_list:
-            base = (host, base_dev, "lagraph", algo, g)
-            if base not in rec:
-                continue
-            xs.append(g)
-            sp_vals.append(speedup(rec, host, device, "spla", algo, g, base))
-            gr_vals.append(speedup(rec, host, device, "gunrock", algo, g, base))
-        x = range(len(xs))
-        w = 0.38
-        ax.bar([i - w / 2 for i in x], [v if v else 0 for v in sp_vals],
-               width=w, label=f"spla ({device})", color="#2563eb")
-        ax.bar([i + w / 2 for i in x], [v if v else 0 for v in gr_vals],
-               width=w, label=f"gunrock ({device})", color="#f59e0b")
-        ax.axhline(1.0, color="#94a3b8", lw=1, ls="--")  # LAGraph baseline
+        base_key = (host, base_dev, "lagraph", algo)
+        x = range(len(gs))
+        w = 0.25
+        for si, (label, dev, tool, color) in enumerate(series):
+            vals = []
+            for g in gs:
+                a = rec.get((host, dev, tool, algo, g))
+                b = rec.get(base_key + (g,))
+                if not a or not b or b["avg_ms"] <= 0:
+                    vals.append(None)
+                else:
+                    vals.append(b["avg_ms"] / a["avg_ms"])
+            xs = [i + (si - 1) * w for i in x]
+            plot_bars(ax, xs, vals, w, label=label, color=color)
+        ax.axhline(1.0, color="#475569", lw=1, ls="--")  # LAGraph baseline
         ax.set_yscale("log")
+        ax.set_ylim(bottom=0.02)
         ax.set_title(algo.upper(), fontweight="bold")
         ax.set_xticks(list(x))
-        ax.set_xticklabels(xs, rotation=30, ha="right", fontsize=8)
+        ax.set_xticklabels(gs, rotation=30, ha="right", fontsize=8)
         ax.grid(axis="y", alpha=0.3)
-    axes[0][0].legend(fontsize=9, loc="upper right")
-    fig.text(0.5, 0.01,
-             "y = speedup vs LAGraph on the same host's CPU (log scale); "
-             "dashed line = LAGraph baseline (1.0)",
-             ha="center", fontsize=9, color="#64748b")
-    fig.tight_layout(rect=(0, 0.03, 1, 0.96))
+        ax.set_ylabel("speedup vs LAGraph")
+    axes[0][0].legend(fontsize=8, loc="upper left")
+    fig.tight_layout()
     fig.savefig(out, dpi=150)
     plt.close(fig)
     print(f"wrote {out}")
 
 
-def fig_spla_portability(rec, graphs, hosts, out, graph_list):
-    """spla on every device, normalized to nnz/s/core."""
-    # collect (host, device) pairs that have spla records, in stable order
-    pairs = sorted({(r["host"], r["device"]) for r in rec.values()
-                    if r["tool"] == "spla"})
-    fig, ax = plt.subplots(figsize=(12, 7))
-    for (h, d) in pairs:
-        cores = hosts.get((h, d))
-        if not cores:
-            continue
-        ys, xs = [], []
-        for g in graph_list:
-            r = rec.get((h, d, "spla", "bfs", g))
-            nnz = graphs.get(g)
-            if not r or not nnz or r["avg_ms"] <= 0:
+def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out):
+    """spla throughput per core on every GPU device, one panel per
+    algorithm; floating legend with full device names + core counts."""
+    fig, axes = plt.subplots(2, 2, figsize=(14, 9))
+    for ax, algo in zip(axes.flat, ALGOS):
+        x = range(len(gs))
+        w = 0.16
+        for di, (h, d) in enumerate(pairs):
+            cores = hosts.get((h, d))
+            if not cores:
                 continue
-            ys.append(nnz / (r["avg_ms"] / 1000.0) / cores)
-            xs.append(g)
-        if not xs:
-            continue
-        label = f"{d} ({h})" if d == "pocl-cpu" else d
-        ax.plot(xs, ys, marker="o", ms=4, lw=1.5, label=label)
-    ax.set_yscale("log")
-    ax.set_ylabel("nnz / s / core (BFS, log scale)", fontsize=10)
-    ax.set_xlabel("graph", fontsize=10)
-    ax.set_title("spla portability — same code, all devices "
-                 "(throughput per smallest shader unit)", fontsize=13, fontweight="bold")
-    ax.tick_params(axis="x", rotation=30, labelsize=8)
-    ax.grid(alpha=0.3)
-    ax.legend(fontsize=8, ncol=2, loc="best")
+            vals = []
+            for g in gs:
+                r = rec.get((h, d, "spla", algo, g))
+                nnz = graphs.get(g)
+                if not r or not nnz or r["avg_ms"] <= 0:
+                    vals.append(None)
+                else:
+                    vals.append(nnz / (r["avg_ms"] / 1000.0) / cores)
+            xs = [i + (di - 2) * w for i in x]
+            plot_bars(ax, xs, vals, w,
+                      label=f"{GPU_NAMES[d]} ({cores} cores)",
+                      color=GPU_COLORS[d])
+        ax.set_yscale("log")
+        ax.set_title(algo.upper(), fontweight="bold")
+        ax.set_xticks(list(x))
+        ax.set_xticklabels(gs, rotation=30, ha="right", fontsize=8)
+        ax.grid(axis="y", alpha=0.3)
+        ax.set_ylabel("edges / s / core")
+    axes[0][0].legend(fontsize=9, loc="upper left", framealpha=0.55)
+    fig.tight_layout()
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+    print(f"wrote {out}")
+
+
+def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out):
+    """spla on the three integrated GPUs, each normalized against
+    LAGraph on its own host's CPU; one panel per algorithm."""
+    fig, axes = plt.subplots(2, 2, figsize=(14, 9))
+    for ax, algo in zip(axes.flat, ALGOS):
+        x = range(len(gs))
+        w = 0.25
+        for si, (h, d) in enumerate(pairs):
+            cores = hosts.get((h, d))
+            if not cores:
+                continue
+            base_key = (h, "host-cpu", "lagraph", algo)
+            vals = []
+            for g in gs:
+                a = rec.get((h, d, "spla", algo, g))
+                b = rec.get(base_key + (g,))
+                if not a or not b or b["avg_ms"] <= 0:
+                    vals.append(None)
+                else:
+                    vals.append(b["avg_ms"] / a["avg_ms"])
+            xs = [i + (si - 1) * w for i in x]
+            plot_bars(ax, xs, vals, w, label=IGPU_LEGEND[d],
+                      color=GPU_COLORS[d])
+        ax.axhline(1.0, color="#475569", lw=1, ls="--")  # CPU baseline
+        ax.set_yscale("log")
+        ax.set_ylim(bottom=0.02)
+        ax.set_title(algo.upper(), fontweight="bold")
+        ax.set_xticks(list(x))
+        ax.set_xticklabels(gs, rotation=30, ha="right", fontsize=8)
+        ax.grid(axis="y", alpha=0.3)
+        ax.set_ylabel("speedup vs LAGraph")
+    axes[0][0].legend(fontsize=8, loc="upper left", framealpha=0.55)
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     plt.close(fig)
@@ -167,20 +285,23 @@ def fig_spla_portability(rec, graphs, hosts, out, graph_list):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--outdir", default=str(config.ROOT / "docs" / "figures"))
-    ap.add_argument("--graphs", default=",".join(DEFAULT_GRAPHS))
     ap.add_argument("--host", default="zhigul")
-    ap.add_argument("--device", default="v100")
     args = ap.parse_args()
 
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    graph_list = [g.strip() for g in args.graphs.split(",") if g.strip()]
 
     graphs, hosts, rec = load_data()
-    fig_tools_vs_lagraph(rec, graphs, outdir / "tools_vs_lagraph.png",
-                         args.host, args.device, graph_list)
-    fig_spla_portability(rec, graphs, hosts, outdir / "spla_portability.png",
-                         graph_list)
+    pairs = gpu_pairs(rec)
+    ipairs = igpu_pairs(rec)
+    gs = common_graphs(rec, graphs, pairs, ipairs, args.host)
+    print(f"common graphs ({len(gs)}): {', '.join(gs)}")
+    fig_nvidia_comparison(rec, graphs, gs, outdir / "nvidia_comparison.png",
+                          args.host)
+    fig_gpu_scalability(rec, graphs, hosts, pairs, gs,
+                        outdir / "gpu_scalability.png")
+    fig_igpu_comparison(rec, graphs, hosts, ipairs, gs,
+                        outdir / "igpu_comparison.png")
 
 
 if __name__ == "__main__":
