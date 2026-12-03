@@ -1,4 +1,6 @@
+import os
 import subprocess
+import tempfile
 import driver
 import config
 import dataset
@@ -42,18 +44,77 @@ class DriverGunrock(driver.Driver):
     def name(self):
         return "gunrock"
 
-    def _run(self, exe, graph, source_vertex=None, num_iterations=10):
+    def _run(self, exe, graph, source_vertex=None, num_iterations=10,
+             extra_args=None):
         """Invoke the gunrock example num_iterations+1 times and collect times."""
         times = []
-        for _ in range(num_iterations + 1):
-            cmd = [str(self.exec_dir / exe),
-                   f"--market={graph.path()}",
-                   f"--num_runs=1"]
-            if source_vertex is not None:
-                cmd.append(f"--src={source_vertex}")
-            output = subprocess.check_output(cmd)
-            times.append(self._parse_time(output))
+        tmp = self._symmetric_mtx(graph)
+        try:
+            for _ in range(num_iterations + 1):
+                # NOTE: no --num_runs: the tc example has its own minimal
+                # parameters_t that does not register it (passing it throws
+                # cxxopts::option_not_exists_exception -> SIGABRT). The shared
+                # parameters_t used by bfs/sssp/pr defaults to num_runs=1,
+                # which is what we want (the driver loops for timing).
+                cmd = [str(self.exec_dir / exe),
+                       f"--market={tmp}"]
+                if source_vertex is not None:
+                    cmd.append(f"--src={source_vertex}")
+                if extra_args:
+                    cmd.extend(extra_args)
+                output = subprocess.check_output(cmd)
+                times.append(self._parse_time(output))
+        finally:
+            os.unlink(tmp)
         return driver.ExecutionResult(times[0], times[1:])
+
+    @staticmethod
+    def _symmetric_mtx(graph):
+        """Convert the undirected .conv (general storage, both directions listed)
+        into a proper symmetric MTX (upper triangle only) in a temp file.
+
+        gunrock v2.x needs this for two reasons:
+          * util::is_market() only accepts .mtx/.mmio file extensions
+            (anything else prints usage and exits 0)
+          * tc/mst examples require the `symmetric` banner (they check
+            properties.symmetric); the mm loader mirrors upper-triangle
+            entries, reproducing the same undirected graph
+
+        Streaming two-pass (count, then write): keeping the entries in a
+        Python list OOM'd on mycielskian19 (451M tuples ~= 50GB of Python
+        objects on a 57GB host).
+        """
+        path = graph.path()
+        fd, tmp = tempfile.mkstemp(suffix=".mtx", prefix=f"gunrock_{graph.id}_")
+        os.close(fd)
+
+        def scan():
+            """Yield (is_dims, i_str, j_str) per data line of the .conv."""
+            with open(path) as f:
+                for line in f:
+                    if line.startswith("%") or not line.strip():
+                        continue
+                    parts = line.split()
+                    if len(parts) == 3:  # dims line: rows cols nnz
+                        yield True, parts[0], parts[1]
+                    elif len(parts) >= 2:
+                        yield False, parts[0], parts[1]
+
+        dims = None
+        count = 0
+        for is_dims, i, j in scan():
+            if is_dims:
+                dims = (i, j)
+            elif int(i) < int(j):
+                count += 1
+
+        with open(tmp, "w") as f:
+            f.write("%%MatrixMarket matrix coordinate pattern symmetric\n")
+            f.write(f"{dims[0]} {dims[1]} {count}\n")
+            for is_dims, i, j in scan():
+                if not is_dims and int(i) < int(j):
+                    f.write(f"{i} {j}\n")
+        return tmp
 
     def run_bfs(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
         return self._run(self.bfs, graph, source_vertex, num_iterations)
@@ -65,7 +126,10 @@ class DriverGunrock(driver.Driver):
         return self._run(self.pr, graph, None, num_iterations)
 
     def run_tc(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
-        return self._run(self.tc, graph, None, num_iterations)
+        # --reduce makes tc::run also reduce the per-vertex counts to a single
+        # total (matching what spla/lagraph report); without it the total stays 0.
+        return self._run(self.tc, graph, None, num_iterations,
+                         extra_args=["--reduce"])
 
     @staticmethod
     def _parse_time(output):

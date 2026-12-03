@@ -68,6 +68,10 @@ def build_graphblas(output_directory: str, env_vars: Dict[str, str], jobs: int, 
 
     print(f'Building GraphBLAS in the {gb_build}')
 
+    # The build dir is a git-tracked placeholder in the GraphBLAS repo, but it
+    # is absent in tarball transfers (which exclude */build) - create it.
+    os.makedirs(gb_build, exist_ok=True)
+
     env = os.environ.copy()
     for env_var, env_value in env_vars.items():
         env[env_var] = env_value
