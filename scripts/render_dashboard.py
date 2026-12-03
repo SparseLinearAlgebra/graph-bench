@@ -27,7 +27,8 @@ a row, AND across rows; Absolute time and Data also get Tools):
                   x = graph, y = speedup vs LAGraph on the same CPU (log)
   Absolute time   any selected CPU x tool and GPU x tool pair; x = graph,
                   y = ms (log)
-  Data            raw records table
+  Data            hosts panel (host/OS/CPU/RAM/GPUs from the registry)
+                  + raw records table
 
 Bars are drawn bottom-to-top: values are plotted as log10 on a LINEAR axis
 (ECharts anchors true-log bars at 1.0, which hangs values < 1 from the top).
@@ -76,7 +77,9 @@ def load_payload():
             if "cores" in d:
                 info["cores"] = d["cores"]
             devs[d["id"]] = info
-        hosts[h["id"]] = {"os": h.get("os", ""), "cpu": h.get("cpu", ""), "devices": devs}
+        hosts[h["id"]] = {"os": h.get("os", ""), "cpu": h.get("cpu", ""),
+                          "ram": h.get("ram_gib"), "swap": h.get("swap_gib"),
+                          "devices": devs}
 
     # compact records (small keys keep the inlined payload lean)
     compact = [
@@ -163,7 +166,7 @@ TEMPLATE = r"""<!DOCTYPE html>
              padding: 10px 12px 4px; margin-bottom: 12px; }
   .subcard:last-child { margin-bottom: 0; }
   .subcard h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: #334155; }
-  .chart { width: 100%; height: 300px; }
+  .chart { width: 100%; height: 340px; }
   .empty { color: var(--dim); font-style: italic; }
 
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -196,6 +199,16 @@ TEMPLATE = r"""<!DOCTYPE html>
       <h2 id="group-title"></h2>
       <p class="note" id="group-note"></p>
       <div id="charts"></div>
+    </section>
+    <section class="card" id="hosts-card">
+      <h2>Hosts</h2>
+      <p class="note" id="hosts-note"></p>
+      <div class="tablewrap"><table id="htbl">
+        <thead><tr>
+          <th>host</th><th>OS</th><th>CPU</th><th>RAM</th><th>GPUs</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
     </section>
     <section class="card" id="table-card">
       <h2>Records</h2>
@@ -824,17 +837,27 @@ function groupOption(gid, a, series) {
   const b = logAxisBounds(allVals);
   const markPos = -b.shift;  // axis position of 1.0 (log10 = 0)
   const showMark = isSpeed && markPos >= 0 && markPos <= b.max;
+  // Rotate the x labels when many graphs are selected (the edge count moves
+  // to the hover tooltip, keeping labels short). The "1.0× LAGraph baseline"
+  // label is anchored at the line's END, in a reserved right margin outside
+  // the plot area, so bars can never cover it.
+  const rot = gs.length > 8;
   return {
-    grid: { left: 64, right: 16, top: 40, bottom: 46 },
-    tooltip: { trigger: "axis", axisPointer: { type: "shadow" },
+    grid: { left: 70, right: showMark ? 148 : 16, top: 42, bottom: rot ? 100 : 46 },
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow",
+      label: { formatter: p => DATA.graphs[p.axisValue]
+        ? `${p.axisValue} (${DATA.graphs[p.axisValue].edges})` : p.axisValue } },
       valueFormatter: v => v == null ? "n/a"
         : isSpeed ? fmt(fromLog(b.shift + v), 2) + "×"
         : gid === "scalability" ? fromLog(b.shift + v).toExponential(2) + " nnz/s/core"
         : fmt(fromLog(b.shift + v)) + " ms" },
-    legend: { type: "scroll", top: 4, left: 64, data: series.map(s => s.name) },
-    xAxis: { type: "category", data: gs.map(g => `${g} (${DATA.graphs[g].edges})`), ...AXIS,
-             axisLabel: { color: "#64748b", interval: 0 } },
-    yAxis: { type: "value", name: Y_LABEL[gid], min: 0, max: b.max, interval: 0.5, ...AXIS,
+    legend: { type: "scroll", top: 4, left: 70, data: series.map(s => s.name) },
+    xAxis: { type: "category", data: gs, ...AXIS,
+             axisLabel: { color: "#64748b", interval: 0, fontSize: 11,
+                          rotate: rot ? 60 : 0, align: rot ? "right" : "center" } },
+    yAxis: { type: "value", name: Y_LABEL[gid], nameLocation: "middle",
+             nameGap: 50, nameRotate: 90, nameTextStyle: { color: "#64748b" },
+             min: 0, max: b.max, interval: 0.5, ...AXIS,
              axisLabel: { formatter: v => {
                const k = b.shift + v;  // unshifted log10 value at this tick
                return Number.isInteger(k) ? fmtLogTick(k) : "";
@@ -847,7 +870,7 @@ function groupOption(gid, a, series) {
       ...(showMark && i === 0 ? {
         markLine: { silent: true, symbol: "none",
           lineStyle: { type: "dashed", color: "#94a3b8" },
-          label: { formatter: "1.0× LAGraph baseline", position: "insideEndTop", color: "#94a3b8" },
+          label: { formatter: "1.0× LAGraph baseline", position: "end", color: "#64748b" },
           data: [{ yAxis: markPos }] }
       } : {}),
     })),
@@ -877,6 +900,22 @@ function renderGroupCharts() {
     chartFor(div).setOption(groupOption(gid, a, series), true);
   }
   if (!any) cont.innerHTML = '<p class="empty">No records match the current filters.</p>';
+}
+
+function renderHosts() {
+  el("hosts-note").textContent =
+    "Benchmark hosts from results/hosts.json (OS as deployed for this campaign)";
+  const tb = el("htbl").querySelector("tbody");
+  tb.innerHTML = hostIds.map(h => {
+    const H = DATA.hosts[h];
+    const gpus = Object.values(H.devices)
+      .filter(d => d.type === "gpu").map(d => d.name).join(", ") || "—";
+    let ram = H.ram != null ? H.ram + " GiB" : "—";
+    if (H.swap > 0) ram += ` + ${H.swap} GiB swap`;
+    else if (H.swap === 0) ram += " (no swap)";
+    return `<tr><td>${h}</td><td>${H.os || "—"}</td><td>${cpuLabel(h)}</td>` +
+           `<td>${ram}</td><td>${gpus}</td></tr>`;
+  }).join("");
 }
 
 function renderTable() {
@@ -909,8 +948,9 @@ function renderMain() {
   const gid = activeGroup;
   const isData = gid === "data";
   el("group-card").style.display = isData ? "none" : "";
+  el("hosts-card").style.display = isData ? "" : "none";
   el("table-card").style.display = isData ? "" : "none";
-  if (isData) { renderTable(); return; }
+  if (isData) { renderHosts(); renderTable(); return; }
   const [, title, note] = GROUPS.find(g => g[0] === gid);
   el("group-title").textContent = title;
   el("group-note").textContent = note;
