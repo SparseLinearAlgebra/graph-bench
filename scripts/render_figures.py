@@ -15,7 +15,7 @@ Figures (PNG, 150 dpi, written to --outdir, default docs/figures/):
 
   1. nvidia_comparison.png
      "Comparison on a Nvidia GPU" (spla README style): one panel per
-     algorithm, host = zhigul. Three bars per graph: spla on PoCL
+     algorithm, host = ryzen-v100. Three bars per graph: spla on PoCL
      (CPU), spla on the V100 and Gunrock on the V100. y = relative
      speedup vs LAGraph on the host CPU (dashed 1.0 line = LAGraph
      baseline).
@@ -140,7 +140,7 @@ def igpu_pairs(rec):
     return pairs
 
 
-def common_graphs(rec, graphs, pairs, ipairs, host="zhigul"):
+def common_graphs(rec, graphs, pairs, ipairs, host="ryzen-v100"):
     """Graphs with ok records on every platform of ALL figures, for
     all algorithms — the shared graph set."""
     plats = [(host, "host-cpu", "lagraph"),
@@ -168,7 +168,7 @@ def plot_bars(ax, xs, vals, width, label=None, color=None):
     ax.bar(xs, arr, width=width, label=label, color=color)
 
 
-def fig_nvidia_comparison(rec, graphs, gs, out, host="zhigul"):
+def fig_nvidia_comparison(rec, graphs, gs, out, host="ryzen-v100"):
     """spla & gunrock on the V100 vs spla-PoCL on the CPU; the dashed
     1.0 line is the LAGraph-on-CPU baseline (no LAGraph bar)."""
     base_dev, cpu_dev, gpu_dev = "host-cpu", "pocl-cpu", "v100"
@@ -285,7 +285,7 @@ def fig_igpu_comparison(rec, graphs, hosts, pairs, gs, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--outdir", default=str(config.ROOT / "docs" / "figures"))
-    ap.add_argument("--host", default="zhigul")
+    ap.add_argument("--host", default="ryzen-v100")
     args = ap.parse_args()
 
     outdir = Path(args.outdir)

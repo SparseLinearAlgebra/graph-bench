@@ -1,7 +1,7 @@
 {
   "hosts": [
     {
-      "id": "jblab",
+      "id": "i7-6700-gtx1070",
       "os": "Ubuntu 20.04.6 LTS",
       "cpu": "Intel(R) Core(TM) i7-6700 CPU @ 3.40GHz",
       "devices": [
@@ -40,11 +40,10 @@
         "spla": "b7d2159",
         "gunrock": "v2.2.0+atomic-fix (CCCL 2.5.0)",
         "lagraph": "v1.2.2"
-      },
-      "hostname": "jblab"
+      }
     },
     {
-      "id": "jupiter",
+      "id": "milkv-jupiter",
       "os": "Bianbu 3.0.1",
       "cpu": "Spacemit(R) X60",
       "devices": [
@@ -80,11 +79,10 @@
       "tools": {
         "spla": "b7d2159",
         "lagraph": "v1.2.2"
-      },
-      "hostname": "hype"
+      }
     },
     {
-      "id": "streamer",
+      "id": "i7-rx6750xt",
       "os": "Debian GNU/Linux forky/sid",
       "cpu": "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz",
       "devices": [
@@ -123,11 +121,10 @@
         "spla": "b7d2159",
         "gunrock": "v2.2.0+atomic-fix",
         "lagraph": "v1.2.2"
-      },
-      "hostname": "streamerboy"
+      }
     },
     {
-      "id": "vkutuev-pc",
+      "id": "i5-irisxe",
       "os": "Arch Linux",
       "cpu": "13th Gen Intel(R) Core(TM) i5-1340P",
       "devices": [
@@ -164,11 +161,10 @@
         "spla": "b7d2159",
         "gunrock": "v2.2.0",
         "lagraph": "v1.2.2"
-      },
-      "hostname": "vkutuev-pc"
+      }
     },
     {
-      "id": "zhigul",
+      "id": "ryzen-v100",
       "os": "Ubuntu 26.04.1 LTS",
       "cpu": "AMD Ryzen 7 PRO 5755G with Radeon Graphics",
       "devices": [
@@ -219,8 +215,7 @@
         "spla": "b7d2159",
         "gunrock": "v2.2.0+atomic-fix",
         "lagraph": "v1.2.2"
-      },
-      "hostname": "zhigul"
+      }
     }
   ]
 }

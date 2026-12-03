@@ -4,8 +4,8 @@ Merge the per-host final benchmark files into results/runs.jsonl.
 
 The final benchmark (2026-11-29) supersedes the smoke-test records that
 currently live in runs.jsonl (those remain in git history, commit cf8fc10).
-The merged file contains ONLY the final records: 4 hosts (jblab excluded),
-18 real graphs, Release builds.
+The merged file contains ONLY the final records: 4 hosts, 18 real
+graphs, Release builds.
 
 Steps:
   1. sanity-check each per-host file (schema, host id, no duplicate keys)
@@ -28,7 +28,9 @@ import config  # noqa: E402
 ROOT = config.ROOT
 RUNS = ROOT / "results" / "runs.jsonl"
 
-# Deterministic host order for the merged file.
+# Deterministic host order for the merged file. The per-host working
+# files (gitignored) keep their original local names and records use
+# the original local host ids.
 HOST_FILES = [
     ("vkutuev-pc", "runs_vkutuev-pc_final.jsonl"),
     ("zhigul", "runs_zhigul_final.jsonl"),
@@ -36,12 +38,22 @@ HOST_FILES = [
     ("jupiter", "runs_jupiter_final.jsonl"),
 ]
 
+# The published merged file uses hardware-slug host ids instead of the
+# local names (which contain personal info). Records are remapped after
+# loading, so re-merging stays consistent with the published file.
+HOST_RENAME = {
+    "vkutuev-pc": "i5-irisxe",
+    "zhigul": "ryzen-v100",
+    "streamer": "i7-rx6750xt",
+    "jupiter": "milkv-jupiter",
+}
+
 REQUIRED = ("ts", "host", "device", "tool", "algo", "graph", "status")
 
 
 def dedupe(records):
     """One record per (host, device, tool, algo, graph): prefer status ok,
-    then latest ts. Re-runs (e.g. the streamer resume re-running 10 partial
+    then latest ts. Re-runs (e.g. a host resume re-running 10 partial
     gunrock bfs graphs) supersede earlier records; an ok record is never
     discarded in favor of a later error record (transient hardware failure).
     Returns (kept, n_dropped)."""
@@ -115,7 +127,10 @@ def main():
         for p in problems:
             print(f"   PROBLEM: {p}")
             ok = False
-        all_records.extend(json.loads(line) for line in lines)
+        for line in lines:
+            r = json.loads(line)
+            r["host"] = HOST_RENAME.get(r["host"], r["host"])
+            all_records.append(r)
 
     if not ok:
         print("\nProblems found — aborting, runs.jsonl untouched.")

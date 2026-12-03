@@ -8,7 +8,7 @@ prints a hosts.json entry (stdout) or merges it into results/hosts.json (--merge
 Usage:
   python3 scripts/collect.py                # print entry for this host
   python3 scripts/collect.py --merge        # merge entry into results/hosts.json
-  python3 scripts/collect.py --host=zhigul --tool-version spla=816e64fa
+  python3 scripts/collect.py --host=ryzen-v100 --tool-version spla=816e64fa
 """
 import argparse
 import json
