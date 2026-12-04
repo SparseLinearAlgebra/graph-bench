@@ -1,12 +1,16 @@
 [submodule "deps/gunrock"]
 	path = deps/gunrock
 	url = https://github.com/gunrock/gunrock.git
+	branch = main
 [submodule "deps/lagraph"]
 	path = deps/lagraph
 	url = https://github.com/GraphBLAS/LAGraph.git
+	branch = stable
 [submodule "deps/graphblas"]
 	path = deps/graphblas
 	url = https://github.com/DrTimothyAldenDavis/GraphBLAS.git
+	branch = stable
 [submodule "deps/spla"]
 	path = deps/spla
 	url = https://github.com/SparseLinearAlgebra/spla.git
+	branch = main
