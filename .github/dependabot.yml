@@ -1,0 +1,9 @@
+version: 2
+updates:
+  # Keep the vendored tool submodules (spla, gunrock, lagraph, graphblas)
+  # up to date with upstream. Dependabot opens a PR per submodule when a
+  # newer commit/tag is available on the tracked branch.
+  - package-ecosystem: "submodules"
+    directory: "/"
+    schedule:
+      interval: "weekly"
