@@ -1,4 +1,5 @@
 import subprocess
+import sys
 import config
 import dataset
 import argparse
@@ -9,13 +10,30 @@ SPLA_DATA_TOOL = SPLA_BUILD / "convert"
 
 
 def main(statsonly):
+    if not SPLA_DATA_TOOL.exists():
+        sys.exit(f"spla convert tool not found: {SPLA_DATA_TOOL} "
+                 f"(build spla first: python3 scripts/build_spla.py)")
     print("Convert graphs:")
+    failed = []
     for graph in dataset.GRAPHS_DATA.values():
-        subprocess.call([str(SPLA_DATA_TOOL),
-                         f"--in={graph.path_original()}",
-                         f"--out={graph.path()}",
-                         f"--stats_only={statsonly}"])
-        print(f" Output graph to {graph.path()}")
+        src = graph.path_original()
+        if not src.exists():
+            # Partial datasets are legitimate (e.g. smoke graphs only);
+            # skip what is absent, but say so explicitly.
+            print(f" SKIP {graph.id}: no {src.name}")
+            continue
+        rc = subprocess.call([str(SPLA_DATA_TOOL),
+                              f"--in={src}",
+                              f"--out={graph.path()}",
+                              f"--stats_only={statsonly}"])
+        if rc != 0:
+            failed.append(graph.id)
+            print(f" FAILED {graph.id} (spla convert exit {rc})")
+        else:
+            print(f" Output graph to {graph.path()}")
+    if failed:
+        sys.exit(f"conversion failed for: {', '.join(failed)}")
+    print("Done!")
 
 
 if __name__ == '__main__':
