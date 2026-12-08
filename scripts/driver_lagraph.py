@@ -41,23 +41,27 @@ class DriverLaGraph(driver.Driver):
     def run_bfs(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
         with TemporarySourcesFile([source_vertex + 1] * num_iterations) as sources_file:
             output = subprocess.check_output(
-                [str(self.exec_dir / self.lagraph_bfs), graph.path(), sources_file.name])
+                [str(self.exec_dir / self.lagraph_bfs), graph.path(), sources_file.name],
+                timeout=self.params.get("timeout"))
             return DriverLaGraph._parse_output(output, "parent only", 9, "warmup", 4)
 
     def run_sssp(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
         with TemporarySourcesFile([source_vertex + 1] * num_iterations) as sources_file:
             output = subprocess.check_output(
-                [str(self.exec_dir / self.lagraph_sssp), graph.path(), sources_file.name])
+                [str(self.exec_dir / self.lagraph_sssp), graph.path(), sources_file.name],
+                timeout=self.params.get("timeout"))
             return DriverLaGraph._parse_output(output, "sssp", 8)
 
     def run_pr(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
         output = subprocess.check_output(
-            [str(self.exec_dir / self.lagraph_pr), graph.path()])
+            [str(self.exec_dir / self.lagraph_pr), graph.path()],
+            timeout=self.params.get("timeout"))
         return DriverLaGraph._parse_output(output, "trial:", 3)
 
     def run_tc(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
         output = subprocess.check_output(
-            [str(self.exec_dir / self.lagraph_tc), graph.path()])
+            [str(self.exec_dir / self.lagraph_tc), graph.path()],
+            timeout=self.params.get("timeout"))
         return DriverLaGraph._parse_output(output, "trial ", 2, "nthreads: ", 3)
 
     @staticmethod

@@ -49,6 +49,9 @@ def main():
     parser.add_argument("--source", default=config.DEFAULT_SOURCE_VERTEX, help="Source vertex for bfs, sssp, etc.")
     parser.add_argument("--graph", help="Comma separated graph ids to run (default: all graphs of each algo)")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="Jsonl file to append benchmark results to")
+    parser.add_argument("--timeout", type=int, default=3600,
+                        help="Per-run timeout in seconds; a hung tool then records an "
+                             "error instead of stalling the whole pipeline (0 = no timeout)")
     args = parser.parse_args()
 
     hosts = load_hosts()
@@ -116,6 +119,7 @@ def main():
     params = {
         "num_iterations": int(args.num_iterations),
         "source": int(args.source),
+        "timeout": args.timeout or None,
     }
 
     print("Run benchmarks:")
@@ -150,19 +154,25 @@ def main():
                     print(f"  Run: {device['id']} {tool} {algorithm} {g.id}")
                     try:
                         res = driver.run(g, algorithm, run_params)
-                        record = stats.make_record(
-                            host["id"], device["id"], tool, host.get("tools", {}).get(tool),
-                            algorithm, g.id, result=res, params=run_params)
-                        stats.append_run(args.out, record)
-                        run_stats.setdefault(device["id"], {}).setdefault(algorithm, {}) \
-                            .setdefault(tool, {})[g.id] = res
-                        print(f"    Result: {res}")
                     except Exception as e:
+                        # Execution failed (tool error, timeout, unparseable
+                        # output): record it and move on.
                         record = stats.make_record(
                             host["id"], device["id"], tool, host.get("tools", {}).get(tool),
                             algorithm, g.id, params=run_params, status="error", error=e)
                         stats.append_run(args.out, record)
                         print(f"    FAILED: {e}")
+                        continue
+                    # Recording/printing a successful run must not be able to
+                    # fail: it happens outside the try so a display bug can
+                    # never leave a stray error record after a good one.
+                    record = stats.make_record(
+                        host["id"], device["id"], tool, host.get("tools", {}).get(tool),
+                        algorithm, g.id, result=res, params=run_params)
+                    stats.append_run(args.out, record)
+                    run_stats.setdefault(device["id"], {}).setdefault(algorithm, {}) \
+                        .setdefault(tool, {})[g.id] = res
+                    print(f"    Result: {res}")
 
     # Console summary per device/algo
     for dev_id, algo_stats in run_stats.items():

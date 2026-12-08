@@ -175,8 +175,8 @@ One JSON object per line:
 |---|---|---|
 | `collect.py` | Survey host → `hosts.json` | `--host <slug>`, `--merge`, `--tool-version TOOL=VER` |
 | `label_devices.py` | Set display `label`s | `--host <id>` / `--all`, `--label ID=TEXT`, `--force`, `--yes` |
-| `benchmark.py` | Run benchmarks → `runs.jsonl` | `--host`, `--device`, `--algo`, `--tool`, `--graph`, `--num-iterations`, `--source`, `--out` |
-| `verify.py` | Correctness self-checks | `--host`, `--device`, `--tool`, `--algo`, `--graph`, `--niters` (default 1) |
+| `benchmark.py` | Run benchmarks → `runs.jsonl` | `--host`, `--device`, `--algo`, `--tool`, `--graph`, `--num-iterations` (≥ 3 for spla), `--source`, `--out`, `--timeout` (seconds, default 3600, 0 = off) |
+| `verify.py` | Correctness self-checks | `--host`, `--device`, `--tool`, `--algo`, `--graph`, `--niters` (default 1), `--timeout` (seconds, default 600, 0 = off) |
 | `validate.py` | Schema/consistency check | `--hosts`, `--runs` |
 | `render_dashboard.py` | → `dashboard/index.html` | (none) |
 | `render_figures.py` | → `docs/figures/` | `--outdir`, `--host` (default `ryzen-v100`), `--formats png,pdf` |

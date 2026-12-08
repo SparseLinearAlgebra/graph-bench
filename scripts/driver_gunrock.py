@@ -62,7 +62,7 @@ class DriverGunrock(driver.Driver):
                     cmd.append(f"--src={source_vertex}")
                 if extra_args:
                     cmd.extend(extra_args)
-                output = subprocess.check_output(cmd)
+                output = subprocess.check_output(cmd, timeout=self.params.get("timeout"))
                 times.append(self._parse_time(output))
         finally:
             os.unlink(tmp)

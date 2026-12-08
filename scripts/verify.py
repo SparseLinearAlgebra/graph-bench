@@ -56,7 +56,7 @@ def applicable_tools(device):
     return tools
 
 
-def check_spla(graph, algo, platform, device_idx, niters, source):
+def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
     if not graph.path_original().exists():
         return "SKIP", "no .mtx"
     exe = SPLA_BUILD / algo
@@ -65,7 +65,10 @@ def check_spla(graph, algo, platform, device_idx, niters, source):
     cmd = [str(exe), f"--mtxpath={graph.path_original()}", f"--niters={niters}",
            f"--source={source}", "--run-cpu=0", "--undirected=0",
            f"--platform={platform}", f"--device={device_idx}"]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "FAIL", f"timeout after {timeout}s"
     out = p.stdout + "\n" + p.stderr
     n_verify = sum(1 for l in out.splitlines() if "VERIFY:" in l)
     if n_verify:
@@ -75,7 +78,7 @@ def check_spla(graph, algo, platform, device_idx, niters, source):
     return "WARN", "no 'CHECK acc' (GPU check did not run?)"
 
 
-def check_gunrock(graph, algo, backend, niters, source):
+def check_gunrock(graph, algo, backend, niters, source, timeout):
     import driver_gunrock
     exe = GR_ROOT / f"build-{backend}" / "bin" / algo
     if not exe.exists():
@@ -97,7 +100,10 @@ def check_gunrock(graph, algo, backend, niters, source):
             # total_triangles stays 0 and the total comparison is a false
             # positive. Per-vertex counts are always computed.
             cmd.append("--reduce")
-        p = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "FAIL", f"timeout after {timeout}s"  # finally: unlinks tmp
         m = re.search(r"Number of errors\s*:\s*(\d+)", p.stdout)
         if not m:
             return "WARN", "no 'Number of errors' in output"
@@ -107,7 +113,7 @@ def check_gunrock(graph, algo, backend, niters, source):
         os.unlink(tmp)
 
 
-def check_lagraph(graph, algo, niters, source):
+def check_lagraph(graph, algo, niters, source, timeout):
     import tempfile
     exe = LAGRAPH_BUILD / LAGRAPH_DEMOS[algo]
     if not exe.exists():
@@ -131,7 +137,11 @@ def check_lagraph(graph, algo, niters, source):
             fd, tmp_dump = tempfile.mkstemp(suffix=".txt")
             os.close(fd)
             env["ANSWER_DUMP"] = tmp_dump
-        p = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, env=env,
+                               timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "FAIL", f"timeout after {timeout}s"  # finally: unlinks temps
         out = p.stdout + "\n" + p.stderr
         if "error:" in out:
             line = next(l for l in out.splitlines() if "error:" in l)
@@ -190,7 +200,11 @@ def main():
     ap.add_argument("--graph", default=None)
     ap.add_argument("--niters", type=int, default=1)
     ap.add_argument("--source", type=int, default=config.DEFAULT_SOURCE_VERTEX)
+    ap.add_argument("--timeout", type=int, default=600,
+                    help="Per-run timeout in seconds; a hung tool then reports "
+                         "FAIL instead of stalling (0 = no timeout)")
     args = ap.parse_args()
+    timeout = args.timeout or None
 
     hosts = load_hosts()
     host = next((h for h in hosts if h["id"] == args.host), None) or \
@@ -222,13 +236,13 @@ def main():
                     if tool == "spla":
                         st, msg = check_spla(g, algo, device["opencl"]["platform"],
                                              device["opencl"]["device"],
-                                             args.niters, args.source)
+                                             args.niters, args.source, timeout)
                     elif tool == "gunrock":
                         st, msg = check_gunrock(g, algo, device["vendor"],
-                                                args.niters, args.source)
+                                                args.niters, args.source, timeout)
                     else:  # lagraph
                         st, msg = check_lagraph(g, algo, args.niters,
-                                                args.source)
+                                                args.source, timeout)
                     results.append((device["id"], tool, algo, g.id, st, msg))
                     print(f"  [{st:<4}] {device['id']:<10} {tool:<8} {algo:<5} "
                           f"{g.id:<20} {msg}")

@@ -45,7 +45,8 @@ class DriverSpla(driver.Driver):
              f"--run-cpu={self.run_cpu}",
              f"--undirected={self.undirected}",
              self._get_platform(),
-             self._get_device()])
+             self._get_device()],
+            timeout=self.params.get("timeout"))
         return DriverSpla._parse_output(output)
 
     def run_sssp(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
@@ -57,7 +58,8 @@ class DriverSpla(driver.Driver):
              f"--run-cpu={self.run_cpu}",
              f"--undirected={self.undirected}",
              self._get_platform(),
-             self._get_device()])
+             self._get_device()],
+            timeout=self.params.get("timeout"))
         return DriverSpla._parse_output(output)
 
     def run_pr(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
@@ -67,7 +69,8 @@ class DriverSpla(driver.Driver):
              f"--run-cpu={self.run_cpu}",
              f"--niters={num_iterations}",
              self._get_platform(),
-             self._get_device()])
+             self._get_device()],
+            timeout=self.params.get("timeout"))
         return DriverSpla._parse_output(output)
 
     def run_tc(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
@@ -77,17 +80,30 @@ class DriverSpla(driver.Driver):
              f"--run-cpu={self.run_cpu}",
              f"--niters={num_iterations}",
              self._get_platform(),
-             self._get_device()])
+             self._get_device()],
+            timeout=self.params.get("timeout"))
         return DriverSpla._parse_output(output)
 
     @staticmethod
     def _parse_output(output):
+        """Parse the `gpu(ms):` timing line.
+
+        The examples print one value per --niters: the first is the warm-up
+        (kernel load/compile), the rest are the timed iterations, followed by
+        a trailing comma. At least 3 values (1 warm-up + 2 timed) are needed
+        for a meaningful stdev, i.e. --num-iterations >= 3.
+        """
         lines = output.decode("ASCII").replace("\r", "").split("\n")
-        runs = []
-        for line in lines:
+        for line in reversed(lines):
             if line.startswith("gpu(ms):"):
-                runs = [float(v) for v in line.split(", ")[1:-1]]
-        return driver.ExecutionResult(runs[0], runs[1:])
+                vals = [float(v) for v in line.split(":", 1)[1].split(",") if v.strip()]
+                if len(vals) < 3:
+                    raise ValueError(
+                        f"spla reported only {len(vals)} gpu timing value(s); "
+                        f"need at least 3 (1 warm-up + 2 timed) - "
+                        f"use --num-iterations >= 3")
+                return driver.ExecutionResult(vals[0], vals[1:])
+        raise ValueError("no 'gpu(ms):' line in spla output")
 
     def _get_platform(self):
         return f"--platform={self.params['platform']}"

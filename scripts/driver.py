@@ -32,8 +32,10 @@ class ExecutionResult:
         return min(self.times)
 
     def brief_str(self) -> str:
+        # safe_sd: __str__ must never raise (a display failure must not be
+        # mistaken for a run failure by callers that print inside try blocks)
         return f'warm_up={self.warm_up:.2f}ms, avg={self.avg():.2f}ms, ' \
-               f'sd={self.sd():.2f}, median={self.median():.2f}ms, ' \
+               f'sd={self.safe_sd():.2f}, median={self.median():.2f}ms, ' \
                f'min={self.minimum()}ms, max={self.maximum()}ms'
 
     def __str__(self) -> str:
