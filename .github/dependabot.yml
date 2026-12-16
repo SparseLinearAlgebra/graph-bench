@@ -7,3 +7,22 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  # Keep the `uses:` actions in .github/workflows/* current.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "chore(ci)"
+    open-pull-requests-limit: 10
+    # Batch the official `actions/*` updates into a single PR per cycle
+    # instead of one PR per action. graph-bench only uses official
+    # actions, so all updates land in one PR.
+    groups:
+      github-actions:
+        patterns:
+          - "actions/*"
