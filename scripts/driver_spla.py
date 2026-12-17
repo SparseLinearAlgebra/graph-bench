@@ -1,13 +1,13 @@
 import os
 import pathlib
 import subprocess
-import driver
+
 import config
+import driver
+
 import dataset
 
-__all__ = [
-    "DriverSpla"
-]
+__all__ = ["DriverSpla"]
 
 
 class DriverSpla(driver.Driver):
@@ -36,52 +36,68 @@ class DriverSpla(driver.Driver):
     def name(self) -> str:
         return "spla"
 
-    def run_bfs(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
+    def run_bfs(
+        self, graph: dataset.Graph, source_vertex, num_iterations
+    ) -> driver.ExecutionResult:
         output = subprocess.check_output(
-            [str(self.exec_dir / self.spla_bfs),
-             f"--mtxpath={graph.path_original()}",
-             f"--niters={num_iterations}",
-             f"--source={source_vertex}",
-             f"--run-cpu={self.run_cpu}",
-             f"--undirected={self.undirected}",
-             self._get_platform(),
-             self._get_device()],
-            timeout=self.params.get("timeout"))
+            [
+                str(self.exec_dir / self.spla_bfs),
+                f"--mtxpath={graph.path_original()}",
+                f"--niters={num_iterations}",
+                f"--source={source_vertex}",
+                f"--run-cpu={self.run_cpu}",
+                f"--undirected={self.undirected}",
+                self._get_platform(),
+                self._get_device(),
+            ],
+            timeout=self.params.get("timeout"),
+        )
         return DriverSpla._parse_output(output)
 
-    def run_sssp(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
+    def run_sssp(
+        self, graph: dataset.Graph, source_vertex, num_iterations
+    ) -> driver.ExecutionResult:
         output = subprocess.check_output(
-            [str(self.exec_dir / self.spla_sssp),
-             f"--mtxpath={graph.path_original()}",
-             f"--niters={num_iterations}",
-             f"--source={source_vertex}",
-             f"--run-cpu={self.run_cpu}",
-             f"--undirected={self.undirected}",
-             self._get_platform(),
-             self._get_device()],
-            timeout=self.params.get("timeout"))
+            [
+                str(self.exec_dir / self.spla_sssp),
+                f"--mtxpath={graph.path_original()}",
+                f"--niters={num_iterations}",
+                f"--source={source_vertex}",
+                f"--run-cpu={self.run_cpu}",
+                f"--undirected={self.undirected}",
+                self._get_platform(),
+                self._get_device(),
+            ],
+            timeout=self.params.get("timeout"),
+        )
         return DriverSpla._parse_output(output)
 
     def run_pr(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
         output = subprocess.check_output(
-            [str(self.exec_dir / self.spla_pr),
-             f"--mtxpath={graph.path_original()}",
-             f"--run-cpu={self.run_cpu}",
-             f"--niters={num_iterations}",
-             self._get_platform(),
-             self._get_device()],
-            timeout=self.params.get("timeout"))
+            [
+                str(self.exec_dir / self.spla_pr),
+                f"--mtxpath={graph.path_original()}",
+                f"--run-cpu={self.run_cpu}",
+                f"--niters={num_iterations}",
+                self._get_platform(),
+                self._get_device(),
+            ],
+            timeout=self.params.get("timeout"),
+        )
         return DriverSpla._parse_output(output)
 
     def run_tc(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
         output = subprocess.check_output(
-            [str(self.exec_dir / self.spla_tc),
-             f"--mtxpath={graph.path_original()}",
-             f"--run-cpu={self.run_cpu}",
-             f"--niters={num_iterations}",
-             self._get_platform(),
-             self._get_device()],
-            timeout=self.params.get("timeout"))
+            [
+                str(self.exec_dir / self.spla_tc),
+                f"--mtxpath={graph.path_original()}",
+                f"--run-cpu={self.run_cpu}",
+                f"--niters={num_iterations}",
+                self._get_platform(),
+                self._get_device(),
+            ],
+            timeout=self.params.get("timeout"),
+        )
         return DriverSpla._parse_output(output)
 
     @staticmethod
@@ -101,7 +117,8 @@ class DriverSpla(driver.Driver):
                     raise ValueError(
                         f"spla reported only {len(vals)} gpu timing value(s); "
                         f"need at least 3 (1 warm-up + 2 timed) - "
-                        f"use --num-iterations >= 3")
+                        f"use --num-iterations >= 3"
+                    )
                 return driver.ExecutionResult(vals[0], vals[1:])
         raise ValueError("no 'gpu(ms):' line in spla output")
 

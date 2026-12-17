@@ -3,6 +3,7 @@
 Pre-move the modules live in scripts/ (imported top-level); post-move the
 package lives at the repo root (imported as graphbench.*).
 """
+
 import sys
 from pathlib import Path
 

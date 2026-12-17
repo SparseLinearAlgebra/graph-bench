@@ -10,9 +10,9 @@ The fixture texts reproduce the exact printf formats of the LAGraph demos
         warmup "nthreads: %3d time: %12.6f rate: %6.2f (Sandia_ULT, one trial)",
         token 3)
 """
-import pytest
 
 import driver_lagraph
+import pytest
 from driver import ExecutionResult
 
 

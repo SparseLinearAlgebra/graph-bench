@@ -1,4 +1,5 @@
 """Characterization tests for collect (device id / vendor / attrs derivation)."""
+
 import collect
 
 
@@ -39,17 +40,21 @@ def test_device_attrs_cpu_is_empty():
 
 
 def test_device_attrs_integrated():
-    assert collect.device_attrs("Intel(R) Iris(R) Xe Graphics", "gpu") == \
-        {"form_factor": "integrated"}
-    assert collect.device_attrs("AMD Radeon 680M", "gpu") == \
-        {"form_factor": "integrated"}
+    assert collect.device_attrs("Intel(R) Iris(R) Xe Graphics", "gpu") == {
+        "form_factor": "integrated"
+    }
+    assert collect.device_attrs("AMD Radeon 680M", "gpu") == {"form_factor": "integrated"}
 
 
 def test_device_attrs_discrete():
-    assert collect.device_attrs("AMD Radeon RX 6750 XT", "gpu") == \
-        {"form_factor": "discrete", "mobile": False}
-    assert collect.device_attrs("NVIDIA GeForce RTX 4070 Laptop GPU", "gpu") == \
-        {"form_factor": "discrete", "mobile": True}
+    assert collect.device_attrs("AMD Radeon RX 6750 XT", "gpu") == {
+        "form_factor": "discrete",
+        "mobile": False,
+    }
+    assert collect.device_attrs("NVIDIA GeForce RTX 4070 Laptop GPU", "gpu") == {
+        "form_factor": "discrete",
+        "mobile": True,
+    }
 
 
 def test_device_attrs_unrecognized():

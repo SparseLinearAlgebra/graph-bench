@@ -64,6 +64,7 @@ def output_stats(run_stats: dict):
 # Failed runs carry "status": "error" and an "error" message instead of timings.
 # ---------------------------------------------------------------------------
 
+
 def utc_now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -74,7 +75,7 @@ def load_runs(path):
     if not p.exists():
         return []
     runs = []
-    with open(p, "r") as f:
+    with open(p) as f:
         for line in f:
             line = line.strip()
             if line:
@@ -90,8 +91,9 @@ def append_run(path, record):
         f.write(json.dumps(record) + "\n")
 
 
-def make_record(host, device, tool, tool_version, algo, graph,
-                result=None, params=None, status="ok", error=None):
+def make_record(
+    host, device, tool, tool_version, algo, graph, result=None, params=None, status="ok", error=None
+):
     """Build a runs.jsonl record from an ExecutionResult (or error info)."""
     rec = {
         "ts": utc_now_iso(),
@@ -105,29 +107,33 @@ def make_record(host, device, tool, tool_version, algo, graph,
         "status": status,
     }
     if status == "ok" and result is not None:
-        rec.update({
-            "warmup_ms": round(result.warm_up, 4),
-            "avg_ms": round(result.avg(), 4),
-            "sd_ms": round(result.safe_sd(), 4),
-            "min_ms": round(result.minimum(), 4),
-            "max_ms": round(result.maximum(), 4),
-        })
+        rec.update(
+            {
+                "warmup_ms": round(result.warm_up, 4),
+                "avg_ms": round(result.avg(), 4),
+                "sd_ms": round(result.safe_sd(), 4),
+                "min_ms": round(result.minimum(), 4),
+                "max_ms": round(result.maximum(), 4),
+            }
+        )
     if error is not None:
         rec["error"] = str(error)
     return rec
 
 
 def output_stats_graphs(file_to_save):
-    with open(file_to_save, 'w') as file:
-        file.write(f"|Name|Vertices|Edges|Avg Deg|Sd Deg|Min Deg|Max Deg|Link|\n")
-        file.write(f"|:---|-------:|----:|------:|-----:|------:|------:|---:|\n")
+    with open(file_to_save, "w") as file:
+        file.write("|Name|Vertices|Edges|Avg Deg|Sd Deg|Min Deg|Max Deg|Link|\n")
+        file.write("|:---|-------:|----:|------:|-----:|------:|------:|---:|\n")
         for name, graph in dataset.GRAPHS_DATA.items():
-            file.write(f"|"
-                       f"{name}|"
-                       f"{pretty_size(graph.dim[0])}|"
-                       f"{pretty_size(graph.size)}|"
-                       f"{graph.deg_avg:.1f}|"
-                       f"{graph.deg_sd:.1f}|"
-                       f"{graph.deg_min:.1f}|"
-                       f"{graph.deg_max:.1f}|"
-                       f"[link]({graph.link})|\n")
+            file.write(
+                f"|"
+                f"{name}|"
+                f"{pretty_size(graph.dim[0])}|"
+                f"{pretty_size(graph.size)}|"
+                f"{graph.deg_avg:.1f}|"
+                f"{graph.deg_sd:.1f}|"
+                f"{graph.deg_min:.1f}|"
+                f"{graph.deg_max:.1f}|"
+                f"[link]({graph.link})|\n"
+            )

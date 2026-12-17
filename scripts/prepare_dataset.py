@@ -15,13 +15,14 @@ Usage:
   prepare_dataset.py clean   [graph ...]   # delete .mtx and .conv
   prepare_dataset.py status                 # show presence + sizes + free disk
 """
+
 import argparse
-import pathlib
 import shutil
 import subprocess
 import sys
 
 import config
+
 import dataset
 
 ZIP = config.ROOT / "dataset.zip"
@@ -31,8 +32,7 @@ SYNTH_PREFIX = "synth"
 
 def real_graphs():
     """All registered graphs except the synthetic smoke graphs."""
-    return [g for g in dataset.GRAPHS_DATA.values()
-            if not g.identifier.startswith(SYNTH_PREFIX)]
+    return [g for g in dataset.GRAPHS_DATA.values() if not g.identifier.startswith(SYNTH_PREFIX)]
 
 
 def select(graph_args):
@@ -61,8 +61,10 @@ def cmd_extract(graphs):
         print(f"  extract: {g.identifier}  (free {free_gb():.1f} GB)")
         # -d ROOT: the zip stores entries as "dataset/<file>", so extracting
         # into ROOT lands them at ROOT/dataset/<file> regardless of CWD.
-        subprocess.run(["unzip", "-o", "-q", str(ZIP), f"dataset/{g.file()}",
-                        "-d", str(config.ROOT)], check=True)
+        subprocess.run(
+            ["unzip", "-o", "-q", str(ZIP), f"dataset/{g.file()}", "-d", str(config.ROOT)],
+            check=True,
+        )
     print(f"Extract done. Free {free_gb():.1f} GB")
 
 
@@ -79,8 +81,9 @@ def cmd_convert(graphs):
             print(f"  skip (exists): {g.identifier}")
             continue
         print(f"  convert: {g.identifier}  (free {free_gb():.1f} GB)")
-        subprocess.run([str(CONVERT), f"--in={src}", f"--out={dst}"],
-                       check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(
+            [str(CONVERT), f"--in={src}", f"--out={dst}"], check=True, stdout=subprocess.DEVNULL
+        )
     print(f"Convert done. Free {free_gb():.1f} GB")
 
 
@@ -93,16 +96,19 @@ def cmd_clean(graphs):
 
 
 def cmd_status(_graphs):
-    print(f"dataset.zip: {'present' if ZIP.exists() else 'MISSING'} "
-          f"({ZIP.stat().st_size/1e9:.1f} GB)" if ZIP.exists()
-          else "dataset.zip: MISSING")
+    print(
+        f"dataset.zip: {'present' if ZIP.exists() else 'MISSING'} "
+        f"({ZIP.stat().st_size / 1e9:.1f} GB)"
+        if ZIP.exists()
+        else "dataset.zip: MISSING"
+    )
     print(f"free disk: {free_gb():.1f} GB")
     print(f"{'graph':<22} {'mtx':>10} {'conv':>10}")
     for g in real_graphs():
         m = g.path_original()
         c = g.path()
-        ms = f"{m.stat().st_size/1e6:.0f}M" if m.exists() else "-"
-        cs = f"{c.stat().st_size/1e6:.0f}M" if c.exists() else "-"
+        ms = f"{m.stat().st_size / 1e6:.0f}M" if m.exists() else "-"
+        cs = f"{c.stat().st_size / 1e6:.0f}M" if c.exists() else "-"
         print(f"{g.identifier:<22} {ms:>10} {cs:>10}")
 
 
@@ -112,8 +118,9 @@ def main():
     ap.add_argument("graphs", nargs="*", help="graph ids (default: all real)")
     args = ap.parse_args()
     graphs = select(args.graphs) if args.action != "status" else []
-    {"extract": cmd_extract, "convert": cmd_convert,
-     "clean": cmd_clean, "status": cmd_status}[args.action](graphs)
+    {"extract": cmd_extract, "convert": cmd_convert, "clean": cmd_clean, "status": cmd_status}[
+        args.action
+    ](graphs)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ Used by:
   - scripts/discover_opencl.py  (human-readable table / hosts.json audit)
   - scripts/benchmark.py        (runtime sanity check before spla runs)
 """
+
 from __future__ import annotations
 
 import os
@@ -55,7 +56,8 @@ POCL_VENDOR = "pocl_cpu"  # spla's vendor code for PoCL CPU devices
 
 ENV_RE = re.compile(
     r"^env: OpenCL Acc (?P<platform>.+) device: (?P<device>.+) "
-    r"vendor:(?P<vendor>\S+) mcu:\d+ wave:\d+ mwgs:\d+\s*$")
+    r"vendor:(?P<vendor>\S+) mcu:\d+ wave:\d+ mwgs:\d+\s*$"
+)
 
 
 class OpenCLEnumError(Exception):
@@ -85,14 +87,20 @@ def _probe(repo_root: Path, platform: int, device: int) -> str | None:
     env["SPLA_OPENCL_DEVICE"] = "0"
     try:
         proc = subprocess.run(
-            [str(bin_path),
-             f"--mtxpath={graph}",
-             f"--platform={platform}",
-             f"--device={device}",
-             "--niters=1",
-             "--run-cpu=false",
-             "--run-gpu=false"],
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT, env=env)
+            [
+                str(bin_path),
+                f"--mtxpath={graph}",
+                f"--platform={platform}",
+                f"--device={device}",
+                "--niters=1",
+                "--run-cpu=false",
+                "--run-gpu=false",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT,
+            env=env,
+        )
     except subprocess.TimeoutExpired:
         return None
     if proc.returncode != 0:
@@ -164,22 +172,32 @@ def verify_device(mapping, device_entry) -> str | None:
         return None
     actual = lookup(mapping, oc["platform"], oc["device"])
     if actual is None:
-        seen = ", ".join(f"platform {p['platform']}: "
-                         + ", ".join(d["name"] for d in p["devices"])
-                         for p in mapping) or "none"
-        return (f"opencl platform {oc['platform']}/device {oc['device']} has no "
-                f"device (spla sees: {seen})")
+        seen = (
+            ", ".join(
+                f"platform {p['platform']}: " + ", ".join(d["name"] for d in p["devices"])
+                for p in mapping
+            )
+            or "none"
+        )
+        return (
+            f"opencl platform {oc['platform']}/device {oc['device']} has no "
+            f"device (spla sees: {seen})"
+        )
     expected_vendor = device_entry.get("vendor")
     if device_entry.get("type") == "cpu":
         if actual["vendor"] != POCL_VENDOR:
-            return (f"opencl platform {oc['platform']}/device {oc['device']} "
-                    f"resolves to vendor '{actual['vendor']}' ({actual['name']}), "
-                    f"expected a PoCL CPU device")
+            return (
+                f"opencl platform {oc['platform']}/device {oc['device']} "
+                f"resolves to vendor '{actual['vendor']}' ({actual['name']}), "
+                f"expected a PoCL CPU device"
+            )
         return None
     if expected_vendor in GPU_VENDORS and actual["vendor"] != expected_vendor:
-        return (f"opencl platform {oc['platform']}/device {oc['device']} resolves "
-                f"to vendor '{actual['vendor']}' ({actual['name']}), expected "
-                f"'{expected_vendor}'")
+        return (
+            f"opencl platform {oc['platform']}/device {oc['device']} resolves "
+            f"to vendor '{actual['vendor']}' ({actual['name']}), expected "
+            f"'{expected_vendor}'"
+        )
     return None
 
 
@@ -189,6 +207,5 @@ def format_table(mapping) -> str:
         lines.append(f"  platform {p['platform']}: {p['name']}")
         for d in p["devices"]:
             kind = "cpu" if d["vendor"] == POCL_VENDOR else "gpu"
-            lines.append(f"    device {d['device']}: [{kind}] {d['name']} "
-                         f"(vendor: {d['vendor']})")
+            lines.append(f"    device {d['device']}: [{kind}] {d['name']} (vendor: {d['vendor']})")
     return "\n".join(lines)

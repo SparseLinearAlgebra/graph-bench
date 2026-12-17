@@ -13,6 +13,7 @@ Prints (to stdout, markdown):
 
 Usage:  python3 scripts/summarize_results.py
 """
+
 import json
 import statistics
 import sys
@@ -33,7 +34,7 @@ def load():
     for g in json.loads(DATASET_FILE.read_text())["graphs"]:
         nnz[g["source-file"].removesuffix(".mtx")] = int(g["size"].split()[2])
     hosts = json.loads(HOSTS_FILE.read_text())["hosts"]
-    runs = [json.loads(l) for l in RUNS_FILE.read_text().splitlines() if l.strip()]
+    runs = [json.loads(line) for line in RUNS_FILE.read_text().splitlines() if line.strip()]
     return nnz, hosts, runs
 
 
@@ -62,7 +63,7 @@ def main():
 
     host_order = [h["id"] for h in hosts]
     dev_tool = defaultdict(set)
-    for (h, d, t, a, g), r in rec.items():
+    for (h, d, t, _, _), _ in rec.items():
         dev_tool[(h, d)].add(t)
 
     print("## Coverage (latest record per host:device:tool:algo:graph)\n")
@@ -77,10 +78,16 @@ def main():
                 cells = []
                 ok = err = 0
                 for a in ALGOS:
-                    o = sum(1 for (h2, d2, t2, a2, g2), r in rec.items()
-                            if h2 == h and d2 == d and t2 == t and a2 == a and r["status"] == "ok")
-                    e = sum(1 for (h2, d2, t2, a2, g2), r in rec.items()
-                            if h2 == h and d2 == d and t2 == t and a2 == a and r["status"] == "error")
+                    o = sum(
+                        1
+                        for (h2, d2, t2, a2, g2), r in rec.items()
+                        if h2 == h and d2 == d and t2 == t and a2 == a and r["status"] == "ok"
+                    )
+                    e = sum(
+                        1
+                        for (h2, d2, t2, a2, g2), r in rec.items()
+                        if h2 == h and d2 == d and t2 == t and a2 == a and r["status"] == "error"
+                    )
                     ok += o
                     err += e
                     cells.append(f"{o}/{o + e}")
@@ -95,8 +102,11 @@ def main():
     print("| host | gpu | algo | median speedup | graphs |")
     print("|---|---|---|---|---|")
     for h in host_order:
-        cpus = {d for (hh, d, t, a, g), r in rec.items()
-                if hh == h and t == "lagraph" and r["status"] == "ok"}
+        cpus = {
+            d
+            for (hh, d, t, a, g), r in rec.items()
+            if hh == h and t == "lagraph" and r["status"] == "ok"
+        }
         for d in sorted(cpus):
             for (hh, dd), tools in dev_tool.items():
                 if hh != h or "spla" not in tools or dd == d:

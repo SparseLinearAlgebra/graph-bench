@@ -6,9 +6,9 @@ DATASET = ROOT / "dataset"
 DEPS = ROOT / "deps"
 METAFILES = ROOT / "metafiles"
 
-SYSTEM = {'Darwin': 'macos', 'Linux': 'linux', 'Windows': 'windows'}[platform.system()]
-EXECUTABLE_EXT = {'macos': '', 'windows': '.exe', 'linux': ''}[SYSTEM]
-LIBRARY_EXT = {'macos': '.dylib', 'linux': '.so', 'windows': '.dll'}[SYSTEM]
+SYSTEM = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[platform.system()]
+EXECUTABLE_EXT = {"macos": "", "windows": ".exe", "linux": ""}[SYSTEM]
+LIBRARY_EXT = {"macos": ".dylib", "linux": ".so", "windows": ".dll"}[SYSTEM]
 DATASET_SUFFIX = ".conv"
 
 DEFAULT_NUM_ITERATIONS = 10

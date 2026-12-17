@@ -1,5 +1,6 @@
-import config
 import json
+
+import config
 
 DATASET_JSON = json.loads((config.METAFILES / "dataset.json").read_text())["graphs"]
 
@@ -48,31 +49,31 @@ ALGORITHM_NAME_sssp = "sssp"
 ALGORITHM_NAME_pr = "pr"
 ALGORITHM_NAME_tc = "tc"
 
-GRAPH_NAME_coAuthorsCiteseer = 'coAuthorsCiteseer'
-GRAPH_NAME_mycielskian19 = 'mycielskian19'
-GRAPH_NAME_coPapersDBLP = 'coPapersDBLP'
-GRAPH_NAME_amazon2008 = 'amazon-2008'
-GRAPH_NAME_hollywood2009 = 'hollywood-2009'
-GRAPH_NAME_belgium_osm = 'belgium_osm'
-GRAPH_NAME_roadNetCA = 'roadNet-CA'
-GRAPH_NAME_comOrkut = 'com-Orkut'
-GRAPH_NAME_citPatents = 'cit-Patents'
-GRAPH_NAME_rgg_n_2_22_s0 = 'rgg_n_2_22_s0'
-GRAPH_NAME_socLiveJournal = 'soc-LiveJournal'
-GRAPH_NAME_indochina2004 = 'indochina-2004'
-GRAPH_NAME_rgg_n_2_23_s0 = 'rgg_n_2_23_s0'
-GRAPH_NAME_road_central = 'road_central'
-GRAPH_NAME_twitter7 = 'twitter7'
-GRAPH_NAME_1138_bus = '1138_bus'
-GRAPH_NAME_bcsstk08 = 'bcsstk08'
-GRAPH_NAME_bcsstk33 = 'bcsstk33'
+GRAPH_NAME_coAuthorsCiteseer = "coAuthorsCiteseer"
+GRAPH_NAME_mycielskian19 = "mycielskian19"
+GRAPH_NAME_coPapersDBLP = "coPapersDBLP"
+GRAPH_NAME_amazon2008 = "amazon-2008"
+GRAPH_NAME_hollywood2009 = "hollywood-2009"
+GRAPH_NAME_belgium_osm = "belgium_osm"
+GRAPH_NAME_roadNetCA = "roadNet-CA"
+GRAPH_NAME_comOrkut = "com-Orkut"
+GRAPH_NAME_citPatents = "cit-Patents"
+GRAPH_NAME_rgg_n_2_22_s0 = "rgg_n_2_22_s0"
+GRAPH_NAME_socLiveJournal = "soc-LiveJournal"
+GRAPH_NAME_indochina2004 = "indochina-2004"
+GRAPH_NAME_rgg_n_2_23_s0 = "rgg_n_2_23_s0"
+GRAPH_NAME_road_central = "road_central"
+GRAPH_NAME_twitter7 = "twitter7"
+GRAPH_NAME_1138_bus = "1138_bus"
+GRAPH_NAME_bcsstk08 = "bcsstk08"
+GRAPH_NAME_bcsstk33 = "bcsstk33"
 
 # Synthetic mock graphs for the smoke bench (see scripts/gen_smoke_graphs.py).
 # Intentionally NOT part of the GRAPHS_* per-algo default lists: select them
 # explicitly via `benchmark.py --graph=synth1k,synth10k,synth100k`.
-GRAPH_NAME_synth1k = 'synth1k'
-GRAPH_NAME_synth10k = 'synth10k'
-GRAPH_NAME_synth100k = 'synth100k'
+GRAPH_NAME_synth1k = "synth1k"
+GRAPH_NAME_synth10k = "synth10k"
+GRAPH_NAME_synth100k = "synth100k"
 
 GRAPHS_NAMES_ALL = [
     GRAPH_NAME_coAuthorsCiteseer,
@@ -92,7 +93,7 @@ GRAPHS_NAMES_ALL = [
     GRAPH_NAME_twitter7,
     GRAPH_NAME_1138_bus,
     GRAPH_NAME_bcsstk08,
-    GRAPH_NAME_bcsstk33
+    GRAPH_NAME_bcsstk33,
 ]
 
 GRAPHS_NAMES_SHORT = {
@@ -116,7 +117,7 @@ GRAPHS_NAMES_SHORT = {
     GRAPH_NAME_bcsstk33: "bcsstk33",
     GRAPH_NAME_synth1k: "synth1k",
     GRAPH_NAME_synth10k: "synth10k",
-    GRAPH_NAME_synth100k: "synth100k"
+    GRAPH_NAME_synth100k: "synth100k",
 }
 
 GRAPHS_NAMES_DEFAULT = [
@@ -178,7 +179,7 @@ GRAPHS_DATA = {
     GRAPH_NAME_bcsstk33: GRAPH_bcsstk33,
     GRAPH_NAME_synth1k: GRAPH_synth1k,
     GRAPH_NAME_synth10k: GRAPH_synth10k,
-    GRAPH_NAME_synth100k: GRAPH_synth100k
+    GRAPH_NAME_synth100k: GRAPH_synth100k,
 }
 
 GRAPHS_BFS = [
@@ -199,7 +200,7 @@ GRAPHS_BFS = [
     GRAPH_bcsstk08,
     GRAPH_bcsstk33,
     GRAPH_mycielskian19,
-    GRAPH_twitter7
+    GRAPH_twitter7,
 ]
 
 GRAPHS_SSSP = [
@@ -220,7 +221,7 @@ GRAPHS_SSSP = [
     GRAPH_bcsstk08,
     GRAPH_bcsstk33,
     GRAPH_mycielskian19,
-    GRAPH_twitter7
+    GRAPH_twitter7,
 ]
 
 GRAPHS_PR = [
@@ -240,7 +241,7 @@ GRAPHS_PR = [
     GRAPH_bcsstk08,
     GRAPH_bcsstk33,
     GRAPH_mycielskian19,
-    GRAPH_twitter7
+    GRAPH_twitter7,
 ]
 
 GRAPHS_TC = [
@@ -256,19 +257,14 @@ GRAPHS_TC = [
     GRAPH_road_central,
     GRAPH_1138_bus,
     GRAPH_bcsstk08,
-    GRAPH_bcsstk33
+    GRAPH_bcsstk33,
 ]
 
-ALGORITHMS = [
-    ALGORITHM_NAME_bfs,
-    ALGORITHM_NAME_sssp,
-    ALGORITHM_NAME_pr,
-    ALGORITHM_NAME_tc
-]
+ALGORITHMS = [ALGORITHM_NAME_bfs, ALGORITHM_NAME_sssp, ALGORITHM_NAME_pr, ALGORITHM_NAME_tc]
 
 GRAPHS = {
     ALGORITHM_NAME_bfs: GRAPHS_BFS,
     ALGORITHM_NAME_sssp: GRAPHS_SSSP,
     ALGORITHM_NAME_pr: GRAPHS_PR,
-    ALGORITHM_NAME_tc: GRAPHS_TC
+    ALGORITHM_NAME_tc: GRAPHS_TC,
 }

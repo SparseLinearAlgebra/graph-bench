@@ -1,13 +1,13 @@
 import os
 import subprocess
 import tempfile
-import driver
+
 import config
+import driver
+
 import dataset
 
-__all__ = [
-    "DriverGunrock"
-]
+__all__ = ["DriverGunrock"]
 
 
 class DriverGunrock(driver.Driver):
@@ -44,8 +44,7 @@ class DriverGunrock(driver.Driver):
     def name(self):
         return "gunrock"
 
-    def _run(self, exe, graph, source_vertex=None, num_iterations=10,
-             extra_args=None):
+    def _run(self, exe, graph, source_vertex=None, num_iterations=10, extra_args=None):
         """Invoke the gunrock example num_iterations+1 times and collect times."""
         times = []
         tmp = self._symmetric_mtx(graph)
@@ -56,8 +55,7 @@ class DriverGunrock(driver.Driver):
                 # cxxopts::option_not_exists_exception -> SIGABRT). The shared
                 # parameters_t used by bfs/sssp/pr defaults to num_runs=1,
                 # which is what we want (the driver loops for timing).
-                cmd = [str(self.exec_dir / exe),
-                       f"--market={tmp}"]
+                cmd = [str(self.exec_dir / exe), f"--market={tmp}"]
                 if source_vertex is not None:
                     cmd.append(f"--src={source_vertex}")
                 if extra_args:
@@ -116,10 +114,14 @@ class DriverGunrock(driver.Driver):
                     f.write(f"{i} {j}\n")
         return tmp
 
-    def run_bfs(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
+    def run_bfs(
+        self, graph: dataset.Graph, source_vertex, num_iterations
+    ) -> driver.ExecutionResult:
         return self._run(self.bfs, graph, source_vertex, num_iterations)
 
-    def run_sssp(self, graph: dataset.Graph, source_vertex, num_iterations) -> driver.ExecutionResult:
+    def run_sssp(
+        self, graph: dataset.Graph, source_vertex, num_iterations
+    ) -> driver.ExecutionResult:
         return self._run(self.sssp, graph, source_vertex, num_iterations)
 
     def run_pr(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
@@ -128,8 +130,7 @@ class DriverGunrock(driver.Driver):
     def run_tc(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
         # --reduce makes tc::run also reduce the per-vertex counts to a single
         # total (matching what spla/lagraph report); without it the total stays 0.
-        return self._run(self.tc, graph, None, num_iterations,
-                         extra_args=["--reduce"])
+        return self._run(self.tc, graph, None, num_iterations, extra_args=["--reduce"])
 
     @staticmethod
     def _parse_time(output):

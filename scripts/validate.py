@@ -5,12 +5,14 @@ Validate results/hosts.json and results/runs.jsonl.
 Used locally before committing results and in CI on PRs.
 Exits non-zero if any problem is found.
 """
+
 import argparse
 import json
 import sys
 from pathlib import Path
 
 import config
+
 import dataset
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
@@ -48,25 +50,35 @@ def validate_hosts(doc):
                 errors.append(f"hosts.json: host '{hid}' duplicate device id '{did}'")
             seen_devs.add(did)
             if d.get("type") not in ("gpu", "cpu"):
-                errors.append(f"hosts.json: host '{hid}' device '{did}' invalid type '{d.get('type')}'")
+                errors.append(
+                    f"hosts.json: host '{hid}' device '{did}' invalid type '{d.get('type')}'"
+                )
             ff = d.get("form_factor")
             if ff is not None:
                 if ff not in ("integrated", "discrete"):
-                    errors.append(f"hosts.json: host '{hid}' device '{did}' invalid form_factor '{ff}'")
+                    errors.append(
+                        f"hosts.json: host '{hid}' device '{did}' invalid form_factor '{ff}'"
+                    )
                 elif d.get("type") != "gpu":
-                    errors.append(f"hosts.json: host '{hid}' device '{did}' has form_factor "
-                                  f"but type is not 'gpu'")
+                    errors.append(
+                        f"hosts.json: host '{hid}' device '{did}' has form_factor "
+                        f"but type is not 'gpu'"
+                    )
             if "mobile" in d:
                 if not isinstance(d["mobile"], bool):
                     errors.append(f"hosts.json: host '{hid}' device '{did}' mobile must be bool")
                 elif d.get("form_factor") != "discrete":
-                    errors.append(f"hosts.json: host '{hid}' device '{did}' has 'mobile' "
-                                  f"but form_factor is not 'discrete'")
+                    errors.append(
+                        f"hosts.json: host '{hid}' device '{did}' has 'mobile' "
+                        f"but form_factor is not 'discrete'"
+                    )
             oc = d.get("opencl")
             if oc is not None:
                 for f in ("platform", "device"):
                     if not isinstance(oc.get(f), int):
-                        errors.append(f"hosts.json: host '{hid}' device '{did}' opencl.{f} must be int")
+                        errors.append(
+                            f"hosts.json: host '{hid}' device '{did}' opencl.{f} must be int"
+                        )
                 # spla targets both GPU devices and PoCL CPU devices
                 # (spla >= b7d2159, gh-235), so opencl mappings are valid
                 # on any device type.
