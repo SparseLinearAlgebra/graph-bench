@@ -1,0 +1,5 @@
+threads to test:  1
+delta: 1
+warmup: 0.0005 sec
+sssp15:  threads:  1 trial:  1 source            1 time:   0.001234 sec
+sssp15:  threads:  1 trial:  2 source            1 time:   0.002000 sec

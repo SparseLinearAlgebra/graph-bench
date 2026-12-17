@@ -1,0 +1,32 @@
+{
+  "hosts": [
+    {
+      "id": "h1",
+      "os": "Ubuntu 24.04.2 LTS",
+      "cpu": "AMD Ryzen 9 5900X",
+      "devices": [
+        {
+          "id": "host-cpu",
+          "vendor": "unknown",
+          "type": "cpu",
+          "name": "Host CPU (native)"
+        }
+      ],
+      "tools": {}
+    },
+    {
+      "id": "h1",
+      "os": "Ubuntu 24.04.2 LTS",
+      "cpu": "AMD Ryzen 9 5900X",
+      "devices": [
+        {
+          "id": "host-cpu",
+          "vendor": "unknown",
+          "type": "cpu",
+          "name": "Host CPU (native)"
+        }
+      ],
+      "tools": {}
+    }
+  ]
+}

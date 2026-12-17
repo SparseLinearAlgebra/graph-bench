@@ -1,0 +1,4 @@
+Loading graph from /tmp/tiny.mtx
+gpu(ms): 1.0, 2.0, 3.0,
+gpu(ms): 100.5, 50.25, 51.75, 49.0,
+done
