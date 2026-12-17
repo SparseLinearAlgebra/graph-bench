@@ -236,10 +236,15 @@ To add results from your own hardware:
    `python3 -m graphbench merge results/runs_<host>.jsonl` (or just
    `graphbench merge` to pick up `results/runs_<hostname>.jsonl`). If the host
    id in the working file is not registered yet, you are prompted for a
-   publish-safe slug; non-interactively, pass `--rename OLD=NEW --yes`. The
+   publish-safe slug (no usernames or local hostnames — the format check
+   can't enforce that); non-interactively, pass `--rename OLD=NEW --yes`. The
    merge unions the records with the canonical file (deduped per
    host/device/tool/algo/graph — a later error never discards an ok record),
    refreshes the host's registry entry, and validates before writing anything.
+   The registry refresh surveys the **local** machine, so run `merge` on the
+   host that produced the working file; to fold in records only (e.g. when
+   consolidating another host's file), pass `--no-refresh` — `hosts.json` is
+   left untouched and the host must already be registered.
 6. Validate: `python3 -m graphbench validate`.
 7. Commit `results/hosts.json` + `results/runs.jsonl` and open a pull request.
 
