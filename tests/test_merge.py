@@ -480,6 +480,40 @@ def test_hosts_entry_registers_new_host(results, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Records-only mode (--no-refresh): hosts.json untouched, no detection
+# ---------------------------------------------------------------------------
+
+
+def test_no_refresh_leaves_hosts_untouched_and_merges_records(results, monkeypatch):
+    def _no_detect():
+        raise AssertionError("detection must not run with --no-refresh")
+
+    monkeypatch.setattr(collect, "detect_opencl", _no_detect)
+    wf = results / "runs_host-b.jsonl"
+    _write_jsonl(wf, [_rec("2026-01-02T00:00:00Z", "host-b", "vega8", algo="pr")])
+    hosts_before = (results / "hosts.json").read_text()
+    assert merge.main(_args(results, str(wf), "--no-refresh")) == 0
+    assert (results / "hosts.json").read_text() == hosts_before
+    after = _read_jsonl(results / "runs.jsonl")
+    assert any(r["host"] == "host-b" and r["algo"] == "pr" for r in after)
+
+
+def test_no_refresh_unregistered_host_fails_validation(results, monkeypatch):
+    # --no-refresh does not register the host, so an unregistered host fails
+    # validation and neither canonical file is touched.
+    wf = results / "runs_zhigul.jsonl"
+    _write_jsonl(wf, [_rec("2026-01-02T00:00:00Z", "zhigul", "v100")])
+    _tty(monkeypatch, ["zhigul"])  # accept the default id
+    runs_before = (results / "runs.jsonl").read_text()
+    hosts_before = (results / "hosts.json").read_text()
+    with pytest.raises(SystemExit) as exc:
+        merge.main(_args(results, str(wf), "--no-refresh"))
+    assert exc.value.code != 0
+    assert (results / "runs.jsonl").read_text() == runs_before
+    assert (results / "hosts.json").read_text() == hosts_before
+
+
+# ---------------------------------------------------------------------------
 # Failure safety: canonical files untouched on any failure
 # ---------------------------------------------------------------------------
 

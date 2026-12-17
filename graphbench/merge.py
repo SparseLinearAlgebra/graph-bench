@@ -8,27 +8,36 @@ that host's entry in results/hosts.json. This is an incremental UNION: other
 hosts' records are never disturbed, and re-merging the same working file is
 idempotent. (The retired one-off merge_final replaced runs.jsonl wholesale.)
 
+NOTE: the registry refresh surveys the LOCAL machine (like collect --merge),
+so run merge on the host that produced the working file. To fold in records
+only (e.g. when consolidating another host's file on a different machine),
+pass --no-refresh: hosts.json is left untouched and the host must already be
+registered.
+
 Steps:
   1. sanity-check the working file (JSON, required fields, one host, numeric
      timings on ok records)
   2. resolve the host id: registered -> as-is; unregistered -> interactive
      prompt for a publish-safe slug, or --rename OLD=NEW (+ --yes) when
      non-interactive; refuse to run non-interactively when a rename is needed
-     but not provided
+     but not provided. The slug format is checked, but publish-safety is the
+     user's responsibility: never a username or local hostname.
   3. union the records with the canonical file, deduping per
      (host, device, tool, algo, graph): status ok preferred, then latest ts
      (a transient failure never discards a good record)
   4. refresh the host's registry entry with collect's merge rules (curated
      fields preserved; os/cpu/devices/tools refreshed from detection);
-     register the host if absent
+     register the host if absent. Skipped with --no-refresh (records-only).
   5. validate the merged result in memory; only then replace the canonical
      files (atomically, hosts.json first)
-  6. optionally rebuild the dashboard (--render)
+  6. optionally rebuild the dashboard (--render; always renders the default
+     results/ locations, ignoring --hosts/--runs)
 
 Usage:
   python3 -m graphbench merge                          # results/runs_<hostname>.jsonl
   python3 -m graphbench merge results/runs_zhigul.jsonl
   python3 -m graphbench merge --rename zhigul=ryzen-v100 --yes
+  python3 -m graphbench merge other-host.jsonl --no-refresh   # records only
 """
 
 import argparse
@@ -48,7 +57,9 @@ REQUIRED = ("ts", "host", "device", "tool", "algo", "graph", "status")
 NUMERIC_FIELDS = ("warmup_ms", "avg_ms", "sd_ms", "min_ms", "max_ms")
 
 # Publish-safe host id: lowercase letters/digits separated by single dashes
-# (e.g. 'ryzen-v100'). Never a local hostname or username.
+# (e.g. 'ryzen-v100'). The format check cannot enforce publish-safety itself:
+# a slug like 'vkutuev-pc' passes the regex but must never be published
+# (no usernames or local hostnames).
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -245,7 +256,18 @@ def main(argv=None):
         help="Confirm the rename without prompting (required for non-interactive renames)",
     )
     parser.add_argument(
-        "--render", action="store_true", help="Rebuild dashboard/index.html afterwards"
+        "--no-refresh",
+        action="store_true",
+        help=(
+            "Skip the registry refresh (records-only merge; hosts.json is left untouched). "
+            "The host must already be registered. Use when folding in another host's file "
+            "on a different machine."
+        ),
+    )
+    parser.add_argument(
+        "--render",
+        action="store_true",
+        help="Rebuild dashboard/index.html afterwards (always renders the default results/ locations)",
     )
     parser.add_argument(
         "--hosts", default=str(HOSTS_FILE), help="Registry file (default: results/hosts.json)"
@@ -303,8 +325,11 @@ def main(argv=None):
     canonical = stats.load_runs(args.runs)
     merged, dropped = merge_records(canonical, incoming)
 
-    # 5. Refresh the registry entry (registers the host if absent).
-    hosts_doc = merge_hosts_entry(hosts_doc, target)
+    # 5. Refresh the registry entry (registers the host if absent). Skipped
+    # with --no-refresh: records-only merge, hosts.json left untouched (the
+    # host must already be registered for validation to pass).
+    if not args.no_refresh:
+        hosts_doc = merge_hosts_entry(hosts_doc, target)
 
     # 6. Validate the merged result in memory before touching anything.
     errors = validate.validate_hosts(hosts_doc) + validate.validate_runs(merged, hosts_doc["hosts"])
@@ -326,10 +351,13 @@ def main(argv=None):
     added = len(inc_keys - canon_keys)
     superseded = dropped - (len(incoming) - len(inc_keys)) - (len(canonical) - len(canon_keys))
     renamed = f" (host '{working_host}' -> '{target}')" if target != working_host else ""
-    verb = "updated" if target in registered else "registered"
     print(f"Merged {wf}: {len(incoming)} record(s){renamed}")
     print(f"  runs: {len(canonical)} -> {len(merged)} ({added} added, {superseded} superseded)")
-    print(f"  host '{target}' {verb} in {hosts_path}")
+    if args.no_refresh:
+        print("  hosts.json untouched (--no-refresh)")
+    else:
+        verb = "updated" if target in registered else "registered"
+        print(f"  host '{target}' {verb} in {hosts_path}")
     print(f"  validated OK: {len(hosts_doc['hosts'])} host(s), {len(merged)} run record(s)")
 
     if args.render:
