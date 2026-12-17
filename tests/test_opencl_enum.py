@@ -163,6 +163,24 @@ def test_match_device_no_candidate_returns_none():
     assert opencl_enum.match_device(RUNNER_MAPPING, dev) is None
 
 
+def test_match_device_single_candidate_rejects_invisible_sibling():
+    # The registry has two AMD GPUs but spla sees only one (driver issue,
+    # probe timeout): the visible card matches, but the invisible one must
+    # NOT inherit the visible card's index - a lone candidate is still
+    # name-checked for named GPU entries (never guess).
+    mapping = [
+        {
+            "platform": 0,
+            "name": "AMD GPU",
+            "devices": [{"device": 0, "name": "AMD Radeon RX 6750 XT", "vendor": "amd"}],
+        }
+    ]
+    rx6750xt = {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "AMD Radeon RX 6750 XT"}
+    rx580 = {"id": "rx580", "vendor": "amd", "type": "gpu", "name": "AMD Radeon RX 580"}
+    assert opencl_enum.match_device(mapping, rx6750xt) == {"platform": 0, "device": 0}
+    assert opencl_enum.match_device(mapping, rx580) is None
+
+
 def test_populate_opencl_fills_missing_only():
     host = {
         "id": "i7-4790-gt1030-rx6750xt",
