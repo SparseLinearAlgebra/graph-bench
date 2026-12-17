@@ -47,6 +47,7 @@ hardware needs **no code changes** — just new records.
 | `.github/workflows/ci.yml` | CI: unit tests (3.10/3.15 matrix) + lint (ruff, mypy) + `mkdocs build --strict` on PRs. |
 | `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (dashboard at `/`, docs at `/docs/`) to Pages on push-main. |
 | `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke --fresh`). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
+| `.github/dependabot.yml` | Dependabot (weekly): gitsubmodule (`deps/`), `uv` (`uv.lock`), github-actions. |
 | `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
 
 ## The pipeline (golden path)
@@ -200,10 +201,12 @@ One JSON object per line:
     the spla cells are simply unavailable on that host.
 
 ### Never commit
-`dataset/*` (except `dataset/instructions.txt`), `dataset.zip`,
-`dataset-mock/`, `dashboard/`, `site/`, `results/runs_*.jsonl` +
-`results/smoke_*.jsonl` (per-host working files), any `*.csv` or `*.pdf`,
-`__pycache__/`, `a.out`, `.idea/`. (All are in `.gitignore`.)
+`dataset/*` (except `dataset/instructions.txt`), `dataset/cache/`,
+`dataset.zip`, `dataset-mock/`, `dashboard/`, `site/`,
+`results/runs_*.jsonl` + `results/smoke_*.jsonl` (per-host working
+files), any `*.csv` or `*.pdf`, `__pycache__/`, `.venv/`,
+`.mypy_cache/`, `.ruff_cache/`, `a.out`, `.idea/`. (All are in
+`.gitignore`.)
 
 ## CLI quick reference
 
