@@ -45,7 +45,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import config
+from . import config, hostmatch
 
 MAX_PLATFORMS = 8
 MAX_DEVICES = 4
@@ -199,6 +199,64 @@ def verify_device(mapping, device_entry) -> str | None:
             f"'{expected_vendor}'"
         )
     return None
+
+
+def match_device(mapping, device_entry):
+    """Find the (platform, device) in the enumerated mapping that corresponds
+    to a hosts.json device entry, or None.
+
+    GPU entries match by vendor (nvidia/amd/intel/img); CPU entries match
+    the 'pocl_cpu' vendor (PoCL). When several enumerated devices share the
+    vendor, the device name disambiguates (hostmatch._identity_match -
+    identity-grade, so different models sharing brand tokens do not
+    collide); an ambiguous or absent match returns None - the entry is left
+    unmapped rather than guessed (a wrong guess silently runs on the wrong
+    device).
+    """
+    if device_entry.get("type") == "cpu":
+        wanted = POCL_VENDOR
+    else:
+        wanted = device_entry.get("vendor")
+    if wanted not in GPU_VENDORS and wanted != POCL_VENDOR:
+        return None
+    candidates = [
+        (p["platform"], d["device"], d["name"])
+        for p in mapping
+        for d in p["devices"]
+        if d["vendor"] == wanted
+    ]
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return {"platform": candidates[0][0], "device": candidates[0][1]}
+    name = device_entry.get("name", "")
+    named = [(p, d) for p, d, n in candidates if hostmatch._identity_match(name, n)]
+    if len(named) == 1:
+        return {"platform": named[0][0], "device": named[0][1]}
+    return None
+
+
+def populate_opencl(mapping, host):
+    """Fill in missing opencl mappings for the host's OpenCL-target devices
+    (every device except host-cpu) from the enumerated mapping.
+
+    Mutates the host entry in place. Returns the list of populated device
+    ids (empty when nothing was missing or matchable).
+    """
+    populated = []
+    for dev in host.get("devices", []):
+        if dev.get("id") == "host-cpu" or "opencl" in dev:
+            continue
+        m = match_device(mapping, dev)
+        if m is None:
+            print(
+                f"  opencl bootstrap: no unambiguous match for device "
+                f"'{dev.get('id')}' ({dev.get('name')}); leaving unmapped"
+            )
+            continue
+        dev["opencl"] = m
+        populated.append(dev["id"])
+    return populated
 
 
 def format_table(mapping) -> str:

@@ -42,7 +42,7 @@ hardware needs **no code changes** — just new records.
 | `docs/` | `figures/` — static publication figures (generated). |
 | `dashboard/` | Generated dashboard (**gitignored**). |
 | `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy dashboard to Pages on push-main. |
-| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke`). |
+| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke --fresh`). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #10). |
 | `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
 
 ## The pipeline (golden path)
@@ -179,6 +179,14 @@ One JSON object per line:
    `milkv_rescue.sh`, `spotcheck_local.sh`) are host-specific incident/recovery
    playbooks from the final campaign — prior art, not part of the canonical
    pipeline.
+10. **The smoke runner's opencl indices are bootstrapped, not curated.**
+    The committed `i7-4790-gt1030-rx6750xt` entry in `results/hosts.json`
+    has no `opencl` mappings: spla's ICD-loader ordering (gotcha #3) can only
+    be learned by running spla on the runner. The first `graphbench smoke`
+    run there enumerates the mapping, fills in the missing indices, and saves
+    them to the local `hosts.json` (the CI working copy is discarded — commit
+    the updated file after the first run to make it permanent). Until then,
+    the spla cells are simply unavailable on that host.
 
 ### Never commit
 `dataset/*` (except `dataset/instructions.txt`), `dataset.zip`,
@@ -190,7 +198,7 @@ One JSON object per line:
 | Command | Purpose | Key options |
 |---|---|---|
 | `graphbench run` | One-command pipeline: build → register → data → bench | `--graph`, `--algo`, `--tool`, `--device`, `--num-iterations`, `--source`, `--timeout`, `--out`, `--rerun`, `--skip-build`, `--j`, `--backend`, `--arch` |
-| `graphbench smoke` | Smoke bench: tiny graphs on every available cell + capability floor | `--expectations`, `--host`, `--num-iterations`, `--source`, `--timeout`, `--verify-timeout` |
+| `graphbench smoke` | Smoke bench: tiny graphs on every available cell + capability floor | `--expectations`, `--host`, `--num-iterations`, `--source`, `--timeout`, `--verify-timeout`, `--fresh` |
 | `graphbench detect` | Read-only hardware survey; suggests a host id | (none) |
 | `graphbench register` | Register this machine (fingerprint-driven) | `--host <slug>` (new machines), `--yes`, `--tool-version TOOL=VER` |
 | `graphbench collect` | Survey host → `hosts.json` (legacy manual path) | `--host <slug>`, `--merge`, `--tool-version TOOL=VER` |
