@@ -23,6 +23,7 @@ _COMMANDS = {
     "synth": ("gen_smoke_graphs", "Generate small synthetic smoke-test graphs"),
     "validate": ("validate", "Validate results/hosts.json and results/runs.jsonl"),
     "verify": ("verify", "Run correctness self-checks for a host/device/tool"),
+    "merge": ("merge", "Merge a per-host working file into the canonical results"),
 }
 
 # Grouped commands: group -> subcommand -> (module, help).
