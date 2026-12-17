@@ -319,7 +319,8 @@ def test_ensure_rocm_version_headers_stub_includes_cccl_for_hipcub(tmp_path):
 
 
 def test_ensure_rocm_version_headers_noop_when_present(tmp_path):
-    # The header already exists (e.g. cache restore) -> left untouched.
+    # The header already exists with a single-integer version (e.g. cache
+    # restore or a prior run) -> left untouched.
     externals = tmp_path / "externals"
     inc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
     inc.mkdir(parents=True)
@@ -327,6 +328,21 @@ def test_ensure_rocm_version_headers_noop_when_present(tmp_path):
     (inc / "hipcub_version.hpp").write_text("#define HIPCUB_VERSION 1\n")
     build_gunrock._ensure_rocm_version_headers(externals)
     assert (inc / "hipcub_version.hpp").read_text() == "#define HIPCUB_VERSION 1\n"
+
+
+def test_ensure_rocm_version_headers_regenerates_stale_expression(tmp_path):
+    # A stale header in the wrong (expression) format -- e.g. left in the
+    # persistent runner workspace by an earlier system-copy run -- is detected
+    # and regenerated as a single integer.
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "rocprim" / "rocprim" / "include" / "rocprim"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "rocprim_version.hpp"\n')
+    (inc / "rocprim_version.hpp").write_text("#define ROCPRIM_VERSION 2 * 100000 + 13 * 100 + 1\n")
+    build_gunrock._ensure_rocm_version_headers(externals)
+    text = (inc / "rocprim_version.hpp").read_text()
+    assert "#define ROCPRIM_VERSION 300400" in text
+    assert "2 * 100000" not in text
 
 
 def test_ensure_rocm_version_headers_ignores_unrelated_config(tmp_path):

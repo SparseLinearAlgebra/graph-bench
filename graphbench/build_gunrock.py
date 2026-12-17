@@ -232,6 +232,21 @@ def _add_rocm_to_prefix_path(env):
     print(f"ROCm root: {root} (added to CMAKE_PREFIX_PATH)")
 
 
+def _defines_single_int_version(path, lib):
+    """True if *path* exists and defines <lib>_VERSION as a bare integer token.
+
+    The bundled config.hpp token-pastes the version macro into an inline
+    namespace, so it must be a single integer (e.g. 300400), never an
+    expression (e.g. '2 * 100000 + 13 * 100 + 1'). Used to decide whether an
+    existing header is already correct or must be regenerated.
+    """
+    try:
+        content = path.read_text(errors="replace")
+    except OSError:
+        return False
+    return re.search(rf"^\s*#\s*define\s+{lib}_VERSION\s+\d+\s*$", content, re.M) is not None
+
+
 def _ensure_rocm_version_headers(externals=None):
     """Ensure the bundled rocprim/hipcub version headers exist (AMD backend).
 
@@ -248,8 +263,10 @@ def _ensure_rocm_version_headers(externals=None):
     the token-paste. We therefore never copy a system header; instead we render
     the bundled <lib>_version.hpp.in template (mirroring gunrock's rocthrust
     handling) or, if the template is absent, emit a minimal single-integer stub.
-    No-op when the sparse-checkout is absent (find_package path) or the headers
-    already exist (e.g. restored from the build cache).
+    No-op when the sparse-checkout is absent (find_package path). An existing
+    header is kept only if it already defines the version as a single integer;
+    a stale header in the wrong (expression) format -- e.g. left behind in the
+    persistent self-hosted runner workspace by an earlier run -- is regenerated.
     """
     if externals is None:
         externals = GUNROCK_PATH / "externals"
@@ -273,8 +290,8 @@ def _ensure_rocm_version_headers(externals=None):
                 continue  # this config.hpp does not pull in the version header
             d = config_hpp.parent
             ver_hpp = d / f"{lib}_version.hpp"
-            if ver_hpp.exists():
-                continue
+            if _defines_single_int_version(ver_hpp, LIB):
+                continue  # already correct (cache restore or a prior run)
             template = d / f"{lib}_version.hpp.in"
             if template.is_file():
                 content = template.read_text(errors="replace")
