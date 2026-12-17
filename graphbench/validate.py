@@ -140,8 +140,8 @@ def main(argv=None):
 
     if errors:
         print(f"INVALID: {len(errors)} problem(s) found")
-        for e in errors:
-            print(f"  - {e}")
+        for err in errors:
+            print(f"  - {err}")
         sys.exit(1)
     print(f"OK: {len(hosts)} host(s), {len(runs)} run record(s)")
 

@@ -3,7 +3,7 @@ import json
 import socket
 import sys
 
-from . import config, dataset, driver_gunrock, driver_lagraph, driver_spla, stats
+from . import config, dataset, driver, driver_gunrock, driver_lagraph, driver_spla, stats
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 DEFAULT_OUT = config.ROOT / "results" / "runs.jsonl"
@@ -149,13 +149,13 @@ def main(argv=None):
     print(f" out: {args.out}")
 
     # device -> algo -> tool -> graph -> ExecutionResult
-    run_stats = dict()
+    run_stats: dict[str, dict[str, dict[str, dict[str, driver.ExecutionResult]]]] = dict()
 
     for device in devices:
         for tool in applicable_tools(device):
             if tool_filter is not None and tool not in tool_filter:
                 continue
-            driver = drivers[f"gunrock:{device['vendor']}"] if tool == "gunrock" else drivers[tool]
+            drv = drivers[f"gunrock:{device['vendor']}"] if tool == "gunrock" else drivers[tool]
 
             run_params = dict(params)
             if "opencl" in device:
@@ -164,13 +164,13 @@ def main(argv=None):
 
             for algorithm in algos:
                 for g in graphs[algorithm]:
-                    if algorithm in driver.exceptions() and g.id in driver.exceptions()[algorithm]:
+                    if algorithm in drv.exceptions() and g.id in drv.exceptions()[algorithm]:
                         print(f"  Skip: {device['id']} {tool} {algorithm} {g.id}")
                         continue
 
                     print(f"  Run: {device['id']} {tool} {algorithm} {g.id}")
                     try:
-                        res = driver.run(g, algorithm, run_params)
+                        res = drv.run(g, algorithm, run_params)
                     except Exception as e:
                         # Execution failed (tool error, timeout, unparseable
                         # output): record it and move on.

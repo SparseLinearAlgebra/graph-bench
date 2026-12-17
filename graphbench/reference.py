@@ -36,7 +36,7 @@ def load_conv(path):
                 continue
             i, j = int(parts[0]) - 1, int(parts[1]) - 1  # 1-based -> 0-based
             edges.append((i, j))
-    adj = [set() for _ in range(n)]
+    adj: list[set[int]] = [set() for _ in range(n)]  # type: ignore[arg-type]  # n is int: .conv always has a header line
     for i, j in edges:
         if i == j:
             continue
@@ -80,7 +80,7 @@ def triangle_count(n, adj):
     """Return (total, per_vertex). O(sum over edges of min(deg)) via orientation."""
     # orient edges from lower degree (tie-break by id) to higher
     deg = [len(adj[i]) for i in range(n)]
-    oriented = [set() for _ in range(n)]
+    oriented: list[set[int]] = [set() for _ in range(n)]
     for u in range(n):
         for v in adj[u]:
             if (deg[u] < deg[v]) or (deg[u] == deg[v] and u < v):
@@ -88,7 +88,7 @@ def triangle_count(n, adj):
     per = [0] * n
     total_pairs = 0
     for u in range(n):
-        common = set()
+        common: set[int] = set()
         for v in oriented[u]:
             common &= adj[v]
         # triangles containing u as the lowest-oriented vertex

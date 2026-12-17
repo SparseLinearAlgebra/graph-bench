@@ -105,7 +105,7 @@ class DriverGunrock(driver.Driver):
 
         with open(tmp, "w") as f:
             f.write("%%MatrixMarket matrix coordinate pattern symmetric\n")
-            f.write(f"{dims[0]} {dims[1]} {count}\n")
+            f.write(f"{dims[0]} {dims[1]} {count}\n")  # type: ignore[index]  # dims set by the header line
             for is_dims, i, j in scan():
                 if not is_dims and int(i) < int(j):
                     f.write(f"{i} {j}\n")

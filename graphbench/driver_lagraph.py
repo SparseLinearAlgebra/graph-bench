@@ -71,18 +71,19 @@ class DriverLaGraph(driver.Driver):
         output: bytes,
         trial_line_start: str,
         trial_line_token: int,
-        warmup_line_start: str = None,
-        warmup_line_token: int = None,
+        warmup_line_start: str | None = None,
+        warmup_line_token: int | None = None,
     ):
         time_factor = 1000
         lines = output.decode("ASCII").split("\n")
         trials = []
         for trial_line in lines_startswith(lines, trial_line_start):
             trials.append(float(tokenize(trial_line)[trial_line_token]) * time_factor)
-        warmup = 0
+        warmup: float = 0
         if warmup_line_start is not None:
+            # Callers pass warmup_line_start and warmup_line_token together.
             warmup = (
-                float(tokenize(lines_startswith(lines, warmup_line_start)[0])[warmup_line_token])
+                float(tokenize(lines_startswith(lines, warmup_line_start)[0])[warmup_line_token])  # type: ignore[index]
                 * time_factor
             )
         return driver.ExecutionResult(warmup, trials)
@@ -115,7 +116,9 @@ class TemporarySourcesFile:
 
 def make_sources_content(sources: list[int]):
     n = len(sources)
-    sources = "\n".join(map(str, sources))
+    # Rebinds the list param to its serialized form; kept as-is (callers rely
+    # on the returned content only).
+    sources = "\n".join(map(str, sources))  # type: ignore[assignment]
 
     return f"""
 %%MatrixMarket matrix array real general
