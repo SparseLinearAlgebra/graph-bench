@@ -1,6 +1,6 @@
 # graph-bench
 
-[![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/JetBrains-Research/spla-bench/blob/master/LICENSE.md)
+[![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/LICENSE.md)
 
 Benchmarks suite for performance study of various graph analysis frameworks for CPU/GPU computations.
 
@@ -11,7 +11,7 @@ hardware fingerprint), fetches the data this host can afford, and runs the
 benchmarks:
 
 ```shell
-git clone https://github.com/EgorOrachyov/graph-bench.git
+git clone https://github.com/SparseLinearAlgebra/graph-bench.git
 cd graph-bench
 git submodule update --init --recursive
 python3 -m graphbench run
@@ -86,7 +86,7 @@ in place; all local changes live in [patches/](./patches):
 Download benchmark repository source code.
 
 ```shell
-git clone https://github.com/EgorOrachyov/graph-bench.git
+git clone https://github.com/SparseLinearAlgebra/graph-bench.git
 ```
 
 Within repo folder init git submodule to get all source code of tools.
