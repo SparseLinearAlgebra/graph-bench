@@ -1,0 +1,349 @@
+"""Unit tests for the run orchestrator (stage-skip, filter passthrough,
+resume, infeasible-graph skipping). Stages are mocked; no hardware/network."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from graphbench import (
+    benchmark,
+    build_all,
+    build_gunrock,
+    collect,
+    config,
+    dataset,
+    download,
+    preflight,
+    register,
+    run,
+)
+
+I7_4790 = "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz"
+
+HOST = {
+    "id": "testhost",
+    "cpu": I7_4790,
+    "devices": [
+        {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+    ],
+    "tools": {},
+}
+
+
+def _ok_rec():
+    return {
+        "ts": "2026-01-01T00:00:00Z",
+        "host": "testhost",
+        "device": "host-cpu",
+        "tool": "lagraph",
+        "algo": "bfs",
+        "graph": "synth1k",
+        "status": "ok",
+        "warmup_ms": 1.0,
+        "avg_ms": 1.0,
+        "sd_ms": 0.0,
+        "min_ms": 1.0,
+        "max_ms": 1.0,
+    }
+
+
+@pytest.fixture()
+def run_env(tmp_path, monkeypatch):
+    """Isolated registry + all stages mocked out; returns the out file."""
+    hosts_file = tmp_path / "hosts.json"
+    hosts_file.write_text(json.dumps({"hosts": [dict(HOST)]}))
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    monkeypatch.setattr(collect, "detect_cpu", lambda: I7_4790)
+    monkeypatch.setattr(collect, "detect_opencl", lambda: [])
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_all, "detect_backends", lambda: [])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: True)
+    monkeypatch.setattr(run, "gunrock_built", lambda root=None, backend="nvidia": True)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    monkeypatch.setattr(run, "graphs_ready", lambda graphs: [])
+    monkeypatch.setattr(
+        download,
+        "plan",
+        lambda: [{"id": g, "feasible": True, "reasons": []} for g in dataset.GRAPHS_DATA],
+    )
+    out_file = tmp_path / "runs_testhost.jsonl"
+    monkeypatch.setattr(benchmark, "default_out", lambda host_id: str(out_file))
+    return out_file
+
+
+def test_spla_built(tmp_path):
+    assert not run.spla_built(tmp_path)
+    (tmp_path / "deps" / "spla" / "build").mkdir(parents=True)
+    (tmp_path / "deps" / "spla" / "build" / "bfs").touch()
+    assert run.spla_built(tmp_path)
+
+
+def test_gunrock_built_per_backend(tmp_path):
+    assert not run.gunrock_built(tmp_path, "nvidia")
+    (tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin").mkdir(parents=True)
+    (tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin" / "bfs").touch()
+    assert run.gunrock_built(tmp_path, "nvidia")
+    assert not run.gunrock_built(tmp_path, "amd")
+
+
+def test_lagraph_built(tmp_path):
+    assert not run.lagraph_built(tmp_path)
+    d = tmp_path / "deps" / "lagraph" / "build_git" / "src" / "benchmark"
+    d.mkdir(parents=True)
+    (d / "bfs_demo").touch()
+    assert run.lagraph_built(tmp_path)
+
+
+@pytest.fixture()
+def build_stage_env(tmp_path, monkeypatch):
+    """_build_stage with preflight/probes mocked and a fake deps/ tree."""
+    deps = tmp_path / "deps"
+    (deps / "gunrock").mkdir(parents=True)
+    (deps / "gunrock" / "CMakeLists.txt").touch()
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_all, "detect_backends", lambda: ["nvidia", "amd"])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: True)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    monkeypatch.setattr(run, "gunrock_built", lambda root=None, backend="nvidia": False)
+    built = []
+    monkeypatch.setattr(build_gunrock, "build", lambda args: built.append(args.backend) or 0)
+    return built
+
+
+def test_build_stage_dual_backend(build_stage_env):
+    # Both toolkits detected (self-hosted runner): gunrock is built for BOTH
+    # backends, each into its own build dir; no error is raised.
+    run._build_stage(SimpleNamespace(backend=None, arch=None, j=4))
+    assert build_stage_env == ["nvidia", "amd"]
+
+
+def test_build_stage_backend_filter(build_stage_env):
+    run._build_stage(SimpleNamespace(backend="amd", arch=None, j=4))
+    assert build_stage_env == ["amd"]
+
+
+def test_select_graphs_explicit():
+    gs = run.select_graphs("synth1k,bcsstk08", "all")
+    assert [g.id for g in gs] == ["synth1k", "bcsstk08"]
+
+
+def test_select_graphs_unknown_exits():
+    with pytest.raises(SystemExit):
+        run.select_graphs("nope", "all")
+
+
+def test_select_graphs_default_per_algo():
+    gs = run.select_graphs(None, "bfs")
+    assert [g.id for g in gs] == [g.id for g in dataset.GRAPHS["bfs"]]
+    # Deduped across algos.
+    gs = run.select_graphs(None, "all")
+    assert len(gs) == len({g.id for g in gs})
+
+
+def test_skipped_records_shape():
+    host = {"id": "h", "tools": {}}
+    devices = [{"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"}]
+    recs = run.skipped_records(host, devices, ["bfs"], None, "twitter7", "needs ~47.0 GB RAM")
+    assert len(recs) == 1
+    r = recs[0]
+    assert r["status"] == "skipped"
+    assert r["graph"] == "twitter7"
+    assert r["host"] == "h" and r["device"] == "host-cpu" and r["tool"] == "lagraph"
+    assert "needs ~47.0 GB RAM" in r["error"]
+
+
+def test_skipped_records_respect_tool_filter():
+    host = {"id": "h", "tools": {}}
+    devices = [{"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"}]
+    assert run.skipped_records(host, devices, ["bfs"], {"spla"}, "twitter7", "x") == []
+
+
+def test_run_main_passthrough_and_resume(run_env, monkeypatch):
+    captured = {}
+
+    def fake_run_bench(host, devices, algos, tool_filter, graphs, params, out, completed=None):
+        captured.update(
+            host=host,
+            devices=devices,
+            algos=algos,
+            tool_filter=tool_filter,
+            graphs=graphs,
+            params=params,
+            out=out,
+            completed=completed,
+        )
+
+    monkeypatch.setattr(benchmark, "run_bench", fake_run_bench)
+    run_env.write_text(json.dumps(_ok_rec()) + "\n")
+
+    rc = run.main(
+        [
+            "--device",
+            "host-cpu",
+            "--tool",
+            "lagraph",
+            "--algo",
+            "bfs",
+            "--graph",
+            "synth1k",
+            "--num-iterations",
+            "3",
+        ]
+    )
+    assert rc == 0
+    assert captured["host"]["id"] == "testhost"
+    assert [d["id"] for d in captured["devices"]] == ["host-cpu"]
+    assert captured["algos"] == ["bfs"]
+    assert captured["tool_filter"] == {"lagraph"}
+    assert [g.id for g in captured["graphs"]["bfs"]] == ["synth1k"]
+    assert captured["params"]["num_iterations"] == 3
+    assert captured["out"] == str(run_env)
+    # Resume: the existing ok cell is passed to run_bench as completed.
+    assert captured["completed"] == {("testhost", "host-cpu", "lagraph", "bfs", "synth1k")}
+
+
+def test_run_main_rerun_clears_completed(run_env, monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        benchmark,
+        "run_bench",
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None: (
+            captured.update(completed=completed)
+        ),
+    )
+    run_env.write_text(json.dumps(_ok_rec()) + "\n")
+    run.main(
+        [
+            "--graph",
+            "synth1k",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+            "--rerun",
+        ]
+    )
+    assert captured["completed"] == set()
+
+
+def test_run_main_infeasible_graph_records_skipped(run_env, monkeypatch, capsys):
+    monkeypatch.setattr(
+        download,
+        "plan",
+        lambda: [
+            {"id": "synth1k", "feasible": True, "reasons": []},
+            {
+                "id": "twitter7",
+                "feasible": False,
+                "reasons": ["needs ~47.0 GB RAM, 31.0 GB available"],
+            },
+        ],
+    )
+    captured = {}
+    monkeypatch.setattr(
+        benchmark,
+        "run_bench",
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None: (
+            captured.update(graphs=graphs)
+        ),
+    )
+    rc = run.main(
+        [
+            "--graph",
+            "synth1k,twitter7",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+        ]
+    )
+    assert rc == 0
+    recs = [json.loads(line) for line in run_env.read_text().splitlines() if line.strip()]
+    assert len(recs) == 1
+    assert recs[0]["status"] == "skipped"
+    assert recs[0]["graph"] == "twitter7"
+    assert [g.id for g in captured["graphs"]["bfs"]] == ["synth1k"]
+    assert "infeasible" in capsys.readouterr().out
+
+
+def test_run_main_skipped_record_written_once(run_env, monkeypatch):
+    monkeypatch.setattr(
+        download,
+        "plan",
+        lambda: [
+            {"id": "synth1k", "feasible": True, "reasons": []},
+            {"id": "twitter7", "feasible": False, "reasons": ["needs RAM"]},
+        ],
+    )
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+    run.main(
+        [
+            "--graph",
+            "synth1k,twitter7",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+        ]
+    )
+    first = run_env.read_text()
+    run.main(
+        [
+            "--graph",
+            "synth1k,twitter7",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+        ]
+    )
+    assert run_env.read_text() == first  # idempotent
+
+
+def test_run_main_auto_registers_new_host(tmp_path, monkeypatch):
+    hosts_file = tmp_path / "hosts.json"
+    hosts_file.write_text(json.dumps({"hosts": []}))
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    monkeypatch.setattr(collect, "detect_cpu", lambda: I7_4790)
+    monkeypatch.setattr(collect, "detect_opencl", lambda: [])
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_all, "detect_backends", lambda: [])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: True)
+    monkeypatch.setattr(run, "gunrock_built", lambda root=None, backend="nvidia": True)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    monkeypatch.setattr(run, "graphs_ready", lambda graphs: [])
+    monkeypatch.setattr(
+        download,
+        "plan",
+        lambda: [{"id": g, "feasible": True, "reasons": []} for g in dataset.GRAPHS_DATA],
+    )
+    out_file = tmp_path / "runs_i7-4790.jsonl"
+    monkeypatch.setattr(benchmark, "default_out", lambda host_id: str(out_file))
+
+    calls = []
+
+    def fake_register(argv):
+        calls.append(argv)
+        doc = json.loads(hosts_file.read_text())
+        doc["hosts"].append(dict(HOST, id=argv[1]))
+        hosts_file.write_text(json.dumps(doc))
+        return 0
+
+    monkeypatch.setattr(register, "main", fake_register)
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+
+    rc = run.main(
+        ["--graph", "synth1k", "--algo", "bfs", "--tool", "lagraph", "--device", "host-cpu"]
+    )
+    assert rc == 0
+    assert calls == [["--host", "i7-4790"]]  # derived slug (CPU-only machine)
