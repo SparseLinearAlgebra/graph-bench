@@ -8,6 +8,21 @@ updates:
     schedule:
       interval: "weekly"
 
+  # Keep Python dependencies in uv.lock current. The dedicated `uv`
+  # ecosystem (not `pip`) is the correct one for uv.lock: it parses
+  # pyproject.toml (PEP 621 project deps + PEP 735 dependency-groups)
+  # and regenerates the lockfile with `uv lock` on update. Today the
+  # only tracked deps are the `dev` group (pytest, ruff, mypy); the
+  # runtime `dependencies` list is intentionally empty.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore(deps)"
+
   # Keep the `uses:` actions in .github/workflows/* current.
   - package-ecosystem: "github-actions"
     directory: "/"
