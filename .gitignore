@@ -22,3 +22,5 @@
 /results/runs_*.jsonl
 # Zenodo download cache (per-graph .mtx.gz, MD5-verified)
 /dataset/cache/
+# per-host smoke bench working files (regenerable via `graphbench smoke`)
+/results/smoke_*.jsonl
