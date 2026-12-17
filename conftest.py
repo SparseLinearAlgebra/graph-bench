@@ -13,4 +13,5 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
 
 @pytest.fixture()
 def fixture_dir():
+    """Directory holding the canned output/data fixtures for the tests."""
     return Path(__file__).resolve().parent / "tests" / "fixtures"
