@@ -84,8 +84,19 @@ def test_completed_cells_missing_file(tmp_path):
 def test_bench_resolves_host_by_fingerprint(tmp_path, monkeypatch):
     _bench_env(monkeypatch)
     out = tmp_path / "runs_testhost.jsonl"
-    # lagraph binary is absent here: the cell must be recorded as an error,
+
+    # The driver is faked to fail: the cell must be recorded as an error,
     # proving the host was resolved (no --host passed) and the loop ran.
+    # (Deterministic: does not depend on the lagraph binary being absent on
+    # the machine running the tests.)
+    class _FailingDriver:
+        def exceptions(self):
+            return {}
+
+        def run(self, *a, **k):
+            raise RuntimeError("fake driver failure")
+
+    monkeypatch.setattr(benchmark, "drivers_for", lambda: {"lagraph": _FailingDriver()})
     benchmark.main(
         [
             "--device",
@@ -181,8 +192,8 @@ def test_run_bench_cells_allowlist(tmp_path, monkeypatch):
     # Empty allowlist: nothing runs.
     benchmark.run_bench(host, host["devices"], ["bfs"], None, graphs, params, str(out), cells=set())
     assert _read(out) == []
-    # The allowlisted cell runs (lagraph binary absent here -> an error record
-    # proves the loop reached it).
+    # The allowlisted cell runs (a record - ok or error - proves the loop
+    # reached it).
     benchmark.run_bench(
         host,
         host["devices"],
