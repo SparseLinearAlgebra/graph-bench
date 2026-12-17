@@ -111,7 +111,7 @@ def _probe(repo_root: Path, platform: int, device: int) -> str | None:
     return None
 
 
-def _parse_env(line: str):
+def _parse_env(line: str | None):
     """Parse an env line; return (platform_name, device_name, vendor) or None."""
     if line is None or line == "env: none":
         return None

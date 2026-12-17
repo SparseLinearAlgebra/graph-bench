@@ -178,8 +178,8 @@ def check_lagraph(graph, algo, niters, source, timeout):
         # E.g. hollywood-2009 has 32662 sinks -> S = 0.9756, not 1.0.
         m_nsink = re.search(r"nsinks: (\d+)", out)
         n_sinks = int(m_nsink.group(1)) if m_nsink else 0
-        vals = []
-        with open(tmp_dump) as f:
+        vals: list[float] = []
+        with open(tmp_dump) as f:  # type: ignore[arg-type]  # tmp_dump set in the pr branch above
             for line in f:
                 if line.strip():
                     vals.append(float(line))

@@ -96,7 +96,7 @@ def load_data():
 
     # avg_ms indexed by (host, device, tool, algo, graph); keep the latest
     # record per key (append-only file, re-runs supersede).
-    rec = {}
+    rec: dict[tuple[str, ...], dict] = {}
     for line in RUNS_FILE.read_text().splitlines():
         if not line.strip():
             continue
@@ -201,7 +201,7 @@ def fig_nvidia_comparison(rec, graphs, gs, out, formats, host="ryzen-v100"):
         x = range(len(gs))
         w = 0.25
         for si, (label, dev, tool, color) in enumerate(series):
-            vals = []
+            vals: list[float | None] = []
             for g in gs:
                 a = rec.get((host, dev, tool, algo, g))
                 b = rec.get(base_key + (g,))
@@ -236,7 +236,7 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
             cores = info["cores"] if info else None
             if not cores:
                 continue
-            vals = []
+            vals: list[float | None] = []
             for g in gs:
                 r = rec.get((h, d, "spla", algo, g))
                 nnz = graphs.get(g)
@@ -272,7 +272,7 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
             if not cores:
                 continue
             base_key = (h, "host-cpu", "lagraph", algo)
-            vals = []
+            vals: list[float | None] = []
             for g in gs:
                 a = rec.get((h, d, "spla", algo, g))
                 b = rec.get(base_key + (g,))

@@ -29,7 +29,7 @@ GRAPHS = {
 def generate(n, m, seed):
     """Random undirected graph: m unique edges among n vertices (no loops)."""
     rng = random.Random(seed)
-    edges = set()
+    edges: set[tuple[int, int]] = set()
     while len(edges) < m:
         i = rng.randrange(n)
         j = rng.randrange(n)

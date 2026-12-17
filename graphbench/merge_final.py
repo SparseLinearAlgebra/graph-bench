@@ -57,7 +57,7 @@ def dedupe(records):
     gunrock bfs graphs) supersede earlier records; an ok record is never
     discarded in favor of a later error record (transient hardware failure).
     Returns (kept, n_dropped)."""
-    best = {}
+    best: dict[tuple[str, ...], dict] = {}
     for r in records:
         key = (r["host"], r["device"], r["tool"], r["algo"], r["graph"])
         cur = best.get(key)
@@ -123,7 +123,7 @@ def main(argv=None):
             ok = False
             continue
         lines, problems = check_file(path, host)
-        c = Counter()
+        c: Counter[tuple[str, str, str]] = Counter()
         for line in lines:
             r = json.loads(line)
             c[(r["device"], r["tool"], r["status"])] += 1

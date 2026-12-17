@@ -29,7 +29,7 @@ def print_table(table):
 
 def build_table(cols: dict, prop):
     header = ["graph"]
-    rows = dict()
+    rows: dict[str, list] = dict()
 
     for col in cols.values():
         for row_name in col.keys():

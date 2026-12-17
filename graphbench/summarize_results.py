@@ -37,7 +37,7 @@ def load():
 
 def latest(runs):
     """Latest record per (host, device, tool, algo, graph)."""
-    rec = {}
+    rec: dict[tuple[str, ...], dict] = {}
     for r in runs:
         key = (r["host"], r["device"], r["tool"], r["algo"], r["graph"])
         if key not in rec or r["ts"] >= rec[key]["ts"]:

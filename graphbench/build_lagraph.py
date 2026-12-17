@@ -48,8 +48,8 @@ def build_graphblas(
         print(f"Cloning GraphBLAS from {SUITESPARSE_GITHUB} to the {output_directory}")
         subprocess.check_call(["git", "clone", "--recursive", SUITESPARSE_GITHUB, output_directory])
 
-        gb_current_branch = subprocess.check_output(["git", "status"], cwd=output_directory)
-        gb_current_branch = gb_current_branch.decode("ascii").split("\n")[0].split(" ")[2]
+        gb_status = subprocess.check_output(["git", "status"], cwd=output_directory)
+        gb_current_branch = gb_status.decode("ascii").split("\n")[0].split(" ")[2]
 
         if gb_current_branch != SUITESPRSE_BRANCH:
             print(f"Checking out branch {SUITESPRSE_BRANCH}")
