@@ -10,6 +10,8 @@
 /**/*.csv
 /**/*.pdf
 /dashboard/
+# combined Pages site (dashboard at /, docs at /docs/), built in CI
+/site/
 # large canonical dataset archive (kept per-host, never committed)
 /dataset.zip
 # mock smoke graphs: regenerable via scripts/gen_smoke_graphs.py (SEED=42)
