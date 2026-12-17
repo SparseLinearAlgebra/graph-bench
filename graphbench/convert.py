@@ -2,6 +2,10 @@
 
 spla reads the raw 0-based .mtx; Gunrock and LAGraph read the 1-based
 .conv edge list. Requires a built spla (deps/spla/build/convert).
+
+This module is the single conversion path for the whole pipeline: the
+``graphbench convert`` CLI, the ``graphbench data convert`` action, and the
+internal callers (``run``, ``smoke``) all go through :func:`convert_graph`.
 """
 
 import argparse
@@ -15,38 +19,59 @@ SPLA_BUILD = SPLA / "build"
 SPLA_DATA_TOOL = SPLA_BUILD / "convert"
 
 
+def require_tool():
+    """Exit with a clear message if spla's convert tool is not built."""
+    if not SPLA_DATA_TOOL.exists():
+        sys.exit(
+            f"spla convert tool not found: {SPLA_DATA_TOOL} "
+            f"(build spla first: python3 -m graphbench build spla)"
+        )
+
+
+def convert_graph(graph, statsonly=None, skip_existing=False, quiet=False):
+    """Convert one graph's .mtx to .conv via spla's convert tool.
+
+    statsonly: None omits the flag (spla's default); True/False passes
+    ``--stats_only=<bool>`` explicitly.
+    skip_existing: treat an already-present .conv as a no-op.
+    quiet: suppress the tool's stdout.
+
+    Returns "converted", "skipped-no-mtx", or "skipped-exists".
+    Raises subprocess.CalledProcessError if the tool exits non-zero.
+    """
+    src = graph.path_original()
+    dst = graph.path()
+    if not src.exists():
+        return "skipped-no-mtx"
+    if skip_existing and dst.exists():
+        return "skipped-exists"
+    cmd = [str(SPLA_DATA_TOOL), f"--in={src}", f"--out={dst}"]
+    if statsonly is not None:
+        cmd.append(f"--stats_only={statsonly}")
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL if quiet else None)
+    return "converted"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="graphbench convert", description=__doc__)
     parser.add_argument(
         "--statsonly", default=False, help="Save only graph stats, dropping the matrix data"
     )
     args = parser.parse_args(argv)
-    statsonly = args.statsonly
-    if not SPLA_DATA_TOOL.exists():
-        sys.exit(
-            f"spla convert tool not found: {SPLA_DATA_TOOL} "
-            f"(build spla first: python3 -m graphbench build spla)"
-        )
+    require_tool()
     print("Convert graphs:")
     failed = []
     for graph in dataset.GRAPHS_DATA.values():
-        src = graph.path_original()
-        if not src.exists():
+        try:
+            status = convert_graph(graph, statsonly=args.statsonly)
+        except subprocess.CalledProcessError as e:
+            failed.append(graph.id)
+            print(f" FAILED {graph.id} (spla convert exit {e.returncode})")
+            continue
+        if status == "skipped-no-mtx":
             # Partial datasets are legitimate (e.g. smoke graphs only);
             # skip what is absent, but say so explicitly.
-            print(f" SKIP {graph.id}: no {src.name}")
-            continue
-        rc = subprocess.call(
-            [
-                str(SPLA_DATA_TOOL),
-                f"--in={src}",
-                f"--out={graph.path()}",
-                f"--stats_only={statsonly}",
-            ]
-        )
-        if rc != 0:
-            failed.append(graph.id)
-            print(f" FAILED {graph.id} (spla convert exit {rc})")
+            print(f" SKIP {graph.id}: no {graph.path_original().name}")
         else:
             print(f" Output graph to {graph.path()}")
     if failed:
