@@ -149,7 +149,19 @@ def test_free_ram_gb_parses_meminfo(tmp_path):
 
 
 def test_free_ram_gb_missing():
-    assert download.free_ram_gb("/nonexistent/meminfo") == 0.0
+    # Undetectable RAM must be distinguishable from "0 GB free": a silent 0.0
+    # made plan() mark every graph infeasible with a bogus "0.0 GB available"
+    # reason, and `run` benched nothing without saying why.
+    assert download.free_ram_gb("/nonexistent/meminfo") is None
+
+
+def test_plan_ram_undetectable_marks_all_infeasible_loudly(monkeypatch, capsys):
+    m = _manifest({"a": _entry("a", size=1_000), "b": _entry("b", size=1_000)})
+    monkeypatch.setattr(download, "free_ram_gb", lambda *a: None)
+    rows = download.plan(manifest=m, ram_gb=None, disk_gb=10.0)
+    assert all(not r["feasible"] for r in rows)
+    assert all(any("undetectable" in reason for reason in r["reasons"]) for r in rows)
+    assert "undetectable" in capsys.readouterr().err
 
 
 def test_est_peak_ram_gb_uses_manifest_value():
@@ -248,3 +260,24 @@ def test_data_download_dispatch_default_uses_feasible(monkeypatch, capsys):
     prepare_dataset.main(["download"])
     assert calls == ["bcsstk08"]  # infeasible graph not fetched by default
     assert "infeasible: twitter7" in capsys.readouterr().out
+
+
+def test_data_download_catches_url_error(monkeypatch, capsys):
+    # A 404/DNS failure is a URLError, not a RuntimeError: it must be caught
+    # and reported like the other failures, not a raw traceback.
+    import urllib.error
+
+    from graphbench import prepare_dataset
+
+    monkeypatch.setattr(
+        download, "plan", lambda: [{"id": "bcsstk08", "feasible": True, "reasons": []}]
+    )
+
+    def boom(gid):
+        raise urllib.error.URLError("HTTP Error 404: Not Found")
+
+    monkeypatch.setattr(download, "download_graph", boom)
+    with pytest.raises(SystemExit) as exc:
+        prepare_dataset.main(["download"])
+    assert "bcsstk08" in str(exc.value)
+    assert "FAILED bcsstk08" in capsys.readouterr().out

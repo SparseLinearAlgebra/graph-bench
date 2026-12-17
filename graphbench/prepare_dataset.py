@@ -28,6 +28,7 @@ import argparse
 import shutil
 import subprocess
 import sys
+import urllib.error
 
 from . import config, dataset
 
@@ -116,7 +117,9 @@ def cmd_download(graph_args):
     for g in graphs:
         try:
             rc = download.download_graph(g.identifier)
-        except (RuntimeError, KeyError) as e:
+        except (RuntimeError, KeyError, urllib.error.URLError) as e:
+            # URLError: a 404/DNS failure is a network error, not a
+            # RuntimeError - report it like the other failures.
             failed.append(g.identifier)
             print(f"  FAILED {g.identifier}: {e}")
         else:
