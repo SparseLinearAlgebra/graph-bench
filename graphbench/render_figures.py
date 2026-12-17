@@ -35,14 +35,13 @@ output for LaTeX):
      the iGPU's own host CPU (dashed 1.0 line = CPU baseline).
 
 Usage:
-  python3 scripts/render_figures.py [--outdir docs/figures]
+  python3 -m graphbench render figures [--outdir docs/figures]
                                     [--formats png,pdf]
 """
 
 import argparse
 import json
 import re
-import sys
 from pathlib import Path
 
 import matplotlib
@@ -51,8 +50,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).parent))
-import config  # noqa: E402
+from . import config  # noqa: E402
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -75,7 +73,7 @@ GPU_COLORS = {
 IGPU_DEVICES = ("vega8", "irisxe", "powervr")
 
 # Display names are read from the registry `label` field (set by
-# scripts/label_devices.py); the iGPU legend pairs each iGPU with its host
+# graphbench label); the iGPU legend pairs each iGPU with its host
 # CPU ("<host CPU>, <iGPU>").
 
 
@@ -304,8 +302,8 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
     save_fig(fig, out, formats)
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="graphbench render figures")
     ap.add_argument("--outdir", default=str(config.ROOT / "docs" / "figures"))
     ap.add_argument("--host", default="ryzen-v100")
     ap.add_argument(
@@ -313,7 +311,7 @@ def main():
         default="png",
         help="comma-separated output formats: png, pdf (pdf is vector, for LaTeX)",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     formats = [f.strip() for f in args.formats.split(",") if f.strip()]
     for f in formats:

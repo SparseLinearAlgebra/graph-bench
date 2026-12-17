@@ -2,7 +2,7 @@ import argparse
 import itertools
 import subprocess
 
-import config
+from . import config
 
 SPLA_PATH = config.DEPS / "spla"
 SPLA_BUILD = SPLA_PATH / "build"
@@ -36,10 +36,10 @@ def build(args):
     return 0
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench build spla")
     parser.add_argument("--j", default=4, help="Number of threads used to build")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return build(args)
 
 

@@ -2,7 +2,7 @@
 
 import json
 
-import validate
+from graphbench import validate
 
 
 def _hosts_doc(fixture_dir, name):

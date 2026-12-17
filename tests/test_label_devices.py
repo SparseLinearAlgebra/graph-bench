@@ -1,6 +1,6 @@
 """Characterization tests for label_devices.derive_label."""
 
-import label_devices
+from graphbench import label_devices
 
 
 def test_derive_label_pocl_cpu():

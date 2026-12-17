@@ -2,7 +2,7 @@ import datetime
 import json
 import pathlib
 
-import dataset
+from . import dataset
 
 
 def is_number(n):

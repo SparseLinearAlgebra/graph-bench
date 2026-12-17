@@ -3,8 +3,7 @@
 import re
 import statistics
 
-import driver
-import stats
+from graphbench import driver, stats
 
 
 def test_make_record_ok():

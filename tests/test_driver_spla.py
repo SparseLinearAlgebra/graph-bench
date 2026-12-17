@@ -1,8 +1,9 @@
 """Characterization tests for driver_spla._parse_output."""
 
-import driver_spla
 import pytest
-from driver import ExecutionResult
+
+from graphbench import driver_spla
+from graphbench.driver import ExecutionResult
 
 
 def test_parse_output_happy_path(fixture_dir):

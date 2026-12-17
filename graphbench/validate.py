@@ -11,9 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-import config
-
-import dataset
+from . import config, dataset
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -116,11 +114,11 @@ def validate_runs(runs, hosts):
     return errors
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench validate", description=__doc__)
     parser.add_argument("--hosts", default=str(HOSTS_FILE))
     parser.add_argument("--runs", default=str(RUNS_FILE))
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     errors = []
     hosts_doc = json.loads(Path(args.hosts).read_text())

@@ -11,9 +11,10 @@ The fixture texts reproduce the exact printf formats of the LAGraph demos
         token 3)
 """
 
-import driver_lagraph
 import pytest
-from driver import ExecutionResult
+
+from graphbench import driver_lagraph
+from graphbench.driver import ExecutionResult
 
 
 def test_parse_bfs(fixture_dir):

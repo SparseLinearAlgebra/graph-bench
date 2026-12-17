@@ -2,10 +2,7 @@ import os
 import pathlib
 import subprocess
 
-import config
-import driver
-
-import dataset
+from . import config, dataset, driver
 
 __all__ = ["DriverSpla"]
 

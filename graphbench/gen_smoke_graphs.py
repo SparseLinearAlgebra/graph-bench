@@ -4,7 +4,7 @@ Generate small synthetic undirected graphs used as MOCK data for the smoke bench
 
 Creates dataset/<id>.mtx (Matrix Market, directed storage, one entry per edge)
 and registers the graphs in metafiles/dataset.json (idempotent).
-After running this, run `python3 scripts/convert.py` to produce the .conv files
+After running this, run `python3 -m graphbench convert` to produce the .conv files
 (needs a built spla).
 
 Pure Python (no numpy) so it also works on RISC-V hosts.
@@ -14,7 +14,7 @@ import json
 import random
 import statistics
 
-import config
+from . import config
 
 SEED = 42
 
@@ -89,7 +89,10 @@ def dataset_entry(name, n, edges):
     }
 
 
-def main():
+def main(argv=None):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
     dataset_dir = config.DATASET
     dataset_dir.mkdir(parents=True, exist_ok=True)
     meta_path = config.METAFILES / "dataset.json"
@@ -107,7 +110,7 @@ def main():
 
     meta_path.write_text(json.dumps(meta, indent=1) + "\n")
     print(f"Updated {meta_path}")
-    print("Next: run scripts/convert.py (needs built spla) to produce .conv files")
+    print("Next: run graphbench convert (needs built spla) to produce .conv files")
 
 
 if __name__ == "__main__":

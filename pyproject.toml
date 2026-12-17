@@ -55,7 +55,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Legacy pipeline code: grandfathered from the docstring rules (D1) until a
 # dedicated cleanup pass; new code must carry docstrings.
-"scripts/*.py" = ["D"]
+"graphbench/*.py" = ["D"]
 "tests/*.py" = ["D"]
 
 [tool.mypy]

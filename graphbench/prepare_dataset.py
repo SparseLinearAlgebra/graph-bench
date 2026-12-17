@@ -21,9 +21,7 @@ import shutil
 import subprocess
 import sys
 
-import config
-
-import dataset
+from . import config, dataset
 
 ZIP = config.ROOT / "dataset.zip"
 CONVERT = config.DEPS / "spla" / "build" / "convert"
@@ -112,11 +110,11 @@ def cmd_status(_graphs):
         print(f"{g.identifier:<22} {ms:>10} {cs:>10}")
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="graphbench data", description=__doc__)
     ap.add_argument("action", choices=["extract", "convert", "clean", "status"])
     ap.add_argument("graphs", nargs="*", help="graph ids (default: all real)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     graphs = select(args.graphs) if args.action != "status" else []
     {"extract": cmd_extract, "convert": cmd_convert, "clean": cmd_clean, "status": cmd_status}[
         args.action

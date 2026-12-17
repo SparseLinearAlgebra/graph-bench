@@ -2,20 +2,22 @@ import argparse
 import subprocess
 import sys
 
-import config
-
-import dataset
+from . import config, dataset
 
 SPLA = config.DEPS / "spla"
 SPLA_BUILD = SPLA / "build"
 SPLA_DATA_TOOL = SPLA_BUILD / "convert"
 
 
-def main(statsonly):
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench convert")
+    parser.add_argument("--statsonly", default=False, help="save only graph stats dropping data")
+    args = parser.parse_args(argv)
+    statsonly = args.statsonly
     if not SPLA_DATA_TOOL.exists():
         sys.exit(
             f"spla convert tool not found: {SPLA_DATA_TOOL} "
-            f"(build spla first: python3 scripts/build_spla.py)"
+            f"(build spla first: python3 -m graphbench build spla)"
         )
     print("Convert graphs:")
     failed = []
@@ -45,7 +47,4 @@ def main(statsonly):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--statsonly", default=False, help="save only graph stats dropping data")
-    args = parser.parse_args()
-    main(args.statsonly)
+    main()

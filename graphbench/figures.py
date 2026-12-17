@@ -2,7 +2,7 @@ import itertools
 
 import matplotlib.pyplot as plt
 
-import dataset
+from . import dataset
 
 
 def plot_cpu_gpu_performance(

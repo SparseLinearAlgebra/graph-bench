@@ -3,13 +3,7 @@ import json
 import socket
 import sys
 
-import config
-import driver_gunrock
-import driver_lagraph
-import driver_spla
-import stats
-
-import dataset
+from . import config, dataset, driver_gunrock, driver_lagraph, driver_spla, stats
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 DEFAULT_OUT = config.ROOT / "results" / "runs.jsonl"
@@ -17,7 +11,7 @@ DEFAULT_OUT = config.ROOT / "results" / "runs.jsonl"
 
 def load_hosts():
     if not HOSTS_FILE.exists():
-        sys.exit(f"Hosts registry not found: {HOSTS_FILE} (run scripts/collect.py first)")
+        sys.exit(f"Hosts registry not found: {HOSTS_FILE} (run graphbench collect first)")
     return json.loads(HOSTS_FILE.read_text())["hosts"]
 
 
@@ -38,8 +32,8 @@ def applicable_tools(device):
     return tools
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench bench")
     parser.add_argument(
         "--host",
         default=socket.gethostname(),
@@ -67,7 +61,7 @@ def main():
         help="Per-run timeout in seconds; a hung tool then records an "
         "error instead of stalling the whole pipeline (0 = no timeout)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     hosts = load_hosts()
     host = next((h for h in hosts if h["id"] == args.host), None)
@@ -77,7 +71,7 @@ def main():
     if host is None:
         sys.exit(
             f"Host '{args.host}' not found in {HOSTS_FILE}. "
-            f"Run scripts/collect.py on that host first."
+            f"Run graphbench collect on that host first."
         )
 
     if args.device == "all":
@@ -102,7 +96,7 @@ def main():
     # silently run on the wrong device or fall back to CPU-only.
     spla_devices = [d for d in devices if "opencl" in d]
     if spla_devices and (tool_filter is None or "spla" in tool_filter):
-        import opencl_enum
+        from . import opencl_enum
 
         try:
             mapping = opencl_enum.enumerate(config.ROOT)
@@ -120,7 +114,7 @@ def main():
                 print(opencl_enum.format_table(mapping))
                 sys.exit(
                     "Fix opencl.platform/device in results/hosts.json "
-                    "(see scripts/discover_opencl.py) and re-run."
+                    "(see graphbench opencl) and re-run."
                 )
 
     if args.graph is None:

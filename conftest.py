@@ -1,15 +1,11 @@
-"""Pytest bootstrap: put the pipeline code on sys.path.
-
-Pre-move the modules live in scripts/ (imported top-level); post-move the
-package lives at the repo root (imported as graphbench.*).
-"""
+"""Pytest bootstrap: put the repo root (the graphbench package) on sys.path."""
 
 import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 @pytest.fixture()
