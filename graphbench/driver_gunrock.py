@@ -1,3 +1,5 @@
+"""Gunrock driver: invokes the per-backend build's algorithm examples."""
+
 import os
 import subprocess
 import tempfile

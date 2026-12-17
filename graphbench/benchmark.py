@@ -1,3 +1,14 @@
+"""Benchmark loop: time every applicable (device, tool, algo, graph) cell.
+
+Resolves the host (hardware fingerprint or --host), selects the cells each
+device can run (spla on opencl devices, gunrock on nvidia/amd GPUs, lagraph
+on host-cpu), and appends one JSON record per cell to the per-host working
+file (results/runs_<host>.jsonl by default). With --resume, cells that
+already have an ok record in the target file are skipped; --rerun forces
+them. A per-run timeout turns a hung tool into an error record instead of
+stalling the pipeline.
+"""
+
 import argparse
 import json
 import sys
@@ -179,7 +190,7 @@ def drivers_for():
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="graphbench bench")
+    parser = argparse.ArgumentParser(prog="graphbench bench", description=__doc__)
     parser.add_argument(
         "--host",
         default=None,
@@ -190,7 +201,11 @@ def main(argv=None):
     )
     parser.add_argument("--algo", default="all", help="Algorithm to test [all, bfs, sssp, pr, tc]")
     parser.add_argument("--tool", default="all", help="Tool to test [all, gunrock, lagraph, spla]")
-    parser.add_argument("--num-iterations", default=10, help="Number of iteration to run each test")
+    parser.add_argument(
+        "--num-iterations",
+        default=10,
+        help="Timed iterations per cell (spla needs >= 3 for a meaningful stdev)",
+    )
     parser.add_argument(
         "--source",
         default=config.DEFAULT_SOURCE_VERTEX,

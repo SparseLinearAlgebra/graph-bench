@@ -1,3 +1,9 @@
+"""Build spla (OpenCL) with cmake + ninja into deps/spla/build/.
+
+Produces the four algorithm examples (bfs, sssp, pr, tc) plus the convert
+tool used for dataset preparation (.mtx -> .conv).
+"""
+
 import argparse
 import itertools
 import subprocess
@@ -38,7 +44,7 @@ def build(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="graphbench build spla")
+    parser = argparse.ArgumentParser(prog="graphbench build spla", description=__doc__)
     parser.add_argument("--j", default=4, help="Number of threads used to build")
     args = parser.parse_args(argv)
     return build(args)
