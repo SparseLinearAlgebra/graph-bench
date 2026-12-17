@@ -6,14 +6,14 @@ Detects hostname, OS, CPU, OpenCL platforms/devices and tool versions, then
 prints a hosts.json entry (stdout) or merges it into results/hosts.json (--merge).
 
 Usage:
-  python3 scripts/collect.py                # print entry for this host
-  python3 scripts/collect.py --merge        # merge entry into results/hosts.json
-  python3 scripts/collect.py --host=ryzen-v100 --tool-version spla=816e64fa
+  python3 -m graphbench collect                # print entry for this host
+  python3 -m graphbench collect --merge        # merge entry into results/hosts.json
+  python3 -m graphbench collect --host=ryzen-v100 --tool-version spla=816e64fa
 
 Device ids are deterministic (alias table + slug fallback); the host id is the
 --host value (default: this machine's hostname). After collecting, set display
 labels for the dashboard/figures:
-  python3 scripts/label_devices.py --host=<id>
+  python3 -m graphbench label --host=<id>
 """
 
 import argparse
@@ -25,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import config
+from . import config
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 TOOLS = ("spla", "gunrock", "lagraph")
@@ -106,12 +106,12 @@ def detect_opencl():
     devices (vendor 'pocl_cpu'); their registry vendor is derived from the
     device name (the host CPU's vendor). clinfo CPU devices are added only
     when the probe did not see them (e.g. spla binary not built yet -
-    indices then unverified, run scripts/discover_opencl.py after building
+    indices then unverified, run graphbench opencl after building
     spla).
     """
     clinfo_devices = detect_opencl_clinfo()
     try:
-        import opencl_enum
+        from . import opencl_enum
 
         spla_mapping = opencl_enum.enumerate(config.ROOT)
     except opencl_enum.OpenCLEnumError:
@@ -375,7 +375,7 @@ def _print_followup(host_id, used_default_host):
     lines = [
         "",
         f"Host id: {host_id}",
-        f"Next:    python3 scripts/label_devices.py --host={host_id}",
+        f"Next:    python3 -m graphbench label --host={host_id}",
     ]
     if used_default_host:
         lines.append(f"note: host id defaults to this machine's hostname ('{host_id}');")
@@ -385,8 +385,8 @@ def _print_followup(host_id, used_default_host):
     print("\n".join(lines), file=sys.stderr)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench collect", description=__doc__)
     parser.add_argument(
         "--host", default=None, help="Host id to register (default: this machine's hostname)"
     )
@@ -402,7 +402,7 @@ def main():
         metavar="TOOL=VERSION",
         help="Override detected tool version (repeatable)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     tool_versions = {}
     for kv in args.tool_version:

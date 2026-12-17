@@ -1,6 +1,6 @@
 import json
 
-import config
+from . import config
 
 DATASET_JSON = json.loads((config.METAFILES / "dataset.json").read_text())["graphs"]
 
@@ -68,7 +68,7 @@ GRAPH_NAME_1138_bus = "1138_bus"
 GRAPH_NAME_bcsstk08 = "bcsstk08"
 GRAPH_NAME_bcsstk33 = "bcsstk33"
 
-# Synthetic mock graphs for the smoke bench (see scripts/gen_smoke_graphs.py).
+# Synthetic mock graphs for the smoke bench (see graphbench synth).
 # Intentionally NOT part of the GRAPHS_* per-algo default lists: select them
 # explicitly via `benchmark.py --graph=synth1k,synth10k,synth100k`.
 GRAPH_NAME_synth1k = "synth1k"

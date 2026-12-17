@@ -3,10 +3,7 @@ import pathlib
 import subprocess
 import time
 
-import config
-import driver
-
-import dataset
+from . import config, dataset, driver
 
 __all__ = ["DriverLaGraph"]
 

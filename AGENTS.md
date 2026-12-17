@@ -28,7 +28,8 @@ hardware needs **no code changes** — just new records.
 
 | Path | What it is |
 |---|---|
-| `scripts/` | The whole pipeline (Python + a few shell ops scripts). |
+| `graphbench/` | The whole pipeline (Python package; run via `python3 -m graphbench`). |
+| `scripts/` | Shell ops scripts (e.g. `lagraph_verify.sh`). |
 | `results/hosts.json` | Host/device registry (committed). |
 | `results/runs.jsonl` | Canonical results records (committed). |
 | `results/runs_*_final.jsonl` | Per-host working files (**gitignored**). |
@@ -45,18 +46,18 @@ hardware needs **no code changes** — just new records.
 ## The pipeline (golden path)
 
 ```
-1. Build tools        python3 scripts/build_spla.py
-                      python3 scripts/build_gunrock.py --backend nvidia|amd
-                      python3 scripts/build_lagraph.py
-2. Prepare data       python3 scripts/prepare_dataset.py extract   # from dataset.zip
-                      python3 scripts/convert.py                   # .mtx -> .conv (needs spla built)
-3. Register host      python3 scripts/collect.py --host=<slug> --merge
-4. Set display labels python3 scripts/label_devices.py --host=<slug>
-5. Run benchmarks     python3 scripts/benchmark.py                 # appends to results/runs.jsonl
-6. Verify correctness python3 scripts/verify.py --host <slug> --device <dev> --tool <tool>
-7. Validate           python3 scripts/validate.py                  # MUST pass before committing
-8. Render             python3 scripts/render_dashboard.py          # -> dashboard/index.html
-                      python3 scripts/render_figures.py            # -> docs/figures/
+1. Build tools        python3 -m graphbench build spla
+                      python3 -m graphbench build gunrock --backend nvidia|amd
+                      python3 -m graphbench build lagraph
+2. Prepare data       python3 -m graphbench data extract     # from dataset.zip
+                      python3 -m graphbench convert          # .mtx -> .conv (needs spla built)
+3. Register host      python3 -m graphbench collect --host=<slug> --merge
+4. Set display labels python3 -m graphbench label --host=<slug>
+5. Run benchmarks     python3 -m graphbench bench                    # appends to results/runs.jsonl
+6. Verify correctness python3 -m graphbench verify --host <slug> --device <dev> --tool <tool>
+7. Validate           python3 -m graphbench validate                 # MUST pass before committing
+8. Render             python3 -m graphbench render dashboard         # -> dashboard/index.html
+                      python3 -m graphbench render figures           # -> docs/figures/
 ```
 
 See [README.md](README.md) §1–§6 for the full workflow.
@@ -116,7 +117,7 @@ One JSON object per line:
   hostnames/usernames. No `/home/...` paths or usernames in any committed
   file — use `~/...` in error text. `hostname` is dropped from the registry on
   merge.
-- **Validate before committing:** `python3 scripts/validate.py` must pass (it
+- **Validate before committing:** `python3 -m graphbench validate` must pass (it
   also runs in CI on every PR).
 - **Generated files are never hand-edited:** `dashboard/`, `docs/figures/*`,
   and the merged `results/runs.jsonl` are produced by scripts.
@@ -139,7 +140,7 @@ One JSON object per line:
    loader, which enumerates vendor `.icd` files in raw `readdir()` order — this
    differs from `clinfo -l` (alphabetical) and can change between runs. A stale
    `opencl.platform/device` in `hosts.json` silently runs on the wrong device.
-   **Never trust `clinfo` for spla** — use `python3 scripts/discover_opencl.py
+   **Never trust `clinfo` for spla** — use `python3 -m graphbench opencl
    --audit` and fix `hosts.json`. `benchmark.py` hard-exits on a verified
    mismatch.
 4. **Gunrock build-dir mismatch.** `build_gunrock.py` builds into
@@ -171,20 +172,20 @@ One JSON object per line:
 
 ## CLI quick reference
 
-| Script | Purpose | Key options |
+| Command | Purpose | Key options |
 |---|---|---|
-| `collect.py` | Survey host → `hosts.json` | `--host <slug>`, `--merge`, `--tool-version TOOL=VER` |
-| `label_devices.py` | Set display `label`s | `--host <id>` / `--all`, `--label ID=TEXT`, `--force`, `--yes` |
-| `benchmark.py` | Run benchmarks → `runs.jsonl` | `--host`, `--device`, `--algo`, `--tool`, `--graph`, `--num-iterations` (≥ 3 for spla), `--source`, `--out`, `--timeout` (seconds, default 3600, 0 = off) |
-| `verify.py` | Correctness self-checks | `--host`, `--device`, `--tool`, `--algo`, `--graph`, `--niters` (default 1), `--timeout` (seconds, default 600, 0 = off) |
-| `validate.py` | Schema/consistency check | `--hosts`, `--runs` |
-| `render_dashboard.py` | → `dashboard/index.html` | (none) |
-| `render_figures.py` | → `docs/figures/` | `--outdir`, `--host` (default `ryzen-v100`), `--formats png,pdf` |
-| `prepare_dataset.py` | Materialize dataset from `dataset.zip` | `extract` / `convert` / `clean` / `status` |
-| `convert.py` | `.mtx` → `.conv` (via spla) | `--statsonly` |
-| `build_spla.py` / `build_gunrock.py` / `build_lagraph.py` | Build the tools | see each `-h` |
-| `discover_opencl.py` | Audit the OpenCL mapping | `--audit`, `--host` |
-| `merge_final.py` | Merge per-host files → canonical `runs.jsonl` | `--skip-render` |
+| `graphbench collect` | Survey host → `hosts.json` | `--host <slug>`, `--merge`, `--tool-version TOOL=VER` |
+| `graphbench label` | Set display `label`s | `--host <id>` / `--all`, `--label ID=TEXT`, `--force`, `--yes` |
+| `graphbench bench` | Run benchmarks → `runs.jsonl` | `--host`, `--device`, `--algo`, `--tool`, `--graph`, `--num-iterations` (≥ 3 for spla), `--source`, `--out`, `--timeout` (seconds, default 3600, 0 = off) |
+| `graphbench verify` | Correctness self-checks | `--host`, `--device`, `--tool`, `--algo`, `--graph`, `--niters` (default 1), `--timeout` (seconds, default 600, 0 = off) |
+| `graphbench validate` | Schema/consistency check | `--hosts`, `--runs` |
+| `graphbench render dashboard` | → `dashboard/index.html` | (none) |
+| `graphbench render figures` | → `docs/figures/` | `--outdir`, `--host` (default `ryzen-v100`), `--formats png,pdf` |
+| `graphbench data` | Materialize dataset from `dataset.zip` | `extract` / `convert` / `clean` / `status` |
+| `graphbench convert` | `.mtx` → `.conv` (via spla) | `--statsonly` |
+| `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build the tools | see each `-h` |
+| `graphbench opencl` | Audit the OpenCL mapping | `--audit`, `--host` |
+| `python3 -m graphbench.merge_final` | Merge per-host files → canonical `runs.jsonl` | `--skip-render` |
 
 Env overrides: `BENCH_DRIVER_SPLA` / `BENCH_DRIVER_LAGRAPH` redirect the
 executable dirs; `TMPDIR` for hosts whose `/tmp` is too small for Gunrock's
@@ -194,6 +195,6 @@ temp symmetric MTX.
 - **[README.md](README.md)** — the full workflow (build → data → register →
   benchmark → verify → contribute) and the patch table.
 - **`dashboard/index.html`** (generated) — the live view of all results;
-  rebuild locally with `python3 scripts/render_dashboard.py`.
-- **`scripts/opencl_enum.py`** (module docstring) — the **platform-index
+  rebuild locally with `python3 -m graphbench render dashboard`.
+- **`graphbench/opencl_enum.py`** (module docstring) — the **platform-index
   gotcha**: why `clinfo`'s ordering is not what spla sees.

@@ -193,21 +193,26 @@ def compare(kind, conv_path, dump_path, source=0, tool="raw"):
         return 1 if bad else 0
 
 
-def main():
-    if len(sys.argv) < 2:
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
+    if len(argv) < 1:
         print(__doc__)
         return 2
-    if sys.argv[1] == "compare":
+    if argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    if argv[0] == "compare":
         # compare <kind> <conv> <dumpfile> [source] [tool]
-        kind, conv, dump = sys.argv[2], sys.argv[3], sys.argv[4]
-        src = int(sys.argv[5]) if len(sys.argv) > 5 else 0
-        tool = sys.argv[6] if len(sys.argv) > 6 else "raw"
+        kind, conv, dump = argv[1], argv[2], argv[3]
+        src = int(argv[4]) if len(argv) > 4 else 0
+        tool = argv[5] if len(argv) > 5 else "raw"
         return compare(kind, conv, dump, src, tool)
-    kind = sys.argv[1]
-    conv = sys.argv[2]
+    kind = argv[0]
+    conv = argv[1]
     n, adj = load_conv(conv)
     if kind in ("bfs", "sssp"):
-        src = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+        src = int(argv[2]) if len(argv) > 2 else 0
         ans = bfs(n, adj, src)
         print("\n".join(str(x) for x in ans))
     elif kind == "pr":

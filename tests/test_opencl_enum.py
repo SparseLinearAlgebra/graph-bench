@@ -1,6 +1,6 @@
 """Characterization tests for opencl_enum (_parse_env, verify_device)."""
 
-import opencl_enum
+from graphbench import opencl_enum
 
 # Fake spla-binary mapping: platform 0 = NVIDIA GPU, platform 1 = PoCL CPU.
 FAKE_MAPPING = [

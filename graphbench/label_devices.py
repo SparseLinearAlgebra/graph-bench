@@ -7,16 +7,16 @@ static figures. It is display-only: scripts key off the device `id`, so
 changing a label never affects benchmark records or the reproducibility of the
 pipeline. Labels are set once per device and persist in the registry.
 
-This is the human-in-the-loop companion to scripts/collect.py (which detects
+This is the human-in-the-loop companion to graphbench collect (which detects
 hardware and assigns deterministic ids). It does not need the hardware: it
 operates purely on the registry file, so you can label any host's devices from
 any machine.
 
 Usage:
-  python3 scripts/label_devices.py --host=ryzen-v100            # interactive
-  python3 scripts/label_devices.py --all --yes                  # fill defaults
-  python3 scripts/label_devices.py --host=ryzen-v100 --label v100="NVIDIA V100"
-  python3 scripts/label_devices.py --host=ryzen-v100 --force    # re-label all
+  python3 -m graphbench label --host=ryzen-v100            # interactive
+  python3 -m graphbench label --all --yes                  # fill defaults
+  python3 -m graphbench label --host=ryzen-v100 --label v100="NVIDIA V100"
+  python3 -m graphbench label --host=ryzen-v100 --force    # re-label all
 """
 
 import argparse
@@ -24,7 +24,7 @@ import json
 import re
 import sys
 
-import config
+from . import config
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 
@@ -42,7 +42,7 @@ def derive_label(name, dev_id=None):
 
 def load_hosts_doc():
     if not HOSTS_FILE.exists():
-        sys.exit(f"Registry not found: {HOSTS_FILE} (run scripts/collect.py first)")
+        sys.exit(f"Registry not found: {HOSTS_FILE} (run graphbench collect first)")
     return json.loads(HOSTS_FILE.read_text())
 
 
@@ -55,9 +55,11 @@ def prompt_label(dev, current):
     return val or default
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="graphbench label",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("--host", help="Host id from results/hosts.json")
     ap.add_argument("--all", action="store_true", help="Label every host in the registry")
@@ -72,7 +74,7 @@ def main():
         "--force", action="store_true", help="Re-prompt devices that already have a label"
     )
     ap.add_argument("--yes", action="store_true", help="Accept derived defaults without prompting")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     labels = {}
     for kv in args.label:

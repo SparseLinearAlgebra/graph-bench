@@ -4,7 +4,7 @@ import subprocess
 import tarfile
 import urllib.request
 
-import config
+from . import config
 
 DEFAULT_GRB_VERSION = "10.5.3"
 DEFAULT_CONDA_GRB_PACKAGE_HASH = {"macos": "h4a89273", "windows": "h0e60522", "linux": "h9c3ff4c"}[
@@ -204,8 +204,8 @@ def clear_empty_vals(d: dict) -> dict:
     return dict(filter(lambda i: i[1] is not None, d.items()))
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench build lagraph")
 
     parser.add_argument(
         "--j",
@@ -255,7 +255,7 @@ def main():
     )
     parser.add_argument("--force_rebuild_lg", action="store_true", help="Rebuild LaGraph")
     parser.add_argument("--force_rebuild_gb", action="store_true", help="Rebuild GraphBLAS")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.jobs < 0:
         raise Exception("`jobs` must be non-negative")

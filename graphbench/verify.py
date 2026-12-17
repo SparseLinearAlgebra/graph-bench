@@ -31,9 +31,7 @@ import socket
 import subprocess
 import sys
 
-import config
-
-import dataset
+from . import config, dataset
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 SPLA_BUILD = config.DEPS / "spla" / "build"
@@ -87,7 +85,7 @@ def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
 
 
 def check_gunrock(graph, algo, backend, niters, source, timeout):
-    import driver_gunrock
+    from . import driver_gunrock
 
     exe = GR_ROOT / f"build-{backend}" / "bin" / algo
     if not exe.exists():
@@ -200,8 +198,8 @@ def check_lagraph(graph, algo, niters, source, timeout):
                 os.unlink(t)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="graphbench verify", description=__doc__)
     ap.add_argument("--host", default=socket.gethostname())
     ap.add_argument("--device", default="all")
     ap.add_argument("--algo", default="all")
@@ -216,7 +214,7 @@ def main():
         help="Per-run timeout in seconds; a hung tool then reports "
         "FAIL instead of stalling (0 = no timeout)",
     )
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     timeout = args.timeout or None
 
     hosts = load_hosts()

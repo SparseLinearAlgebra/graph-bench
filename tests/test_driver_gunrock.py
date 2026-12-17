@@ -2,8 +2,9 @@
 
 import os
 
-import driver_gunrock
 import pytest
+
+from graphbench import driver_gunrock
 
 
 class _FakeGraph:

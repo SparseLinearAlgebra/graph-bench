@@ -13,7 +13,7 @@ Steps:
   3. run validate.py
   4. run render_dashboard.py
 
-Usage:  python3 scripts/merge_final.py [--skip-render]
+Usage:  python3 -m graphbench.merge_final [--skip-render]
 """
 
 import argparse
@@ -23,8 +23,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-import config  # noqa: E402
+from . import config
 
 ROOT = config.ROOT
 RUNS = ROOT / "results" / "runs.jsonl"
@@ -110,10 +109,10 @@ def check_file(path: Path, expect_host: str):
     return records, problems
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="merge_final")
     ap.add_argument("--skip-render", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     all_records = []
     ok = True
@@ -153,17 +152,19 @@ def main():
     RUNS.write_text("\n".join(json.dumps(r) for r in kept) + "\n")
     print(f"Wrote {RUNS} ({len(kept)} records)")
 
-    print("\n=== validate.py ===")
-    rc = subprocess.call([sys.executable, str(Path(__file__).parent / "validate.py")])
+    print("\n=== graphbench validate ===")
+    rc = subprocess.call([sys.executable, "-m", "graphbench", "validate"], cwd=str(ROOT))
     if rc != 0:
-        print("validate.py FAILED")
+        print("validate FAILED")
         sys.exit(rc)
 
     if not args.skip_render:
-        print("\n=== render_dashboard.py ===")
-        rc = subprocess.call([sys.executable, str(Path(__file__).parent / "render_dashboard.py")])
+        print("\n=== graphbench render dashboard ===")
+        rc = subprocess.call(
+            [sys.executable, "-m", "graphbench", "render", "dashboard"], cwd=str(ROOT)
+        )
         if rc != 0:
-            print("render_dashboard.py FAILED")
+            print("render dashboard FAILED")
             sys.exit(rc)
 
     print("\nDONE")

@@ -11,17 +11,14 @@ Prints (to stdout, markdown):
      - spla vs gunrock on the same GPU (median ratio)
      - spla per-core throughput (nnz/s/core) per device, median over graphs
 
-Usage:  python3 scripts/summarize_results.py
+Usage:  python3 -m graphbench summarize
 """
 
 import json
 import statistics
-import sys
 from collections import defaultdict
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
-import config  # noqa: E402
+from . import config
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -57,7 +54,10 @@ def fmt(x, spec=".2f"):
     return format(x, spec) if x is not None else "-"
 
 
-def main():
+def main(argv=None):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
     nnz, hosts, runs = load()
     rec = latest(runs)
 

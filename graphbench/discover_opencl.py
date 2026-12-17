@@ -3,8 +3,8 @@
 and audit it against results/hosts.json.
 
 Usage:
-  python3 scripts/discover_opencl.py            # print the mapping table
-  python3 scripts/discover_opencl.py --audit    # also check hosts.json entries
+  python3 -m graphbench opencl            # print the mapping table
+  python3 -m graphbench opencl --audit    # also check hosts.json entries
 
 spla's statically-linked ICD loader enumerates vendor ICDs in raw readdir()
 order, which can differ from clinfo's order and can even change between
@@ -23,18 +23,18 @@ import socket
 import sys
 from pathlib import Path
 
-import opencl_enum
+from . import opencl_enum
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench opencl", description=__doc__)
     parser.add_argument(
         "--audit",
         action="store_true",
         help="audit the current host's entries in results/hosts.json",
     )
     parser.add_argument("--host", default=None, help="host id to audit (default: this hostname)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     repo_root = Path(__file__).resolve().parent.parent
     try:

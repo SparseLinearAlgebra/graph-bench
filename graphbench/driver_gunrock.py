@@ -2,10 +2,7 @@ import os
 import subprocess
 import tempfile
 
-import config
-import driver
-
-import dataset
+from . import config, dataset, driver
 
 __all__ = ["DriverGunrock"]
 

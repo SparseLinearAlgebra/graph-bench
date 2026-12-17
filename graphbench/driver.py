@@ -2,7 +2,7 @@ import abc
 import dataclasses
 import statistics
 
-import dataset
+from . import dataset
 
 
 @dataclasses.dataclass

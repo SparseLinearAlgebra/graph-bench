@@ -1,6 +1,6 @@
 """Characterization tests for merge_final.dedupe."""
 
-import merge_final
+from graphbench import merge_final
 
 
 def _rec(ts, status, **overrides):

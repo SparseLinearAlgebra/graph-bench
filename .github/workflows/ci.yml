@@ -1,0 +1,45 @@
+# Development CI: tests + lint + types.
+#
+#   pull_request / push -> test (matrix: oldest + newest supported Python)
+#                         -> lint (ruff check, ruff format, mypy)
+#
+# All steps run through uv with --locked, so a stale uv.lock fails the build
+# (complements Dependabot's uv.lock tracking).
+
+name: ci
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.15"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - run: uv python install ${{ matrix.python-version }}
+      - name: Run tests
+        run: uv run --locked --python ${{ matrix.python-version }} pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - name: Ruff lint
+        run: uv run --locked ruff check .
+      - name: Ruff format
+        run: uv run --locked ruff format --check .
+      - name: Mypy
+        run: uv run --locked mypy graphbench

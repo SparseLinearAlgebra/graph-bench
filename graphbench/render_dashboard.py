@@ -33,13 +33,13 @@ a row, AND across rows; Absolute time and Data also get Tools):
 Bars are drawn bottom-to-top: values are plotted as log10 on a LINEAR axis
 (ECharts anchors true-log bars at 1.0, which hangs values < 1 from the top).
 
-Usage:  python3 scripts/render_dashboard.py
+Usage:  python3 -m graphbench render dashboard
 """
 
 import json
 from datetime import datetime, timezone
 
-import config
+from . import config
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -957,7 +957,7 @@ function renderMeta() {
     `${hostIds.length} hosts · ${deviceIds.length} devices · generated ${DATA.generated}`;
   el("footer").textContent =
     "Data: results/runs.jsonl + results/hosts.json · smoke graphs are synthetic (mock data) · " +
-    "rendered by scripts/render_dashboard.py";
+    "rendered by graphbench render dashboard";
 }
 
 function renderMain() {
@@ -984,7 +984,10 @@ window.addEventListener("resize", () => instances.forEach(c => c.resize()));
 """
 
 
-def main():
+def main(argv=None):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
     payload = load_payload()
     html = TEMPLATE.replace("__DATA__", json.dumps(payload, separators=(",", ":")))
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)

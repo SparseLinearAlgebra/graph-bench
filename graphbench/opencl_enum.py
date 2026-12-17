@@ -34,8 +34,8 @@ Probes run with --run-cpu=false --run-gpu=false on a tiny graph, so they
 never execute an algorithm and finish in well under a second.
 
 Used by:
-  - scripts/discover_opencl.py  (human-readable table / hosts.json audit)
-  - scripts/benchmark.py        (runtime sanity check before spla runs)
+  - graphbench opencl  (human-readable table / hosts.json audit)
+  - graphbench bench        (runtime sanity check before spla runs)
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ import re
 import subprocess
 from pathlib import Path
 
-import config
+from . import config
 
 MAX_PLATFORMS = 8
 MAX_DEVICES = 4

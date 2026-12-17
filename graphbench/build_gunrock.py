@@ -3,7 +3,7 @@ import itertools
 import os
 import subprocess
 
-import config
+from . import config
 
 GUNROCK_PATH = config.DEPS / "gunrock"
 GUNROCK_BUILD = GUNROCK_PATH / "build"
@@ -105,8 +105,8 @@ def build(args):
     return 0
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="graphbench build gunrock")
     parser.add_argument("--j", default=4, help="Number of threads used to build")
     parser.add_argument(
         "--backend",
@@ -136,7 +136,7 @@ def main():
         help="Extra cmake -D flags. NOTE: values starting with '-' "
         "must use the '=' form, e.g. --extra-cmake=-DFOO=bar",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return build(args)
 
 

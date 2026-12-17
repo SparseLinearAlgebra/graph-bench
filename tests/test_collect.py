@@ -1,6 +1,6 @@
 """Characterization tests for collect (device id / vendor / attrs derivation)."""
 
-import collect
+from graphbench import collect
 
 
 def test_slug():
