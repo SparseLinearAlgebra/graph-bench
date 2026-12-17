@@ -304,8 +304,12 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="graphbench render figures")
-    ap.add_argument("--outdir", default=str(config.ROOT / "docs" / "figures"))
-    ap.add_argument("--host", default="ryzen-v100")
+    ap.add_argument(
+        "--outdir",
+        default=str(config.ROOT / "docs" / "figures"),
+        help="Output directory for the figures",
+    )
+    ap.add_argument("--host", default="ryzen-v100", help="Host whose devices the figures show")
     ap.add_argument(
         "--formats",
         default="png",

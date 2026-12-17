@@ -1,3 +1,10 @@
+"""Graph catalog: per-algorithm graph lists and per-graph metadata.
+
+Metadata (sizes, degree stats, source links) comes from
+metafiles/dataset.json; the per-algorithm lists (GRAPHS) define what each
+algorithm is benchmarked on.
+"""
+
 import json
 
 from . import config

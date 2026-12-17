@@ -204,12 +204,21 @@ def main(argv=None):
         default=None,
         help="Host id from results/hosts.json (default: auto-detect via hardware fingerprint)",
     )
-    ap.add_argument("--device", default="all")
-    ap.add_argument("--algo", default="all")
-    ap.add_argument("--tool", default="all")
-    ap.add_argument("--graph", default=None)
-    ap.add_argument("--niters", type=int, default=1)
-    ap.add_argument("--source", type=int, default=config.DEFAULT_SOURCE_VERTEX)
+    ap.add_argument(
+        "--device", default="all", help="Device id(s) from hosts.json, comma separated, or 'all'"
+    )
+    ap.add_argument("--algo", default="all", help="Algorithm to test [all, bfs, sssp, pr, tc]")
+    ap.add_argument("--tool", default="all", help="Tool to test [all, gunrock, lagraph, spla]")
+    ap.add_argument(
+        "--graph", help="Comma separated graph ids to verify (default: all graphs of each algo)"
+    )
+    ap.add_argument("--niters", type=int, default=1, help="Runs per cell (default 1)")
+    ap.add_argument(
+        "--source",
+        type=int,
+        default=config.DEFAULT_SOURCE_VERTEX,
+        help="Source vertex for bfs, sssp, etc.",
+    )
     ap.add_argument(
         "--timeout",
         type=int,

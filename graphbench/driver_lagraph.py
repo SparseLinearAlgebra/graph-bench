@@ -1,3 +1,5 @@
+"""LAGraph driver: invokes the benchmark demos in build_git/src/benchmark/."""
+
 import os
 import pathlib
 import subprocess

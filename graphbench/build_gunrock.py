@@ -1,3 +1,12 @@
+"""Build Gunrock for one GPU backend (nvidia=CUDA, amd=HIP).
+
+Applies the v2.2.0 atomic fix (idempotent), auto-detects the target arch
+(nvidia-smi / rocminfo, with a warned built-in fallback), and builds the
+four algorithm targets into deps/gunrock/build-<backend>/ -- the directory
+the drivers and verify already look in. Gunrock v2.x builds exactly one
+backend at a time; a host with both toolkits gets one build per backend.
+"""
+
 import argparse
 import itertools
 import os
@@ -178,7 +187,7 @@ def build(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="graphbench build gunrock")
+    parser = argparse.ArgumentParser(prog="graphbench build gunrock", description=__doc__)
     parser.add_argument("--j", default=4, help="Number of threads used to build")
     parser.add_argument(
         "--backend",
@@ -193,9 +202,11 @@ def main(argv=None):
         "AMD: gfx target e.g. gfx90a, gfx90c, gfx942. "
         "Default: auto-detect (nvidia-smi / rocminfo), with a warning on fallback",
     )
-    parser.add_argument("--cc", default=None, help="Path to CC compiler")
-    parser.add_argument("--cxx", default=None, help="Path to CXX compiler")
-    parser.add_argument("--cudacxx", default=None, help="Path to CUDAHOSTCXX compiler")
+    parser.add_argument("--cc", default=None, help="Path to the C compiler (sets CC)")
+    parser.add_argument("--cxx", default=None, help="Path to the C++ compiler (sets CXX)")
+    parser.add_argument(
+        "--cudacxx", default=None, help="Path to the CUDA host compiler (sets CUDAHOSTCXX)"
+    )
     parser.add_argument(
         "--tests",
         default=None,
