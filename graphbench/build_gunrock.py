@@ -5,12 +5,19 @@ Applies the v2.2.0 atomic fix (idempotent), auto-detects the target arch
 four algorithm targets into deps/gunrock/build-<backend>/ -- the directory
 the drivers and verify already look in. Gunrock v2.x builds exactly one
 backend at a time; a host with both toolkits gets one build per backend.
+
+Toolchain preflight: the NVIDIA backend fails fast when nvcc's version can't
+compile with the effective host C++ compiler (an incompatible pair otherwise
+surfaces as ~100 cryptic `__half`/avx512fp16intrin.h errors mid-build); the
+AMD backend derives the ROCm root from hipcc and adds it to CMAKE_PREFIX_PATH
+so find_package(hip) works on non-default ROCm prefixes.
 """
 
 import argparse
 import itertools
 import os
 import re
+import shutil
 import subprocess
 
 from . import config, preflight
@@ -68,6 +75,23 @@ def detect_hip_arch():
     return m.group(0) if m else None
 
 
+def detect_rocm_root():
+    """ROCm install root derived from hipcc's resolved path, or None.
+
+    hipcc lives at ``<rocm>/bin/hipcc`` and the CMake config at
+    ``<rocm>/lib/cmake/hip/hip-config.cmake``. We verify the latter exists
+    before trusting the derived root, so a non-standard layout yields None
+    (and a downstream warning) rather than a silently-wrong CMAKE_PREFIX_PATH.
+    """
+    hipcc = shutil.which("hipcc")
+    if not hipcc:
+        return None
+    root = os.path.dirname(os.path.dirname(os.path.realpath(hipcc)))
+    if os.path.exists(os.path.join(root, "lib", "cmake", "hip", "hip-config.cmake")):
+        return root
+    return None
+
+
 def resolve_arch(backend: str, arch):
     """Auto-detect the gunrock target arch; fall back to the built-in default
     with a warning when detection is impossible (pass --arch to override)."""
@@ -122,6 +146,89 @@ def apply_patches():
     return 0
 
 
+def _max_supported_gcc(cuda_major, cuda_minor):
+    """Highest GCC major the given CUDA release supports as host compiler
+    (Linux x86_64), or None when unknown (the check is then skipped)."""
+    if cuda_major == 11:
+        return 11
+    if cuda_major == 12:
+        if cuda_minor <= 1:
+            return 11
+        if cuda_minor <= 5:
+            return 12
+        if cuda_minor <= 7:
+            return 13
+        return 14  # 12.8+
+    if cuda_major >= 13:
+        return 14
+    return None
+
+
+def _nvcc_version():
+    """(major, minor) parsed from `nvcc --version`, or None."""
+    out = _run_cmd(["nvcc", "--version"])
+    if not out:
+        return None
+    m = re.search(r"release (\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _gcc_major(compiler):
+    """Major version of a GCC/G++ host compiler, or None if not GCC / undeterminable."""
+    out = _run_cmd([compiler, "--version"])
+    if not out:
+        return None
+    first = out.splitlines()[0]
+    low = first.lower()
+    if "gcc" not in low and "g++" not in low:
+        return None  # not a GCC compiler (e.g. clang) -- skip the check
+    m = re.search(r"(\d+)\.\d+", first)
+    return int(m.group(1)) if m else None
+
+
+def _check_cuda_host_compat(env):
+    """Fail fast when nvcc cannot compile with the effective host C++ compiler.
+
+    An incompatible pair (e.g. CUDA 12.0 + GCC 13) otherwise surfaces as ~100
+    cryptic `__half`/avx512fp16intrin.h errors deep into the build. Returns 0
+    on OK or when a version can't be determined (skip), 1 on incompatible.
+    """
+    host_cc = env.get("CUDAHOSTCXX") or env.get("CXX") or "g++"
+    cuda = _nvcc_version()
+    if cuda is None:
+        return 0
+    host_major = _gcc_major(host_cc)
+    if host_major is None:
+        return 0
+    max_gcc = _max_supported_gcc(*cuda)
+    if max_gcc is None or host_major <= max_gcc:
+        return 0
+    print(
+        f"error: nvcc (CUDA {cuda[0]}.{cuda[1]}) does not support host compiler "
+        f"GCC {host_major} (max supported: GCC {max_gcc})."
+    )
+    print(f"  Effective host compiler: {host_cc}")
+    print("  Fix: use a newer CUDA toolkit (e.g. CUDA >= 12.6 supports GCC 13), or")
+    print("  point the build at a compatible host compiler via --cc/--cxx/--cudacxx.")
+    return 1
+
+
+def _add_rocm_to_prefix_path(env):
+    """Append the auto-detected ROCm root to CMAKE_PREFIX_PATH so Gunrock's
+    `find_package(hip)` can locate hip-config.cmake on non-default prefixes."""
+    root = detect_rocm_root()
+    if root is None:
+        print(
+            "warning: could not auto-detect the ROCm root from hipcc; if the AMD build "
+            'fails with "Could not find a package configuration file provided by '
+            '"hip", set CMAKE_PREFIX_PATH to your ROCm install (e.g. /opt/rocm)'
+        )
+        return
+    existing = env.get("CMAKE_PREFIX_PATH")
+    env["CMAKE_PREFIX_PATH"] = f"{existing}:{root}" if existing else root
+    print(f"ROCm root: {root} (added to CMAKE_PREFIX_PATH)")
+
+
 def build(args):
     preflight.check_tools(
         {
@@ -142,6 +249,13 @@ def build(args):
             env["CXX"] = args.cxx
         if args.cudacxx:
             env["CUDAHOSTCXX"] = args.cudacxx
+
+        # Backend-specific toolchain checks (fail fast with an actionable error).
+        if args.backend == "nvidia":
+            if _check_cuda_host_compat(env) != 0:
+                return 1
+        else:
+            _add_rocm_to_prefix_path(env)
 
         # Gunrock v2.x ("essentials") requires exactly one backend to be ON.
         if args.backend == "nvidia":

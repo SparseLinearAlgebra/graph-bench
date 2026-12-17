@@ -1,5 +1,6 @@
 """Unit tests for build automation (backend/arch detection, build dir, preflight)."""
 
+import os
 import shutil
 
 import pytest
@@ -127,6 +128,127 @@ def test_preflight_partial(monkeypatch):
     _which(monkeypatch, {"cmake"})
     miss = preflight.missing({"ninja": "spla build", "cmake": "all builds"})
     assert miss == {"ninja": "spla build"}
+
+
+# --- toolchain preflight (CUDA/host-compiler, ROCm prefix) --------------------
+
+
+def _run_cmd_by_tool(monkeypatch, mapping):
+    """Mock _run_cmd to return mapping[cmd[0]] (None when the tool is absent)."""
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: mapping.get(cmd[0]))
+
+
+def _fake_rocm(tmp_path, with_config=True):
+    """Create a minimal <tmp>/rocm layout; return the rocm root Path."""
+    rocm = tmp_path / "rocm"
+    (rocm / "bin").mkdir(parents=True)
+    (rocm / "bin" / "hipcc").write_text("#!/bin/sh\n")
+    if with_config:
+        (rocm / "lib" / "cmake" / "hip").mkdir(parents=True)
+        (rocm / "lib" / "cmake" / "hip" / "hip-config.cmake").write_text("# fake")
+    return rocm
+
+
+def test_detect_rocm_root(monkeypatch, tmp_path):
+    rocm = _fake_rocm(tmp_path)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_root() == os.path.realpath(str(rocm))
+
+
+def test_detect_rocm_root_no_config(monkeypatch, tmp_path):
+    # hipcc present but no hip-config.cmake under the derived root -> not trusted.
+    rocm = _fake_rocm(tmp_path, with_config=False)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_root() is None
+
+
+def test_detect_rocm_root_not_on_path(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda t: None)
+    assert build_gunrock.detect_rocm_root() is None
+
+
+def test_add_rocm_to_prefix_path_appends(monkeypatch, tmp_path, capsys):
+    rocm = _fake_rocm(tmp_path)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    env = {"CMAKE_PREFIX_PATH": "/existing"}
+    build_gunrock._add_rocm_to_prefix_path(env)
+    assert env["CMAKE_PREFIX_PATH"] == f"/existing:{os.path.realpath(str(rocm))}"
+    assert "ROCm root" in capsys.readouterr().out
+
+
+def test_add_rocm_to_prefix_path_warns_when_undetected(monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda t: None)
+    env = {}
+    build_gunrock._add_rocm_to_prefix_path(env)
+    assert "CMAKE_PREFIX_PATH" not in env
+    assert "warning" in capsys.readouterr().out
+
+
+def test_max_supported_gcc_table():
+    f = build_gunrock._max_supported_gcc
+    assert f(11, 8) == 11
+    assert f(12, 0) == 11
+    assert f(12, 1) == 11
+    assert f(12, 2) == 12
+    assert f(12, 5) == 12
+    assert f(12, 6) == 13
+    assert f(12, 7) == 13
+    assert f(12, 8) == 14
+    assert f(13, 0) == 14
+
+
+def test_cuda_host_compat_incompatible(monkeypatch, capsys):
+    # CUDA 12.0 (max GCC 11) + system GCC 13 -> the exact failure we hit on the
+    # runner; must fail fast with an actionable message, not 100 nvcc errors.
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.0, V12.0.140\n",
+            "g++": "g++ (Ubuntu 13.3.0-6ubuntu2) 13.3.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 1
+    out = capsys.readouterr().out
+    assert "does not support host compiler" in out
+    assert "GCC 13" in out
+
+
+def test_cuda_host_compat_ok(monkeypatch):
+    # CUDA 12.8 supports up to GCC 14, so GCC 13 is fine.
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.8, V12.8.93\n",
+            "g++": "g++ (Ubuntu 13.3.0-6ubuntu2) 13.3.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 0
+
+
+def test_cuda_host_compat_skip_no_nvcc(monkeypatch):
+    _run_cmd_by_tool(monkeypatch, {})  # nvcc absent -> version undeterminable -> skip
+    assert build_gunrock._check_cuda_host_compat({}) == 0
+
+
+def test_cuda_host_compat_respects_cudacxx(monkeypatch):
+    # Default g++ (13) is incompatible with CUDA 12.0, but an explicit
+    # CUDAHOSTCXX pointing at g++-11 (GCC 11) is compatible.
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.0, V12.0.140\n",
+            "g++": "g++ (Ubuntu 13.3.0) 13.3.0\n",
+            "g++-11": "g++-11 (Ubuntu 11.4.0) 11.4.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 1
+    assert build_gunrock._check_cuda_host_compat({"CUDAHOSTCXX": "g++-11"}) == 0
 
 
 # --- bare `graphbench build` dispatch ----------------------------------------
