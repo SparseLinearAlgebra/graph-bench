@@ -46,7 +46,7 @@ hardware needs **no code changes** — just new records.
 | `site/` | Combined Pages site build dir: dashboard at `/`, docs at `/docs/` (**gitignored**). |
 | `.github/workflows/ci.yml` | CI: unit tests (3.10/3.15 matrix) + lint (ruff, mypy) + `mkdocs build --strict` on PRs. |
 | `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (dashboard at `/`, docs at `/docs/`) to Pages on push-main. |
-| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke --fresh`). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
+| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main + PRs (builds cached per submodule hash; `graphbench smoke --fresh`). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
 | `.github/dependabot.yml` | Dependabot (weekly): gitsubmodule (`deps/`), `uv` (`uv.lock`), github-actions. |
 | `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
 

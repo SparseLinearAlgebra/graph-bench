@@ -1,13 +1,44 @@
 # Self-hosted smoke CI: pipeline regression test on the benchmark runner.
 #
-#   push to main / manual dispatch -> build all tools -> LAGraph
-#   verify-capable rebuild -> `graphbench smoke` (tiny graphs on every
-#   available cell + expected-capability floor, see
+#   push to main / pull request / manual dispatch -> build all tools ->
+#   LAGraph verify-capable rebuild -> `graphbench smoke` (tiny graphs on
+#   every available cell + expected-capability floor, see
 #   metafiles/smoke_expectations.json).
 #
 # Modeled on spla's self-hosted workflow (checkout with submodules, path
 # filters). The runner is the only machine with the full GPU stack, so this
 # is where build + smoke verification happens (dev machines stay lean).
+#
+# PRs: fork PRs cannot run on self-hosted runners (GitHub restriction), but
+# this repo's workflow pushes branches directly, so every PR is eligible.
+#
+# Build cache (actions/cache, per tool): each deps/ tree -- sources +
+# applied patches + build dirs -- is cached under
+#   smokebuild-v1-<tool>-<submodule SHA>[-<patch hash>]-<build-code
+#   hash>-<toolchain hash>
+# (see the four restore steps below). A hit restores the exact tree state
+# the previous run ended in (patched + built), which is why the existing
+# build logic turns into a no-op:
+#   * graphblas/lagraph skip explicitly when their outputs exist
+#     (build_lagraph.py checks Include/ + libgraphblas and the 4 demo
+#     targets);
+#   * spla/gunrock re-run cmake + ninja, which is a no-op on a consistent
+#     tree (actions/cache archives with GNU tar, which preserves mtimes, so
+#     restored sources stay older than the restored objects);
+#   * the gunrock atomic-fix patch is applied idempotently by
+#     build_gunrock.py (marker check) and the LAGraph answer-check patch
+#     below is grep-guarded -- both are no-ops on a restored, already
+#     patched tree.
+# A PR that doesn't touch the tools therefore skips the ~hour-long build.
+#
+# CMake caveat: CMake caches encode absolute paths. The self-hosted
+# runner's workspace path is stable across runs, so restored build dirs are
+# valid. If the workspace path ever changes, CMake fails LOUDLY -- fix by
+# bumping the cache key prefix (smokebuild-v1 -> v2).
+#
+# Cache-size caveat: GitHub's cache limit is 10 GB per entry / 10 GB total
+# (soft) per repo. The gunrock entry (both GPU backends) is the biggest.
+# Eviction degrades to a cold build -- no correctness impact.
 
 name: smoke
 
@@ -15,7 +46,7 @@ on:
   push:
     branches:
       - main
-    paths:
+    paths: &smoke-paths
       - ".github/workflows/smoke.yml"
       - "graphbench/**"
       - "deps/**"
@@ -24,6 +55,8 @@ on:
       - "results/hosts.json"
       - "pyproject.toml"
       - "uv.lock"
+  pull_request:
+    paths: *smoke-paths
   workflow_dispatch:
 
 jobs:
@@ -34,11 +67,63 @@ jobs:
     # queues forever.
     runs-on: self-hosted
     timeout-minutes: 120
+    # The runner is a single machine: a new push to the same branch cancels
+    # the superseded run instead of letting stale runs queue.
+    concurrency:
+      group: smoke-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
+
+      # Cache key inputs: the four submodule SHAs + a toolchain fingerprint
+      # (any compiler/build-tool upgrade must invalidate the cached builds;
+      # a missing tool reports "none" so the step can't fail the job).
+      - name: Compute cache key inputs
+        id: key
+        run: |
+          {
+            echo "spla=$(git -C deps/spla rev-parse HEAD)"
+            echo "gunrock=$(git -C deps/gunrock rev-parse HEAD)"
+            echo "graphblas=$(git -C deps/graphblas rev-parse HEAD)"
+            echo "lagraph=$(git -C deps/lagraph rev-parse HEAD)"
+            for t in nvcc hipcc cmake ninja gcc g++; do
+              if command -v "$t" >/dev/null 2>&1; then
+                "$t" --version 2>&1 | head -n 5
+              else
+                echo "$t: none"
+              fi
+            done | sha256sum | cut -c1-16 | { read -r h; echo "toolchain=$h"; }
+          } >> "$GITHUB_OUTPUT"
+
+      # Per-tool build caches (sources + patches + build dirs). Exact
+      # content keys: a miss is a cold build of that tool, which is
+      # correct. No restore-keys.
+      - name: Restore spla build
+        uses: actions/cache@v6.1.0
+        with:
+          path: deps/spla
+          key: smokebuild-v1-spla-${{ steps.key.outputs.spla }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
+
+      - name: Restore gunrock build
+        uses: actions/cache@v6.1.0
+        with:
+          path: deps/gunrock
+          key: smokebuild-v1-gunrock-${{ steps.key.outputs.gunrock }}-${{ hashFiles('patches/gunrock*') }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
+
+      - name: Restore graphblas build
+        uses: actions/cache@v6.1.0
+        with:
+          path: deps/graphblas
+          key: smokebuild-v1-graphblas-${{ steps.key.outputs.graphblas }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
+
+      - name: Restore lagraph build
+        uses: actions/cache@v6.1.0
+        with:
+          path: deps/lagraph
+          key: smokebuild-v1-lagraph-${{ steps.key.outputs.lagraph }}-${{ hashFiles('patches/lagraph*') }}-${{ steps.key.outputs.graphblas }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -51,6 +136,9 @@ jobs:
       # The floor requires lagraph verify-PASS, which needs the answer-check
       # instrumentation (LG_CHECK_RESULT=1 + ANSWER_DUMP). Apply the patch and
       # rebuild the 4 benchmark demos (mirrors scripts/lagraph_verify.sh).
+      # Grep-guarded: a cache hit restores an already-patched tree, so the
+      # patch is skipped then; the CMake reconfigure is cheap (seconds) and
+      # the restored object files make the demo rebuild incremental.
       - name: LAGraph verify-capable build (answer-check patch)
         run: |
           cd deps/lagraph
