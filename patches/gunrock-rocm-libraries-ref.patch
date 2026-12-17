@@ -1,0 +1,61 @@
+diff --git a/cmake/FetchThrustCUB.cmake b/cmake/FetchThrustCUB.cmake
+index 65637a801..a7934fc41 100644
+--- a/cmake/FetchThrustCUB.cmake
++++ b/cmake/FetchThrustCUB.cmake
+@@ -21,26 +21,39 @@ if(DEFINED ROCM_PATH)
+     # Set the output directory for rocm-libraries
+     set(rocm_libraries_SOURCE_DIR "${FC_BASE}/rocm_libraries-src")
+     
+-    # Check if already cloned (reuse existing clone to avoid re-downloading)
++    # Pin the rocm-libraries ref to a release matching the installed ROCm.
++    # The 'develop' branch targets a newer ROCm and is incompatible with older
++    # runtimes (it uses __hip_assert / bfloat16 operators absent in 6.4).
++    # Overridable via -DROCM_LIBRARIES_REF for future ROCm bumps.
++    if(NOT DEFINED ROCM_LIBRARIES_REF)
++      set(ROCM_LIBRARIES_REF "rocm-7.2.4" CACHE STRING "rocm-libraries ref to check out")
++    endif()
++    # Best-effort tag fetch so a persistent-workspace clone that predates the
++    # pinned ref can still check it out. No-op when offline / already present;
++    # a failure only warns (we fall back to whatever refs are already local).
+     if(EXISTS "${rocm_libraries_SOURCE_DIR}/.git")
+-      message(STATUS "Found existing rocm-libraries clone at ${rocm_libraries_SOURCE_DIR}, reusing it")
+-    else()
+-      # Fetch rocm-libraries monorepo with sparse-checkout for needed projects
+-      # rocThrust, rocPRIM, and hipCUB are now in ROCm/rocm-libraries
+-      # Reference: https://github.com/ROCm/rocm-libraries/tree/develop/projects
+-      # Using git_checkout with SPARSE_CHECKOUT for fast, efficient cloning
+-      message(STATUS "Cloning rocm-libraries with sparse-checkout (projects/rocprim, projects/rocthrust, projects/hipcub)...")
+-      git_checkout(
+-        "https://github.com/ROCm/rocm-libraries.git"
+-        DIRECTORY "${rocm_libraries_SOURCE_DIR}"
+-        REF develop
+-        SPARSE_CHECKOUT
+-          projects/rocprim
+-          projects/rocthrust
+-          projects/hipcub
++      execute_process(
++        COMMAND git -C "${rocm_libraries_SOURCE_DIR}" fetch --tags origin
++        RESULT_VARIABLE _rocm_libraries_fetch_res
+       )
+-      message(STATUS "Successfully cloned rocm-libraries with sparse-checkout")
++      if(NOT _rocm_libraries_fetch_res EQUAL 0)
++        message(WARNING "Could not fetch rocm-libraries tags; relying on existing local refs")
++      endif()
+     endif()
++    # Always (re)check out the ref: git_checkout reuses an existing clone but
++    # re-checks-out the ref, which corrects a stale 'develop' checkout left in
++    # a persistent self-hosted runner workspace.
++    message(STATUS "Checking out rocm-libraries ${ROCM_LIBRARIES_REF} with sparse-checkout (projects/rocprim, projects/rocthrust, projects/hipcub)...")
++    git_checkout(
++      "https://github.com/ROCm/rocm-libraries.git"
++      DIRECTORY "${rocm_libraries_SOURCE_DIR}"
++      REF "${ROCM_LIBRARIES_REF}"
++      SPARSE_CHECKOUT
++        projects/rocprim
++        projects/rocthrust
++        projects/hipcub
++    )
++    message(STATUS "Checked out rocm-libraries ${ROCM_LIBRARIES_REF} with sparse-checkout")
+     
+     # Set include directories based on rocm-libraries structure
+     # rocPRIM is needed because rocThrust depends on it

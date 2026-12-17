@@ -355,6 +355,69 @@ def test_ensure_rocm_version_headers_ignores_unrelated_config(tmp_path):
     assert not (inc / "rocprim_version.hpp").exists()
 
 
+# --- rocm-libraries ref pinning (AMD) ----------------------------------------
+
+
+def test_apply_rocm_ref_patch_skips_when_marker_present(tmp_path, monkeypatch):
+    # Idempotency: the CMake already carries the pinned-ref marker (e.g. a
+    # persistent workspace from a prior run) -> the patch is not re-applied,
+    # and the patch file is never even consulted.
+    gunrock = tmp_path / "gunrock"
+    cmake = gunrock / "cmake"
+    cmake.mkdir(parents=True)
+    cmake_file = cmake / "FetchThrustCUB.cmake"
+    cmake_file.write_text('REF "${ROCM_LIBRARIES_REF}"\n')
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_ref_patch() == 0
+    assert cmake_file.read_text() == 'REF "${ROCM_LIBRARIES_REF}"\n'
+
+
+def test_apply_rocm_ref_patch_skips_when_cmake_absent(tmp_path, monkeypatch):
+    # No gunrock checkout (e.g. submodule not initialized) -> graceful no-op.
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_ref_patch() == 0
+
+
+def test_apply_rocm_ref_patch_errors_when_patch_missing(tmp_path, monkeypatch, capsys):
+    # The CMake needs the patch but the patch file is absent from the repo ->
+    # fail loudly (return 1) rather than silently build against the wrong ref.
+    gunrock = tmp_path / "gunrock"
+    cmake = gunrock / "cmake"
+    cmake.mkdir(parents=True)
+    (cmake / "FetchThrustCUB.cmake").write_text("REF develop\n")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_ref_patch() == 1
+    assert "patch not found" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("patch") is None, reason="patch(1) not available")
+def test_apply_rocm_ref_patch_applies(tmp_path, monkeypatch):
+    # A CMake still on 'develop' plus a present patch -> the patch is applied
+    # and the pinned-ref marker appears (the 'develop' ref is gone).
+    gunrock = tmp_path / "gunrock"
+    cmake = gunrock / "cmake"
+    cmake.mkdir(parents=True)
+    cmake_file = cmake / "FetchThrustCUB.cmake"
+    cmake_file.write_text("line1\nline2\n      REF develop\nline4\nline5\n")
+    patch_file = tmp_path / "ref.patch"
+    patch_file.write_text(
+        "--- a/cmake/FetchThrustCUB.cmake\n"
+        "+++ b/cmake/FetchThrustCUB.cmake\n"
+        "@@ -3 +3 @@\n"
+        "-      REF develop\n"
+        '+      REF "${ROCM_LIBRARIES_REF}"\n'
+    )
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", patch_file)
+    assert build_gunrock._apply_rocm_ref_patch() == 0
+    text = cmake_file.read_text()
+    assert 'REF "${ROCM_LIBRARIES_REF}"' in text
+    assert "REF develop" not in text
+
+
 # --- bare `graphbench build` dispatch ----------------------------------------
 
 
