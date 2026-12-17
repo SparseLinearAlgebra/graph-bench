@@ -1,0 +1,111 @@
+# Building tools
+
+`graphbench build` (no subcommand) builds **every tool this host can build**,
+auto-detecting what is possible:
+
+```shell
+python3 -m graphbench build                 # everything buildable here
+python3 -m graphbench build --tool spla     # one tool (== build spla)
+```
+
+| Tool | Always? | Needs |
+|:-----|:--------|:------|
+| spla | always | `cmake`, `ninja`, an OpenCL ICD at runtime |
+| gunrock | per detected toolkit | `cmake`, `patch`, `nvcc` (nvidia) and/or `hipcc` (amd) |
+| lagraph | always | `cmake`, a C compiler (GraphBLAS is cloned + built as needed) |
+
+A host with neither `nvcc` nor `hipcc` simply skips gunrock (with a message);
+nothing fails.
+
+## Preflight checks
+
+Before building, `graphbench` checks that every required executable is on
+PATH and exits with one clear, actionable error listing **all** missing
+tools and why each is needed — instead of a cryptic subprocess failure
+mid-build. `run` only preflights for the tools it actually still has to
+build (a tool whose binaries already exist is skipped, along with its
+requirements).
+
+## spla
+
+```shell
+python3 -m graphbench build spla [--j N]
+```
+
+Builds the pinned spla submodule (`deps/spla`) with cmake + ninja into
+`deps/spla/build/`. The four algorithm examples (`bfs`, `sssp`, `pr`, `tc`)
+land in `deps/spla/build/`.
+
+## gunrock — dual backend
+
+```shell
+python3 -m graphbench build gunrock [--backend nvidia|amd] [--arch ARCH]
+                                     [--j N] [--tests on|off]
+                                     [--cc C] [--cxx CXX] [--cudacxx CXX]
+                                     [--extra-cmake -DFOO=bar ...]
+```
+
+Gunrock v2.x ("essentials") builds for **exactly one backend at a time**, so
+the build is per-backend:
+
+- `graphbench build` (and `run`) build gunrock **for each detected toolkit**:
+  `nvcc` → nvidia, `hipcc` → amd, and **both** when both are present (as on
+  the self-hosted runner) — one build each.
+- `graphbench build gunrock` with no `--backend` defaults to nvidia; pass
+  `--backend amd` for HIP.
+
+Each backend builds into its own directory, `deps/gunrock/build-<backend>/`
+— the same place the drivers and `verify` look, so there is no manual
+rename step.
+
+**Arch auto-detection:** nvidia → highest compute capability from
+`nvidia-smi` (e.g. `61` for a GT 1030); amd → first `gfx*` target from
+`rocminfo` (e.g. `gfx1031`). When detection is impossible it falls back to a
+built-in default (`70` / `gfx90a`) with a warning; pass `--arch` to
+override.
+
+The build automatically applies
+[`patches/gunrock-v2.2.0-atomic-fix.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-v2.2.0-atomic-fix.patch)
+(idempotent) — see [Patches](#patches).
+
+## lagraph
+
+```shell
+python3 -m graphbench build lagraph [--j N] [--force_rebuild_lg] [--force_rebuild_gb]
+```
+
+Builds LAGraph against SuiteSparse:GraphBLAS. By default GraphBLAS is
+cloned into `deps/graphblas` (the pinned submodule) and built there; the
+LAGraph demos land in `deps/lagraph/build_git/src/benchmark/`. Alternative
+GraphBLAS sources exist for special cases (`--gb_download` for a precompiled
+conda-forge tarball, `--gb_include`/`--gb_library` for a local install) —
+exactly one of the three may be given.
+
+**Compact GraphBLAS build.** The GraphBLAS configure passes
+`-DGRAPHBLAS_COMPACT=ON`, which skips the ~2200 precompiled
+FactoryKernels compile units (64% of the tree) in favor of the CPU JIT.
+That is safe for this benchmark: the JIT covers the standard semirings the
+four algorithms use (bfs/sssp/pr/tc), and the trade-off is roughly halving
+the GraphBLAS compile phase on small hosts.
+
+**CMake cache gotcha:** the CMake cache encodes the source directory. If the
+tree moves, `rm -f CMakeCache.txt` in the build dir before reconfiguring.
+
+## Patches
+
+The `deps/*` submodules are pinned at upstream commits and are **never
+modified in place**; all local changes live in
+[`patches/`](https://github.com/SparseLinearAlgebra/graph-bench/tree/main/patches):
+
+| Patch | Purpose | Applied |
+|:------|:--------|:--------|
+| `gunrock-v2.2.0-atomic-fix.patch` | Bug fix: gunrock v2.2.0 atomic-add loses the CUDA path | automatically by `graphbench build gunrock` |
+| `spla-answer-dump.patch` | Verification: spla examples dump their answers | on demand, for verify builds |
+| `gunrock-answer-dump.patch` | Verification: gunrock BFS dumps its answer | on demand, for verify builds |
+| `lagraph-answer-check.patch` | Verification: enables `LG_CHECK_RESULT=1` + answer dump/check in the LAGraph demos | on demand (e.g. `scripts/lagraph_verify.sh`) |
+
+The gunrock atomic fix matters: v2.2.0 regressed the device-atomic guard in
+`include/gunrock/util/math.hxx` from `#ifdef __CUDA_ARCH__` to
+`#if __HIP_DEVICE_COMPILE__`, so the NVCC build fell into a host fallback
+where `atomic::min/max` never write back — silently breaking BFS/SSSP (no
+edges traversed). The patch restores the CUDA path for both backends.
