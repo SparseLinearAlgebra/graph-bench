@@ -1,7 +1,7 @@
 """Characterization tests for driver_spla._parse_output."""
-import pytest
 
 import driver_spla
+import pytest
 from driver import ExecutionResult
 
 

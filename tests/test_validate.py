@@ -1,4 +1,5 @@
 """Characterization tests for validate (hosts.json + runs.jsonl checks)."""
+
 import json
 
 import validate

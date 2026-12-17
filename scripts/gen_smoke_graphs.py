@@ -9,6 +9,7 @@ After running this, run `python3 scripts/convert.py` to produce the .conv files
 
 Pure Python (no numpy) so it also works on RISC-V hosts.
 """
+
 import json
 import random
 import statistics

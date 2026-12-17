@@ -22,6 +22,7 @@ Usage:
   verify.py [--host H] [--device all|ids] [--algo all|...] [--tool all|...]
             [--graph g1,g2,...] [--niters N] [--source S]
 """
+
 import argparse
 import json
 import os
@@ -31,14 +32,14 @@ import subprocess
 import sys
 
 import config
+
 import dataset
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 SPLA_BUILD = config.DEPS / "spla" / "build"
 GR_ROOT = config.DEPS / "gunrock"
 LAGRAPH_BUILD = config.DEPS / "lagraph" / "build_git" / "src" / "benchmark"
-LAGRAPH_DEMOS = {"bfs": "bfs_demo", "sssp": "sssp_demo",
-                 "pr": "gappagerank_demo", "tc": "tc_demo"}
+LAGRAPH_DEMOS = {"bfs": "bfs_demo", "sssp": "sssp_demo", "pr": "gappagerank_demo", "tc": "tc_demo"}
 
 
 def load_hosts():
@@ -62,15 +63,22 @@ def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
     exe = SPLA_BUILD / algo
     if not exe.exists():
         return "SKIP", "no binary"
-    cmd = [str(exe), f"--mtxpath={graph.path_original()}", f"--niters={niters}",
-           f"--source={source}", "--run-cpu=0", "--undirected=0",
-           f"--platform={platform}", f"--device={device_idx}"]
+    cmd = [
+        str(exe),
+        f"--mtxpath={graph.path_original()}",
+        f"--niters={niters}",
+        f"--source={source}",
+        "--run-cpu=0",
+        "--undirected=0",
+        f"--platform={platform}",
+        f"--device={device_idx}",
+    ]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return "FAIL", f"timeout after {timeout}s"
     out = p.stdout + "\n" + p.stderr
-    n_verify = sum(1 for l in out.splitlines() if "VERIFY:" in l)
+    n_verify = sum(1 for line in out.splitlines() if "VERIFY:" in line)
     if n_verify:
         return "FAIL", f"{n_verify} VERIFY lines"
     if "CHECK acc" in out:
@@ -80,6 +88,7 @@ def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
 
 def check_gunrock(graph, algo, backend, niters, source, timeout):
     import driver_gunrock
+
     exe = GR_ROOT / f"build-{backend}" / "bin" / algo
     if not exe.exists():
         return "SKIP", "no binary"
@@ -115,6 +124,7 @@ def check_gunrock(graph, algo, backend, niters, source, timeout):
 
 def check_lagraph(graph, algo, niters, source, timeout):
     import tempfile
+
     exe = LAGRAPH_BUILD / LAGRAPH_DEMOS[algo]
     if not exe.exists():
         return "SKIP", "no binary (build lagraph first)"
@@ -130,21 +140,19 @@ def check_lagraph(graph, algo, niters, source, timeout):
             fd, tmp_src = tempfile.mkstemp(suffix=".mtx")
             with os.fdopen(fd, "w") as f:
                 # 1-based source, single trial
-                f.write("%%MatrixMarket matrix array real general\n"
-                        f"% source\n1 1\n{source + 1}\n")
+                f.write(f"%%MatrixMarket matrix array real general\n% source\n1 1\n{source + 1}\n")
             cmd.append(tmp_src)
         if algo == "pr":
             fd, tmp_dump = tempfile.mkstemp(suffix=".txt")
             os.close(fd)
             env["ANSWER_DUMP"] = tmp_dump
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, env=env,
-                               timeout=timeout)
+            p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
         except subprocess.TimeoutExpired:
             return "FAIL", f"timeout after {timeout}s"  # finally: unlinks temps
         out = p.stdout + "\n" + p.stderr
         if "error:" in out:
-            line = next(l for l in out.splitlines() if "error:" in l)
+            line = next(ln for ln in out.splitlines() if "error:" in ln)
             return "FAIL", line.strip()[:80]
         if algo == "bfs":
             if not re.search(r"check: [\d.e+-]+ sec", out):
@@ -182,8 +190,9 @@ def check_lagraph(graph, algo, niters, source, timeout):
         s = sum(vals)
         expected = 1.0 - 0.85 * n_sinks / len(vals)
         if abs(s - expected) > 0.01 or min(vals) < 0:
-            return "FAIL", (f"sum={s:.6f} expected={expected:.6f} "
-                            f"(nsinks={n_sinks}) min={min(vals):.3g}")
+            return "FAIL", (
+                f"sum={s:.6f} expected={expected:.6f} (nsinks={n_sinks}) min={min(vals):.3g}"
+            )
         return "PASS", f"n={len(vals)} sum={s:.6f} nsinks={n_sinks}"
     finally:
         for t in (tmp_src, tmp_dump):
@@ -200,20 +209,28 @@ def main():
     ap.add_argument("--graph", default=None)
     ap.add_argument("--niters", type=int, default=1)
     ap.add_argument("--source", type=int, default=config.DEFAULT_SOURCE_VERTEX)
-    ap.add_argument("--timeout", type=int, default=600,
-                    help="Per-run timeout in seconds; a hung tool then reports "
-                         "FAIL instead of stalling (0 = no timeout)")
+    ap.add_argument(
+        "--timeout",
+        type=int,
+        default=600,
+        help="Per-run timeout in seconds; a hung tool then reports "
+        "FAIL instead of stalling (0 = no timeout)",
+    )
     args = ap.parse_args()
     timeout = args.timeout or None
 
     hosts = load_hosts()
-    host = next((h for h in hosts if h["id"] == args.host), None) or \
-        next((h for h in hosts if h.get("hostname") == args.host), None)
+    host = next((h for h in hosts if h["id"] == args.host), None) or next(
+        (h for h in hosts if h.get("hostname") == args.host), None
+    )
     if host is None:
         sys.exit(f"Host '{args.host}' not found in {HOSTS_FILE}")
 
-    devices = host["devices"] if args.device == "all" else \
-        [d for d in host["devices"] if d["id"] in args.device.split(",")]
+    devices = (
+        host["devices"]
+        if args.device == "all"
+        else [d for d in host["devices"] if d["id"] in args.device.split(",")]
+    )
     algos = dataset.ALGORITHMS if args.algo == "all" else args.algo.split(",")
     tool_filter = None if args.tool == "all" else set(args.tool.split(","))
 
@@ -224,8 +241,10 @@ def main():
     else:
         graphs_by_algo = dataset.GRAPHS
 
-    print(f"Verify on host={host['id']} devices={[d['id'] for d in devices]} "
-          f"algos={algos} tools={sorted(tool_filter) if tool_filter else 'all'}")
+    print(
+        f"Verify on host={host['id']} devices={[d['id'] for d in devices]} "
+        f"algos={algos} tools={sorted(tool_filter) if tool_filter else 'all'}"
+    )
     results = []
     for device in devices:
         for tool in applicable_tools(device):
@@ -234,25 +253,32 @@ def main():
             for algo in algos:
                 for g in graphs_by_algo[algo]:
                     if tool == "spla":
-                        st, msg = check_spla(g, algo, device["opencl"]["platform"],
-                                             device["opencl"]["device"],
-                                             args.niters, args.source, timeout)
+                        st, msg = check_spla(
+                            g,
+                            algo,
+                            device["opencl"]["platform"],
+                            device["opencl"]["device"],
+                            args.niters,
+                            args.source,
+                            timeout,
+                        )
                     elif tool == "gunrock":
-                        st, msg = check_gunrock(g, algo, device["vendor"],
-                                                args.niters, args.source, timeout)
+                        st, msg = check_gunrock(
+                            g, algo, device["vendor"], args.niters, args.source, timeout
+                        )
                     else:  # lagraph
-                        st, msg = check_lagraph(g, algo, args.niters,
-                                                args.source, timeout)
+                        st, msg = check_lagraph(g, algo, args.niters, args.source, timeout)
                     results.append((device["id"], tool, algo, g.id, st, msg))
-                    print(f"  [{st:<4}] {device['id']:<10} {tool:<8} {algo:<5} "
-                          f"{g.id:<20} {msg}")
+                    print(f"  [{st:<4}] {device['id']:<10} {tool:<8} {algo:<5} {g.id:<20} {msg}")
 
     fails = [r for r in results if r[4] == "FAIL"]
     warns = [r for r in results if r[4] == "WARN"]
-    print(f"\nSummary: {sum(1 for r in results if r[4]=='PASS')} PASS, "
-          f"{len(fails)} FAIL, {len(warns)} WARN, "
-          f"{sum(1 for r in results if r[4]=='SKIP')} SKIP, "
-          f"{sum(1 for r in results if r[4]=='TODO')} TODO")
+    print(
+        f"\nSummary: {sum(1 for r in results if r[4] == 'PASS')} PASS, "
+        f"{len(fails)} FAIL, {len(warns)} WARN, "
+        f"{sum(1 for r in results if r[4] == 'SKIP')} SKIP, "
+        f"{sum(1 for r in results if r[4] == 'TODO')} TODO"
+    )
     if fails:
         print("FAILURES:")
         for r in fails:

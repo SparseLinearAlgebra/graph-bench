@@ -1,8 +1,10 @@
+import argparse
 import subprocess
 import sys
+
 import config
+
 import dataset
-import argparse
 
 SPLA = config.DEPS / "spla"
 SPLA_BUILD = SPLA / "build"
@@ -11,8 +13,10 @@ SPLA_DATA_TOOL = SPLA_BUILD / "convert"
 
 def main(statsonly):
     if not SPLA_DATA_TOOL.exists():
-        sys.exit(f"spla convert tool not found: {SPLA_DATA_TOOL} "
-                 f"(build spla first: python3 scripts/build_spla.py)")
+        sys.exit(
+            f"spla convert tool not found: {SPLA_DATA_TOOL} "
+            f"(build spla first: python3 scripts/build_spla.py)"
+        )
     print("Convert graphs:")
     failed = []
     for graph in dataset.GRAPHS_DATA.values():
@@ -22,10 +26,14 @@ def main(statsonly):
             # skip what is absent, but say so explicitly.
             print(f" SKIP {graph.id}: no {src.name}")
             continue
-        rc = subprocess.call([str(SPLA_DATA_TOOL),
-                              f"--in={src}",
-                              f"--out={graph.path()}",
-                              f"--stats_only={statsonly}"])
+        rc = subprocess.call(
+            [
+                str(SPLA_DATA_TOOL),
+                f"--in={src}",
+                f"--out={graph.path()}",
+                f"--stats_only={statsonly}",
+            ]
+        )
         if rc != 0:
             failed.append(graph.id)
             print(f" FAILED {graph.id} (spla convert exit {rc})")
@@ -36,7 +44,7 @@ def main(statsonly):
     print("Done!")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--statsonly", default=False, help="save only graph stats dropping data")
     args = parser.parse_args()

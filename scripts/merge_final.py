@@ -15,6 +15,7 @@ Steps:
 
 Usage:  python3 scripts/merge_final.py [--skip-render]
 """
+
 import argparse
 import json
 import subprocess
@@ -94,8 +95,14 @@ def check_file(path: Path, expect_host: str):
             for f in ("warmup_ms", "avg_ms", "sd_ms", "min_ms", "max_ms"):
                 if not isinstance(r.get(f), (int, float)):
                     problems.append(f"line {i}: ok record missing numeric {f}")
-        key = (r.get("ts"), r.get("host"), r.get("device"), r.get("tool"),
-               r.get("algo"), r.get("graph"))
+        key = (
+            r.get("ts"),
+            r.get("host"),
+            r.get("device"),
+            r.get("tool"),
+            r.get("algo"),
+            r.get("graph"),
+        )
         if key in seen:
             problems.append(f"line {i}: DUPLICATE record {key}")
         seen.add(key)
@@ -138,8 +145,10 @@ def main():
 
     kept, dropped = dedupe(all_records)
     if dropped:
-        print(f"\nDeduplicated {dropped} superseded records "
-              f"(prefer ok, then latest ts); {len(kept)} kept.")
+        print(
+            f"\nDeduplicated {dropped} superseded records "
+            f"(prefer ok, then latest ts); {len(kept)} kept."
+        )
 
     RUNS.write_text("\n".join(json.dumps(r) for r in kept) + "\n")
     print(f"Wrote {RUNS} ({len(kept)} records)")

@@ -1,9 +1,9 @@
 """Characterization tests for driver_gunrock (_parse_time, _symmetric_mtx)."""
+
 import os
 
-import pytest
-
 import driver_gunrock
+import pytest
 
 
 class _FakeGraph:

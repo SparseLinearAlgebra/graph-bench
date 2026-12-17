@@ -38,6 +38,7 @@ Usage:
   python3 scripts/render_figures.py [--outdir docs/figures]
                                     [--formats png,pdf]
 """
+
 import argparse
 import json
 import re
@@ -130,8 +131,7 @@ def gpu_pairs(rec):
     """(host, device) for each GPU device, in GPU_DEVICES order."""
     pairs = []
     for d in GPU_DEVICES:
-        hs = {r["host"] for r in rec.values()
-              if r["tool"] == "spla" and r["device"] == d}
+        hs = {r["host"] for r in rec.values() if r["tool"] == "spla" and r["device"] == d}
         if len(hs) == 1:
             pairs.append((next(iter(hs)), d))
     return pairs
@@ -141,8 +141,7 @@ def igpu_pairs(rec):
     """(host, device) for each iGPU device, in IGPU_DEVICES order."""
     pairs = []
     for d in IGPU_DEVICES:
-        hs = {r["host"] for r in rec.values()
-              if r["tool"] == "spla" and r["device"] == d}
+        hs = {r["host"] for r in rec.values() if r["tool"] == "spla" and r["device"] == d}
         if len(hs) == 1:
             pairs.append((next(iter(hs)), d))
     return pairs
@@ -151,15 +150,15 @@ def igpu_pairs(rec):
 def common_graphs(rec, graphs, pairs, ipairs, host="ryzen-v100"):
     """Graphs with ok records on every platform of ALL figures, for
     all algorithms — the shared graph set."""
-    plats = [(host, "host-cpu", "lagraph"),
-             (host, "pocl-cpu", "spla"),
-             (host, "v100", "spla"),
-             (host, "v100", "gunrock")]
+    plats = [
+        (host, "host-cpu", "lagraph"),
+        (host, "pocl-cpu", "spla"),
+        (host, "v100", "spla"),
+        (host, "v100", "gunrock"),
+    ]
     plats += [(h, d, "spla") for h, d in pairs]
     plats += [(h, "host-cpu", "lagraph") for h, _ in ipairs]
-    sel = [g for g in graphs
-           if all((h, d, t, a, g) in rec
-                  for h, d, t in plats for a in ALGOS)]
+    sel = [g for g in graphs if all((h, d, t, a, g) in rec for h, d, t in plats for a in ALGOS)]
     sel = by_nnz(graphs, sel)
     # Visual tweak: show roadNet-CA before coAuthorsCiteseer.
     if "coAuthorsCiteseer" in sel and "roadNet-CA" in sel:
@@ -184,8 +183,8 @@ def save_fig(fig, out, formats):
 def plot_bars(ax, xs, vals, width, label=None, color=None):
     """Bars with NaN gaps (keeps x positions aligned)."""
     arr = np.ma.masked_invalid(
-        np.array([v if v is not None else np.nan for v in vals],
-                 dtype=float))
+        np.array([v if v is not None else np.nan for v in vals], dtype=float)
+    )
     ax.bar(xs, arr, width=width, label=label, color=color)
 
 
@@ -199,7 +198,7 @@ def fig_nvidia_comparison(rec, graphs, gs, out, formats, host="ryzen-v100"):
         (f"gunrock ({gpu_dev})", gpu_dev, "gunrock", "#f59e0b"),
     )
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
-    for ax, algo in zip(axes.flat, ALGOS):
+    for ax, algo in zip(axes.flat, ALGOS, strict=True):
         base_key = (host, base_dev, "lagraph", algo)
         x = range(len(gs))
         w = 0.25
@@ -231,7 +230,7 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
     """spla throughput per core on every GPU device, one panel per
     algorithm; floating legend with full device names + core counts."""
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
-    for ax, algo in zip(axes.flat, ALGOS):
+    for ax, algo in zip(axes.flat, ALGOS, strict=True):
         x = range(len(gs))
         w = 0.16
         for di, (h, d) in enumerate(pairs):
@@ -248,9 +247,9 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
                 else:
                     vals.append(nnz / (r["avg_ms"] / 1000.0) / cores)
             xs = [i + (di - 2) * w for i in x]
-            plot_bars(ax, xs, vals, w,
-                      label=f"{info['label']} ({cores} cores)",
-                      color=GPU_COLORS[d])
+            plot_bars(
+                ax, xs, vals, w, label=f"{info['label']} ({cores} cores)", color=GPU_COLORS[d]
+            )
         ax.set_yscale("log")
         ax.set_title(algo.upper(), fontweight="bold")
         ax.set_xticks(list(x))
@@ -266,7 +265,7 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
     """spla on the three integrated GPUs, each normalized against
     LAGraph on its own host's CPU; one panel per algorithm."""
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
-    for ax, algo in zip(axes.flat, ALGOS):
+    for ax, algo in zip(axes.flat, ALGOS, strict=True):
         x = range(len(gs))
         w = 0.25
         for si, (h, d) in enumerate(pairs):
@@ -284,9 +283,14 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
                 else:
                     vals.append(b["avg_ms"] / a["avg_ms"])
             xs = [i + (si - 1) * w for i in x]
-            plot_bars(ax, xs, vals, w,
-                      label=f"{clean_cpu(host_cpu[h])}, {info['label']}",
-                      color=GPU_COLORS[d])
+            plot_bars(
+                ax,
+                xs,
+                vals,
+                w,
+                label=f"{clean_cpu(host_cpu[h])}, {info['label']}",
+                color=GPU_COLORS[d],
+            )
         ax.axhline(1.0, color="#475569", lw=1, ls="--")  # CPU baseline
         ax.set_yscale("log")
         ax.set_ylim(bottom=0.02)
@@ -304,9 +308,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--outdir", default=str(config.ROOT / "docs" / "figures"))
     ap.add_argument("--host", default="ryzen-v100")
-    ap.add_argument("--formats", default="png",
-                    help="comma-separated output formats: png, pdf "
-                         "(pdf is vector, for LaTeX)")
+    ap.add_argument(
+        "--formats",
+        default="png",
+        help="comma-separated output formats: png, pdf (pdf is vector, for LaTeX)",
+    )
     args = ap.parse_args()
 
     formats = [f.strip() for f in args.formats.split(",") if f.strip()]
@@ -322,12 +328,11 @@ def main():
     ipairs = igpu_pairs(rec)
     gs = common_graphs(rec, graphs, pairs, ipairs, args.host)
     print(f"common graphs ({len(gs)}): {', '.join(gs)}")
-    fig_nvidia_comparison(rec, graphs, gs, outdir / "nvidia_comparison.png",
-                          formats, args.host)
-    fig_gpu_scalability(rec, graphs, hosts, pairs, gs,
-                        outdir / "gpu_scalability.png", formats)
-    fig_igpu_comparison(rec, graphs, hosts, host_cpu, ipairs, gs,
-                        outdir / "igpu_comparison.png", formats)
+    fig_nvidia_comparison(rec, graphs, gs, outdir / "nvidia_comparison.png", formats, args.host)
+    fig_gpu_scalability(rec, graphs, hosts, pairs, gs, outdir / "gpu_scalability.png", formats)
+    fig_igpu_comparison(
+        rec, graphs, hosts, host_cpu, ipairs, gs, outdir / "igpu_comparison.png", formats
+    )
 
 
 if __name__ == "__main__":

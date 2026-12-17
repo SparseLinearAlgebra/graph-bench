@@ -17,8 +17,9 @@ Usage:
   reference.py tc   <graph.conv>
   reference.py compare <kind> <graph.conv> <dumpfile> [source]
 """
-import sys
+
 import collections
+import sys
 
 
 def load_conv(path):
@@ -174,7 +175,7 @@ def compare(kind, conv_path, dump_path, source=0, tool="raw"):
         dump = normalize(kind, tool, dump)
     if kind == "pr":
         bad = 0
-        for i, (d, r) in enumerate(zip(dump, ref_str)):
+        for i, (d, r) in enumerate(zip(dump, ref_str, strict=True)):
             if abs(float(d) - float(r)) > 1e-4:
                 bad += 1
                 if bad <= 5:
@@ -183,7 +184,7 @@ def compare(kind, conv_path, dump_path, source=0, tool="raw"):
         return 1 if bad else 0
     else:
         bad = 0
-        for i, (d, r) in enumerate(zip(dump, ref_str)):
+        for i, (d, r) in enumerate(zip(dump, ref_str, strict=True)):
             if d != r:
                 bad += 1
                 if bad <= 5:

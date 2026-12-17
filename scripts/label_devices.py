@@ -18,6 +18,7 @@ Usage:
   python3 scripts/label_devices.py --host=ryzen-v100 --label v100="NVIDIA V100"
   python3 scripts/label_devices.py --host=ryzen-v100 --force    # re-label all
 """
+
 import argparse
 import json
 import re
@@ -56,16 +57,21 @@ def prompt_label(dev, current):
 
 def main():
     ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--host", help="Host id from results/hosts.json")
-    ap.add_argument("--all", action="store_true",
-                    help="Label every host in the registry")
-    ap.add_argument("--label", action="append", default=[], metavar="ID=TEXT",
-                    help="Set a device label non-interactively (repeatable)")
-    ap.add_argument("--force", action="store_true",
-                    help="Re-prompt devices that already have a label")
-    ap.add_argument("--yes", action="store_true",
-                    help="Accept derived defaults without prompting")
+    ap.add_argument("--all", action="store_true", help="Label every host in the registry")
+    ap.add_argument(
+        "--label",
+        action="append",
+        default=[],
+        metavar="ID=TEXT",
+        help="Set a device label non-interactively (repeatable)",
+    )
+    ap.add_argument(
+        "--force", action="store_true", help="Re-prompt devices that already have a label"
+    )
+    ap.add_argument("--yes", action="store_true", help="Accept derived defaults without prompting")
     args = ap.parse_args()
 
     labels = {}

@@ -1,10 +1,18 @@
 """Characterization tests for merge_final.dedupe."""
+
 import merge_final
 
 
 def _rec(ts, status, **overrides):
-    rec = {"ts": ts, "host": "h", "device": "d", "tool": "t",
-           "algo": "a", "graph": "g", "status": status}
+    rec = {
+        "ts": ts,
+        "host": "h",
+        "device": "d",
+        "tool": "t",
+        "algo": "a",
+        "graph": "g",
+        "status": status,
+    }
     rec.update(overrides)
     return rec
 

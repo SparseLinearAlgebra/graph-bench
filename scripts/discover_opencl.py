@@ -16,6 +16,7 @@ Since spla >= b7d2159 (gh-235), set_device falls back to CPU devices on
 GPU-less platforms, so the table also lists PoCL CPU devices (marked
 [cpu], vendor pocl_cpu); they are valid opencl targets in hosts.json.
 """
+
 import argparse
 import json
 import socket
@@ -27,10 +28,12 @@ import opencl_enum
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--audit", action="store_true",
-                        help="audit the current host's entries in results/hosts.json")
-    parser.add_argument("--host", default=None,
-                        help="host id to audit (default: this hostname)")
+    parser.add_argument(
+        "--audit",
+        action="store_true",
+        help="audit the current host's entries in results/hosts.json",
+    )
+    parser.add_argument("--host", default=None, help="host id to audit (default: this hostname)")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -39,8 +42,7 @@ def main():
     except opencl_enum.OpenCLEnumError as e:
         sys.exit(f"error: {e}")
 
-    print(f"OpenCL devices as seen by the spla binary "
-          f"({opencl_enum.find_spla_bin(repo_root)}):")
+    print(f"OpenCL devices as seen by the spla binary ({opencl_enum.find_spla_bin(repo_root)}):")
     print(opencl_enum.format_table(mapping))
 
     if args.audit:
@@ -51,11 +53,12 @@ def main():
         hosts = json.loads(hosts_file.read_text())
         host = next((h for h in hosts["hosts"] if h["id"] == host_id), None)
         if host is None and host_id == socket.gethostname():
-            host = next((h for h in hosts["hosts"]
-                         if h.get("hostname") == host_id), None)
+            host = next((h for h in hosts["hosts"] if h.get("hostname") == host_id), None)
         if host is None:
-            sys.exit(f"error: host '{host_id}' not in {hosts_file.name} "
-                     f"(available: {[h['id'] for h in hosts['hosts']]})")
+            sys.exit(
+                f"error: host '{host_id}' not in {hosts_file.name} "
+                f"(available: {[h['id'] for h in hosts['hosts']]})"
+            )
         print(f"\nAuditing hosts.json entries for '{host_id}':")
         bad = 0
         for dev in host["devices"]:
@@ -68,11 +71,12 @@ def main():
                 print(f"  MISMATCH {dev['id']}: {err}")
             else:
                 oc = dev["opencl"]
-                print(f"  ok       {dev['id']}: "
-                      f"platform {oc['platform']}/device {oc['device']}")
+                print(f"  ok       {dev['id']}: platform {oc['platform']}/device {oc['device']}")
         if bad:
-            sys.exit(f"\n{bad} device(s) misconfigured - fix opencl.platform/device "
-                     f"in results/hosts.json to match the table above.")
+            sys.exit(
+                f"\n{bad} device(s) misconfigured - fix opencl.platform/device "
+                f"in results/hosts.json to match the table above."
+            )
         print("\nAll devices consistent.")
 
 

@@ -35,9 +35,9 @@ Bars are drawn bottom-to-top: values are plotted as log10 on a LINEAR axis
 
 Usage:  python3 scripts/render_dashboard.py
 """
+
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 import config
 
@@ -67,9 +67,11 @@ def load_payload():
     for h in hosts_doc:
         devs = {}
         for d in h["devices"]:
-            info = {"name": d.get("name", d["id"]),
-                    "vendor": d.get("vendor", ""),
-                    "type": d.get("type", "")}
+            info = {
+                "name": d.get("name", d["id"]),
+                "vendor": d.get("vendor", ""),
+                "type": d.get("type", ""),
+            }
             if d.get("label"):
                 info["label"] = d["label"]
             if d.get("form_factor"):
@@ -79,17 +81,28 @@ def load_payload():
             if "cores" in d:
                 info["cores"] = d["cores"]
             devs[d["id"]] = info
-        hosts[h["id"]] = {"os": h.get("os", ""), "cpu": h.get("cpu", ""),
-                          "ram": h.get("ram_gib"), "swap": h.get("swap_gib"),
-                          "devices": devs}
+        hosts[h["id"]] = {
+            "os": h.get("os", ""),
+            "cpu": h.get("cpu", ""),
+            "ram": h.get("ram_gib"),
+            "swap": h.get("swap_gib"),
+            "devices": devs,
+        }
 
     # compact records (small keys keep the inlined payload lean)
     compact = [
         {
-            "h": r["host"], "d": r["device"], "t": r["tool"], "a": r["algo"],
-            "g": r["graph"], "st": r["status"], "ts": r["ts"],
-            "av": r.get("avg_ms"), "sd": r.get("sd_ms"),
-            "mn": r.get("min_ms"), "mx": r.get("max_ms"),
+            "h": r["host"],
+            "d": r["device"],
+            "t": r["tool"],
+            "a": r["algo"],
+            "g": r["graph"],
+            "st": r["status"],
+            "ts": r["ts"],
+            "av": r.get("avg_ms"),
+            "sd": r.get("sd_ms"),
+            "mn": r.get("min_ms"),
+            "mx": r.get("max_ms"),
         }
         for r in runs
     ]
@@ -977,8 +990,10 @@ def main():
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     OUT_FILE.write_text(html)
     n = len(payload["runs"])
-    print(f"wrote {OUT_FILE.relative_to(config.ROOT)} "
-          f"({OUT_FILE.stat().st_size / 1024:.0f} KiB, {n} records)")
+    print(
+        f"wrote {OUT_FILE.relative_to(config.ROOT)} "
+        f"({OUT_FILE.stat().st_size / 1024:.0f} KiB, {n} records)"
+    )
 
 
 if __name__ == "__main__":

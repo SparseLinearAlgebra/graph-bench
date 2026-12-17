@@ -1,8 +1,8 @@
 import abc
-import statistics
-import dataset
 import dataclasses
-import typing
+import statistics
+
+import dataset
 
 
 @dataclasses.dataclass
@@ -10,8 +10,9 @@ class ExecutionResult:
     """
     Result of the execution of the single algorithm benchmark run
     """
+
     warm_up: float
-    times: typing.List[float]
+    times: list[float]
 
     def avg(self):
         return statistics.mean(self.times)
@@ -34,9 +35,11 @@ class ExecutionResult:
     def brief_str(self) -> str:
         # safe_sd: __str__ must never raise (a display failure must not be
         # mistaken for a run failure by callers that print inside try blocks)
-        return f'warm_up={self.warm_up:.2f}ms, avg={self.avg():.2f}ms, ' \
-               f'sd={self.safe_sd():.2f}, median={self.median():.2f}ms, ' \
-               f'min={self.minimum()}ms, max={self.maximum()}ms'
+        return (
+            f"warm_up={self.warm_up:.2f}ms, avg={self.avg():.2f}ms, "
+            f"sd={self.safe_sd():.2f}, median={self.median():.2f}ms, "
+            f"min={self.minimum()}ms, max={self.maximum()}ms"
+        )
 
     def __str__(self) -> str:
         return self.brief_str()
@@ -72,7 +75,9 @@ class Driver:
         pass
 
     @abc.abstractmethod
-    def run_bfs(self, graph: dataset.Graph, source_vertex: int, num_iterations: int) -> ExecutionResult:
+    def run_bfs(
+        self, graph: dataset.Graph, source_vertex: int, num_iterations: int
+    ) -> ExecutionResult:
         """
         Run bfs algorithm benchmark.
         :param graph: Graph with its properties to run on
@@ -83,7 +88,9 @@ class Driver:
         pass
 
     @abc.abstractmethod
-    def run_sssp(self, graph: dataset.Graph, source_vertex: int, num_iterations: int) -> ExecutionResult:
+    def run_sssp(
+        self, graph: dataset.Graph, source_vertex: int, num_iterations: int
+    ) -> ExecutionResult:
         """
         Run sssp algorithm benchmark.
         :param graph: Graph with its properties to run on
@@ -123,14 +130,14 @@ class Driver:
         """
         self.params = params
 
-        if algo == 'bfs':
-            result = self.run_bfs(graph, int(params['source']), int(params['num_iterations']))
-        elif algo == 'sssp':
-            result = self.run_sssp(graph, int(params['source']), int(params['num_iterations']))
-        elif algo == 'pr':
-            result = self.run_pr(graph, int(params['num_iterations']))
-        elif algo == 'tc':
-            result = self.run_tc(graph, int(params['num_iterations']))
+        if algo == "bfs":
+            result = self.run_bfs(graph, int(params["source"]), int(params["num_iterations"]))
+        elif algo == "sssp":
+            result = self.run_sssp(graph, int(params["source"]), int(params["num_iterations"]))
+        elif algo == "pr":
+            result = self.run_pr(graph, int(params["num_iterations"]))
+        elif algo == "tc":
+            result = self.run_tc(graph, int(params["num_iterations"]))
         else:
             raise Exception(f"Unknown algorithm {algo}")
 

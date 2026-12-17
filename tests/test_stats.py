@@ -1,4 +1,5 @@
 """Characterization tests for stats (record building + jsonl roundtrip)."""
+
 import re
 import statistics
 
@@ -9,8 +10,13 @@ import stats
 def test_make_record_ok():
     result = driver.ExecutionResult(warm_up=100.5, times=[50.25, 51.75, 49.0])
     rec = stats.make_record(
-        host="h1", device="d1", tool="spla", tool_version="v1",
-        algo="bfs", graph="bcsstk08", result=result,
+        host="h1",
+        device="d1",
+        tool="spla",
+        tool_version="v1",
+        algo="bfs",
+        graph="bcsstk08",
+        result=result,
         params={"num_iterations": 10, "source": 0},
     )
     assert rec["host"] == "h1"
@@ -32,8 +38,14 @@ def test_make_record_ok():
 
 def test_make_record_error():
     rec = stats.make_record(
-        host="h1", device="d1", tool="spla", tool_version=None,
-        algo="bfs", graph="bcsstk08", status="error", error="boom",
+        host="h1",
+        device="d1",
+        tool="spla",
+        tool_version=None,
+        algo="bfs",
+        graph="bcsstk08",
+        status="error",
+        error="boom",
     )
     assert rec["status"] == "error"
     assert rec["error"] == "boom"
@@ -43,10 +55,12 @@ def test_make_record_error():
 
 def test_load_runs_append_run_roundtrip(tmp_path):
     path = tmp_path / "runs.jsonl"
-    rec1 = stats.make_record("h1", "d1", "spla", "v1", "bfs", "bcsstk08",
-                             result=driver.ExecutionResult(1.0, [2.0, 3.0]))
-    rec2 = stats.make_record("h1", "d1", "spla", "v1", "sssp", "bcsstk08",
-                             status="error", error="oom")
+    rec1 = stats.make_record(
+        "h1", "d1", "spla", "v1", "bfs", "bcsstk08", result=driver.ExecutionResult(1.0, [2.0, 3.0])
+    )
+    rec2 = stats.make_record(
+        "h1", "d1", "spla", "v1", "sssp", "bcsstk08", status="error", error="oom"
+    )
     stats.append_run(path, rec1)
     stats.append_run(path, rec2)
     assert stats.load_runs(path) == [rec1, rec2]
