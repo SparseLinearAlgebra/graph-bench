@@ -194,6 +194,7 @@ DEVICE_ALIAS = (
     ("v100", "v100"),
     ("iris", "irisxe"),
     ("6750 xt", "rx6750xt"),
+    ("gt 1030", "gt1030"),
     ("powervr", "powervr"),
 )
 POCL_CPU_ID = "pocl-cpu"
