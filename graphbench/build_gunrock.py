@@ -30,6 +30,10 @@ GUNROCK_TARGETS = ["bfs", "sssp", "pr", "tc"]
 GUNROCK_PATCH = config.ROOT / "patches" / "gunrock-v2.2.0-atomic-fix.patch"
 # Marker string that indicates the atomic fix is already present in math.hxx.
 _ATOMIC_FIX_MARKER = "defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__)"
+# Pins the rocm-libraries sparse-checkout to a ROCm-matching release (AMD).
+GUNROCK_ROCM_REF_PATCH = config.ROOT / "patches" / "gunrock-rocm-libraries-ref.patch"
+# Marker indicating the ref-pinning patch is already present in the CMake.
+_ROCM_REF_MARKER = 'REF "${ROCM_LIBRARIES_REF}"'
 
 
 def _run_cmd(cmd):
@@ -146,6 +150,43 @@ def apply_patches():
         print(result.stderr)
         return 1
     print("gunrock atomic fix applied")
+    return 0
+
+
+def _apply_rocm_ref_patch():
+    """Apply the rocm-libraries ref-pinning patch (idempotent, AMD backend).
+
+    Gunrock's FetchThrustCUB.cmake checks out the rocm-libraries monorepo at
+    'develop', which targets a newer ROCm and is incompatible with the runner's
+    ROCm (it uses __hip_assert / bfloat16 operators absent in older runtimes).
+    The patch pins the checkout to a release tag (rocm-7.2.4 by default,
+    overridable via -DROCM_LIBRARIES_REF) and drops the 'reuse existing clone'
+    guard so a stale 'develop' checkout in a persistent workspace is corrected.
+    """
+    cmake_file = GUNROCK_PATH / "cmake" / "FetchThrustCUB.cmake"
+    if not cmake_file.exists():
+        print(f"WARNING: {cmake_file} not found; skipping rocm ref patch")
+        return 0
+    if _ROCM_REF_MARKER in cmake_file.read_text():
+        print("rocm-libraries ref patch already applied; skipping")
+        return 0
+    if not GUNROCK_ROCM_REF_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_ROCM_REF_PATCH}")
+        return 1
+    print(f"Applying {GUNROCK_ROCM_REF_PATCH.name} to gunrock...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_ROCM_REF_PATCH)],
+        cwd=str(GUNROCK_PATH),
+        capture_output=True,
+        text=True,
+    )
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply rocm ref patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("rocm-libraries ref patch applied")
     return 0
 
 
@@ -340,6 +381,8 @@ def build(args):
         }
     )
     if apply_patches() != 0:
+        return 1
+    if args.backend == "amd" and _apply_rocm_ref_patch() != 0:
         return 1
     arch = resolve_arch(args.backend, args.arch)
     bdir = build_dir(args.backend)
