@@ -32,7 +32,7 @@ hardware needs **no code changes** — just new records.
 | `scripts/` | Shell ops scripts (e.g. `lagraph_verify.sh`). |
 | `results/hosts.json` | Host/device registry (committed). |
 | `results/runs.jsonl` | Canonical results records (committed). |
-| `results/runs_*_final.jsonl` | Per-host working files (**gitignored**). |
+| `results/runs_*.jsonl`, `results/smoke_*.jsonl` | Per-host working files written by `bench`/`run`/`smoke` (**gitignored**). |
 | `dataset/` | Graph matrices `.mtx` + converted `.conv` (**gitignored** except `instructions.txt`). |
 | `dataset.zip` | Canonical dataset archive, ~8.7 GB (**gitignored**). |
 | `dataset-mock/` | Regenerable synthetic smoke graphs (**gitignored**). |
@@ -42,18 +42,33 @@ hardware needs **no code changes** — just new records.
 | `docs/` | `figures/` — static publication figures (generated). |
 | `dashboard/` | Generated dashboard (**gitignored**). |
 | `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy dashboard to Pages on push-main. |
+| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke`). |
+| `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
 
 ## The pipeline (golden path)
 
 ```
-1. Build tools        python3 -m graphbench build spla
-                      python3 -m graphbench build gunrock --backend nvidia|amd
-                      python3 -m graphbench build lagraph
-2. Prepare data       python3 -m graphbench data extract     # from dataset.zip
+One command:       python3 -m graphbench run
+                   # build (spla/gunrock/lagraph, skipped when binaries exist)
+                   # -> host resolve (fingerprint; auto-registers new machines)
+                   # -> data (feasibility plan; Zenodo download; .conv convert;
+                   #    infeasible graphs recorded as status:"skipped")
+                   # -> bench (resumes results/runs_<host>.jsonl unless --rerun)
+
+Smoke test:       python3 -m graphbench smoke
+                   # tiny synth graphs on every available cell + capability
+                   # floor (metafiles/smoke_expectations.json); no downloads
+
+Step by step:
+1. Build tools        python3 -m graphbench build            # all buildable tools
+                      python3 -m graphbench build spla       # or one tool
+2. Prepare data       python3 -m graphbench data download <g>  # Zenodo, MD5-verified
+                      python3 -m graphbench data plan        # feasibility (RAM + disk)
                       python3 -m graphbench convert          # .mtx -> .conv (needs spla built)
-3. Register host      python3 -m graphbench collect --host=<slug> --merge
+3. Register host      python3 -m graphbench detect           # read-only survey
+                      python3 -m graphbench register         # fingerprint-driven merge
 4. Set display labels python3 -m graphbench label --host=<slug>
-5. Run benchmarks     python3 -m graphbench bench                    # appends to results/runs.jsonl
+5. Run benchmarks     python3 -m graphbench bench            # -> results/runs_<host>.jsonl
 6. Verify correctness python3 -m graphbench verify --host <slug> --device <dev> --tool <tool>
 7. Validate           python3 -m graphbench validate                 # MUST pass before committing
 8. Render             python3 -m graphbench render dashboard         # -> dashboard/index.html
@@ -143,10 +158,10 @@ One JSON object per line:
    **Never trust `clinfo` for spla** — use `python3 -m graphbench opencl
    --audit` and fix `hosts.json`. `benchmark.py` hard-exits on a verified
    mismatch.
-4. **Gunrock build-dir mismatch.** `build_gunrock.py` builds into
-   `deps/gunrock/build`, but `driver_gunrock.py`/`verify.py` look in
-   `deps/gunrock/build-<backend>/bin`. Reconcile (rename the dir) after
-   building.
+4. **Gunrock build dir is per-backend.** `build_gunrock.py` builds directly
+   into `deps/gunrock/build-<backend>` (matching where
+   `driver_gunrock.py`/`verify.py` look). A host with both `nvcc` and `hipcc`
+   builds BOTH backends (one dir each); `--backend` restricts to one.
 5. **LAGraph build dir + CMake cache.** The driver hardcodes
    `deps/lagraph/build_git/src/benchmark` (use `build_lagraph.py`'s default
    `--gb_build` to get `build_git`). The CMake cache encodes the source dir; if
@@ -174,16 +189,21 @@ One JSON object per line:
 
 | Command | Purpose | Key options |
 |---|---|---|
-| `graphbench collect` | Survey host → `hosts.json` | `--host <slug>`, `--merge`, `--tool-version TOOL=VER` |
+| `graphbench run` | One-command pipeline: build → register → data → bench | `--graph`, `--algo`, `--tool`, `--device`, `--num-iterations`, `--source`, `--timeout`, `--out`, `--rerun`, `--skip-build`, `--j`, `--backend`, `--arch` |
+| `graphbench smoke` | Smoke bench: tiny graphs on every available cell + capability floor | `--expectations`, `--host`, `--num-iterations`, `--source`, `--timeout`, `--verify-timeout` |
+| `graphbench detect` | Read-only hardware survey; suggests a host id | (none) |
+| `graphbench register` | Register this machine (fingerprint-driven) | `--host <slug>` (new machines), `--yes`, `--tool-version TOOL=VER` |
+| `graphbench collect` | Survey host → `hosts.json` (legacy manual path) | `--host <slug>`, `--merge`, `--tool-version TOOL=VER` |
 | `graphbench label` | Set display `label`s | `--host <id>` / `--all`, `--label ID=TEXT`, `--force`, `--yes` |
-| `graphbench bench` | Run benchmarks → `runs.jsonl` | `--host`, `--device`, `--algo`, `--tool`, `--graph`, `--num-iterations` (≥ 3 for spla), `--source`, `--out`, `--timeout` (seconds, default 3600, 0 = off) |
+| `graphbench bench` | Run benchmarks → `results/runs_<host>.jsonl` | `--host`, `--device`, `--algo`, `--tool`, `--graph`, `--num-iterations` (≥ 3 for spla), `--source`, `--out`, `--timeout` (seconds, default 3600, 0 = off), `--resume`, `--rerun` |
 | `graphbench verify` | Correctness self-checks | `--host`, `--device`, `--tool`, `--algo`, `--graph`, `--niters` (default 1), `--timeout` (seconds, default 600, 0 = off) |
 | `graphbench validate` | Schema/consistency check | `--hosts`, `--runs` |
 | `graphbench render dashboard` | → `dashboard/index.html` | (none) |
 | `graphbench render figures` | → `docs/figures/` | `--outdir`, `--host` (default `ryzen-v100`), `--formats png,pdf` |
-| `graphbench data` | Materialize dataset from `dataset.zip` | `extract` / `convert` / `clean` / `status` |
+| `graphbench data` | Materialize dataset (Zenodo per-graph / `dataset.zip`) | `download <g>` / `plan` / `extract` / `convert` / `clean` / `status` |
 | `graphbench convert` | `.mtx` → `.conv` (via spla) | `--statsonly` |
-| `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build the tools | see each `-h` |
+| `graphbench build` | Build every tool this host can build | `--tool`, `--j`, `--backend`, `--arch` |
+| `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build one tool | see each `-h` |
 | `graphbench opencl` | Audit the OpenCL mapping | `--audit`, `--host` |
 | `graphbench merge` | Merge a per-host working file → canonical `runs.jsonl` + `hosts.json` | `[working-file]`, `--rename OLD=NEW`, `--yes`, `--render` |
 

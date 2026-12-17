@@ -4,6 +4,38 @@
 
 Benchmarks suite for performance study of various graph analysis frameworks for CPU/GPU computations.
 
+## Quickstart
+
+One command builds the tools, registers this machine (identified by its
+hardware fingerprint), fetches the data this host can afford, and runs the
+benchmarks:
+
+```shell
+git clone https://github.com/EgorOrachyov/graph-bench.git
+cd graph-bench
+git submodule update --init --recursive
+python3 -m graphbench run
+```
+
+`run` is resumable: results land in the per-host working file
+`results/runs_<host>.jsonl`, and re-running skips cells that already have an
+`ok` record. Graphs that do not fit in this host's RAM/disk are recorded as
+`status:"skipped"` (with the reason) instead of failing the run. A brand-new
+machine is auto-registered under a derived hardware slug
+(e.g. `i7-4790-gt1030-rx6750xt`). Selection flags: `--graph`, `--algo`,
+`--tool`, `--device`, `--skip-build`, `--rerun` (see `python3 -m graphbench
+run -h`).
+
+For a fast pipeline regression test on this machine — tiny synthetic graphs,
+no downloads, plus an expected-capability floor:
+
+```shell
+python3 -m graphbench smoke
+```
+
+The step-by-step workflow (and what each stage does) is in
+[Instructions](#instructions).
+
 ## Tools description
 
 | Name       | Brief                                                              | Platform | Technology |                                        Source Page |
@@ -65,6 +97,16 @@ git submodule update --init --recursive
 
 ### 2. How to build tools
 
+Build every tool this host can build in one go (spla and lagraph always;
+gunrock for each detected backend — `nvcc` → nvidia, `hipcc` → amd, and both
+when both toolkits are present):
+
+```shell
+python3 -m graphbench build
+```
+
+Or build a single tool:
+
 #### 2.1 Spla
 
 Build bundled Spla library.
@@ -92,9 +134,19 @@ python3 -m graphbench build lagraph
 
 ### 3. How to download data
 
-Download all graphs one by one archives and extract into [dataset](./dataset) folder.
-Alternatively, download all graphs within single archive
-from [Google Drive](https://drive.google.com/file/d/14RHaC_Ze_qoeb2GuhXOkirVaTvkRlv35/view?usp=share_link).
+Graphs are fetched **per graph** from
+[Zenodo](https://doi.org/10.5281/zenodo.25309425) with MD5 verification
+(cached in `dataset/cache/`, decompressed into [dataset](./dataset)):
+
+```shell
+python3 -m graphbench data download <graph-id>   # one graph
+python3 -m graphbench data plan                  # feasibility plan (RAM + disk)
+```
+
+`graphbench run` does this automatically for whatever it needs. The legacy
+single-archive path still works: download
+[dataset.zip](https://drive.google.com/file/d/14RHaC_Ze_qoeb2GuhXOkirVaTvkRlv35/view?usp=share_link)
+into the repo root, then `python3 -m graphbench data extract`.
 
 ### 4. How to prepare data
 
@@ -126,11 +178,24 @@ the device `id`, so labels are display-only and never affect the results.
 
 #### 5.1 Register your host
 
-On the machine you want to benchmark, run the host survey. It detects the OS,
-CPU, OpenCL platforms/devices and tool versions. OpenCL indices are taken from
-the spla binary's own ICD loader (authoritative — `clinfo`'s alphabetical
-ordering is not what applications see); audit them with
-`python3 -m graphbench opencl --audit`:
+Host registration is **fingerprint-driven**: the machine is identified by its
+CPU model + GPU device names, so the same machine resolves to the same
+registry entry on every run (no hostname guessing). On the machine you want
+to benchmark:
+
+```shell
+python3 -m graphbench detect      # read-only survey; prints the suggested host id
+python3 -m graphbench register    # merge this machine into results/hosts.json
+```
+
+`graphbench run`, `bench` and `smoke` do this automatically — a brand-new
+machine is auto-registered under its derived hardware slug. The legacy
+`graphbench collect --host=<slug> --merge` still works for manual control.
+
+The survey detects the OS, CPU, OpenCL platforms/devices and tool versions.
+OpenCL indices are taken from the spla binary's own ICD loader (authoritative
+— `clinfo`'s alphabetical ordering is not what applications see); audit them
+with `python3 -m graphbench opencl --audit`:
 
 ```shell
 python3 -m graphbench collect             # print the detected host entry
@@ -189,7 +254,12 @@ Run particular graphs. Small synthetic mock graphs (`synth1k`, `synth10k`,
 python3 -m graphbench bench --graph=synth1k,synth10k,synth100k
 ```
 
-Results are appended to `results/runs.jsonl` (override the target with `--out`).
+The host is resolved by fingerprint (override with `--host`); results are
+appended to the per-host working file `results/runs_<host>.jsonl` (override
+the target with `--out`). Re-running with `--resume` skips cells that already
+have an `ok` record; `--rerun` forces them. The canonical
+`results/runs.jsonl` is produced by merging the per-host files
+(`python3 -m graphbench merge`).
 Validate the results before committing:
 
 ```shell
@@ -227,12 +297,12 @@ pure-Python reference (`graphbench reference`).
 
 To add results from your own hardware:
 
-1. Build the tools on your machine (steps 2.1–2.3).
-2. Register the host: `python3 -m graphbench collect --merge`.
+1. Clone the repo and init the submodules (step 1).
+2. Run the pipeline: `python3 -m graphbench run` — it builds the tools,
+   registers the host (fingerprint-driven), downloads the data this host can
+   afford, and benches; re-running resumes where it left off.
 3. Set device labels: `python3 -m graphbench label --host=<id>`.
-4. Run the benchmarks: `python3 -m graphbench bench` (point `--out` at a
-   per-host working file, e.g. `results/runs_<host>.jsonl`).
-5. Merge the working file into the canonical results:
+4. Merge the working file into the canonical results:
    `python3 -m graphbench merge results/runs_<host>.jsonl` (or just
    `graphbench merge` to pick up `results/runs_<hostname>.jsonl`). If the host
    id in the working file is not registered yet, you are prompted for a
@@ -302,6 +372,13 @@ uv run mypy graphbench # type check
 
 Rendering the static figures needs the optional `figures` extra
 (matplotlib + numpy): `uv sync --extra figures`.
+
+A self-hosted smoke CI (`.github/workflows/smoke.yml`) runs on every push to
+`main` on the benchmark runner: it builds all tools (plus a LAGraph
+verify-capable rebuild), then runs `graphbench smoke` — tiny synthetic graphs
+on every available cell, checked against the expected-capability floor in
+[`metafiles/smoke_expectations.json`](./metafiles/smoke_expectations.json).
+Runner hardware changes are a data change in that file, not a code change.
 
 ## License
 
