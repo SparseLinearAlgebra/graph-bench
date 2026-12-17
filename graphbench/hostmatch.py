@@ -19,9 +19,10 @@ Matching rules:
     ``i5-1340p``, ``ryzen-7-pro-5755g``, ...). Clock speeds and trademark
     markers are ignored.
   * GPUs: the detected GPU name set must be in bijection with the host's
-    GPU device names (fuzzy name match, same tolerance as collect's
-    device-name matching). A strict subset or superset is a different
-    machine and does NOT match.
+    GPU device names (identity-grade match: fuzzy name match PLUS agreeing
+    numeric model tokens, so different models sharing brand tokens do not
+    match). A strict subset or superset is a different machine and does
+    NOT match.
 """
 
 import re
@@ -31,6 +32,15 @@ from . import collect
 
 class HostResolutionError(Exception):
     """Raised when the live machine cannot be resolved to exactly one host."""
+
+
+class AmbiguousHostError(HostResolutionError):
+    """The fingerprint matches MULTIPLE registry hosts.
+
+    Distinct from the zero-match case: callers auto-register a brand-new
+    machine on zero matches, but must hard-stop on ambiguity (auto-registering
+    would silently add a third duplicate entry).
+    """
 
 
 def _cpu_model_key(cpu: str) -> str:
@@ -58,9 +68,32 @@ def cpu_matches(a: str, b: str) -> bool:
     return _cpu_model_key(a) == _cpu_model_key(b)
 
 
+def _numeric_tokens(name: str) -> set:
+    """Numeric model tokens in a GPU name ('RX 6750 XT' -> {'6750'})."""
+    return set(re.findall(r"\d+", name.lower()))
+
+
+def _identity_match(a: str, b: str) -> bool:
+    """Identity-grade GPU name match for fingerprint RESOLUTION.
+
+    Stricter than collect._names_match (which is correctly tolerant for
+    device-name MERGING in the registry, a different job): in addition to
+    the fuzzy name match, the numeric model tokens must agree, so different
+    models sharing brand tokens do not match ('RX 6750 XT' != 'RX 580',
+    'GT 1030' != 'GTX 1050'). Names without numeric tokens on either side
+    fall back to the fuzzy match alone.
+    """
+    if not collect._names_match(a, b):
+        return False
+    ta, tb = _numeric_tokens(a), _numeric_tokens(b)
+    if ta and tb:
+        return bool(ta & tb)
+    return True
+
+
 def _perfect_match(detected, host_names) -> bool:
     """Bijection check: every detected name matches exactly one host name
-    (and vice versa), via collect._names_match. Backtracking (sets are tiny)."""
+    (and vice versa), via _identity_match. Backtracking (sets are tiny)."""
     if len(detected) != len(host_names):
         return False
     n = len(host_names)
@@ -71,7 +104,7 @@ def _perfect_match(detected, host_names) -> bool:
         for j in range(n):
             if j in used:
                 continue
-            if collect._names_match(detected[i], host_names[j]):
+            if _identity_match(detected[i], host_names[j]):
                 if dfs(i + 1, used | {j}):
                     return True
         return False
@@ -138,7 +171,7 @@ def resolve_host(hosts, explicit=None, cpu=None, gpu_names=None):
             f"(available: {available}).\n"
             "Register it first: python3 -m graphbench register"
         )
-    raise HostResolutionError(
+    raise AmbiguousHostError(
         "this machine's fingerprint matches multiple hosts: "
         f"{[h.get('id') for h in matches]}. Pass --host=<id> to disambiguate."
     )
