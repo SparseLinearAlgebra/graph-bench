@@ -2,17 +2,13 @@
 
 import json
 
-import pytest
-
 from graphbench import collect, detect
 
 
 def test_detect_ram_gib_parses_meminfo(tmp_path):
     meminfo = tmp_path / "meminfo"
     meminfo.write_text(
-        "MemTotal:       32234328 kB\n"
-        "MemFree:         1234567 kB\n"
-        "MemAvailable:    20000000 kB\n"
+        "MemTotal:       32234328 kB\nMemFree:         1234567 kB\nMemAvailable:    20000000 kB\n"
     )
     assert collect.detect_ram_gib(str(meminfo)) == 31  # 32234328 kB ~= 30.75 GiB
 
@@ -68,8 +64,18 @@ def test_detect_main_reports_registry_match(tmp_path, capsys, monkeypatch):
                         "id": "i7-rx6750xt",
                         "cpu": "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz",
                         "devices": [
-                            {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
-                            {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "AMD Radeon RX 6750 XT (gfx1031)"},
+                            {
+                                "id": "host-cpu",
+                                "vendor": "unknown",
+                                "type": "cpu",
+                                "name": "Host CPU (native)",
+                            },
+                            {
+                                "id": "rx6750xt",
+                                "vendor": "amd",
+                                "type": "gpu",
+                                "name": "AMD Radeon RX 6750 XT (gfx1031)",
+                            },
                         ],
                     }
                 ]

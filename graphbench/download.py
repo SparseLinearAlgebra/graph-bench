@@ -133,26 +133,29 @@ def est_peak_ram_gb(entry: dict) -> float:
     return est_decompressed_bytes(entry["size"]) / 1e9 * RAM_FACTOR
 
 
-def plan(manifest: dict | None = None, free_ram_gb=None, free_disk_gb=None) -> list:
+def plan(
+    manifest: dict | None = None, ram_gb: float | None = None, disk_gb: float | None = None
+) -> list:
     """Feasibility per manifest graph: [{'id', 'feasible', 'reasons'}].
 
     A graph is feasible when its estimated peak RAM fits in the free RAM and
-    its cache + decompressed size fit on the free disk.
+    its cache + decompressed size fit on the free disk. ``ram_gb``/``disk_gb``
+    default to probing this host (MemAvailable, shutil.disk_usage).
     """
     manifest = manifest or load_manifest()
-    if free_ram_gb is None:
-        free_ram_gb = free_ram_gb()
-    if free_disk_gb is None:
-        free_disk_gb = free_disk_gb()
+    if ram_gb is None:
+        ram_gb = free_ram_gb()
+    if disk_gb is None:
+        disk_gb = free_disk_gb()
     out = []
     for gid, entry in manifest["graphs"].items():
         reasons = []
         ram = est_peak_ram_gb(entry)
-        if ram > free_ram_gb:
-            reasons.append(f"needs ~{ram:.1f} GB RAM, {free_ram_gb:.1f} GB available")
+        if ram > ram_gb:
+            reasons.append(f"needs ~{ram:.1f} GB RAM, {ram_gb:.1f} GB available")
         disk_need = (entry["size"] + est_decompressed_bytes(entry["size"])) / 1e9
-        if disk_need > free_disk_gb:
-            reasons.append(f"needs ~{disk_need:.1f} GB disk, {free_disk_gb:.1f} GB free")
+        if disk_need > disk_gb:
+            reasons.append(f"needs ~{disk_need:.1f} GB disk, {disk_gb:.1f} GB free")
         out.append({"id": gid, "feasible": not reasons, "reasons": reasons})
     return out
 
