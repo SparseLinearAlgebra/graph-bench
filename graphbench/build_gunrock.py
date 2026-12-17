@@ -35,11 +35,19 @@ def detect_cuda_arch():
     out = _run_cmd(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"])
     if not out:
         return None
-    caps = [line.strip() for line in out.splitlines() if line.strip()]
+    caps = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            cap = tuple(int(x) for x in line.split("."))
+        except ValueError:
+            continue  # malformed line (e.g. "N/A"): skip, don't crash the max()
+        caps.append((cap, line))
     if not caps:
         return None
-    best = max(caps, key=lambda c: tuple(int(x) for x in c.split(".")))
-    return "".join(best.split("."))
+    return "".join(max(caps, key=lambda c: c[0])[1].split("."))
 
 
 def detect_hip_arch():

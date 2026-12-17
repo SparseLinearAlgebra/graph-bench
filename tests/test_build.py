@@ -53,6 +53,15 @@ def test_detect_cuda_arch_unavailable(monkeypatch):
     assert build_gunrock.detect_cuda_arch() is None
 
 
+def test_detect_cuda_arch_ignores_malformed_lines(monkeypatch):
+    # nvidia-smi can emit non-numeric lines (e.g. "N/A"); they must be
+    # skipped, not crash the max() with a ValueError.
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: "6.1\nN/A\n")
+    assert build_gunrock.detect_cuda_arch() == "61"
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: "N/A\n")
+    assert build_gunrock.detect_cuda_arch() is None
+
+
 def test_detect_hip_arch(monkeypatch):
     rocminfo = (
         "ROCm software version = 6.2.0\n"
