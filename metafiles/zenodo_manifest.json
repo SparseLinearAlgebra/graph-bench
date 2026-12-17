@@ -1,0 +1,133 @@
+{
+  "record": "25309425",
+  "doi": "10.5281/zenodo.25309425",
+  "description": "Per-graph Matrix Market sources for the graph-bench dataset. Each file is a gzip-compressed .mtx; fetch on demand, verify md5, decompress to dataset/<graph>.mtx.",
+  "graphs": {
+    "bcsstk08": {
+      "file": "bcsstk08.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/bcsstk08.mtx.gz",
+      "md5": "ed2f9d82e35c20510fc314316d7bef7f",
+      "size": 41978,
+      "peak_ram_gb": null
+    },
+    "1138_bus": {
+      "file": "1138_bus.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/1138_bus.mtx.gz",
+      "md5": "e03bfafad4c6b35b4935d079bf803773",
+      "size": 19675,
+      "peak_ram_gb": null
+    },
+    "bcsstk33": {
+      "file": "bcsstk33.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/bcsstk33.mtx.gz",
+      "md5": "7c7d1b9d44e2cd9efd2be3e7badc2efe",
+      "size": 637261,
+      "peak_ram_gb": null
+    },
+    "coAuthorsCiteseer": {
+      "file": "coAuthorsCiteseer.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/coAuthorsCiteseer.mtx.gz",
+      "md5": "37ee7a3908b7e8fdc25551a8aa102e71",
+      "size": 2436509,
+      "peak_ram_gb": null
+    },
+    "mycielskian19": {
+      "file": "mycielskian19.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/mycielskian19.mtx.gz",
+      "md5": "6b59c82fab8dea8625ba913a31e81a65",
+      "size": 1081025731,
+      "peak_ram_gb": 21.6
+    },
+    "coPapersDBLP": {
+      "file": "coPapersDBLP.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/coPapersDBLP.mtx.gz",
+      "md5": "1cb50441b1384e603b035a3615aa4f7c",
+      "size": 36500576,
+      "peak_ram_gb": null
+    },
+    "amazon-2008": {
+      "file": "amazon-2008.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/amazon-2008.mtx.gz",
+      "md5": "1d522e0576bad656987ddad4658bc445",
+      "size": 14514977,
+      "peak_ram_gb": null
+    },
+    "hollywood-2009": {
+      "file": "hollywood-2009.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/hollywood-2009.mtx.gz",
+      "md5": "92871b6a647eb09245273bfe570a6761",
+      "size": 152165168,
+      "peak_ram_gb": null
+    },
+    "belgium_osm": {
+      "file": "belgium_osm.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/belgium_osm.mtx.gz",
+      "md5": "ac1a310f22435899256c74e45cba5576",
+      "size": 7268823,
+      "peak_ram_gb": null
+    },
+    "roadNet-CA": {
+      "file": "roadNet-CA.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/roadNet-CA.mtx.gz",
+      "md5": "8df0ca1473e60bb5f557a3e96c440c15",
+      "size": 10372490,
+      "peak_ram_gb": null
+    },
+    "com-Orkut": {
+      "file": "com-Orkut.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/com-Orkut.mtx.gz",
+      "md5": "b6c320db55b24108dd7d1dc87177c0a1",
+      "size": 449796081,
+      "peak_ram_gb": null
+    },
+    "cit-Patents": {
+      "file": "cit-Patents.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/cit-Patents.mtx.gz",
+      "md5": "82794b2f3f290ebdb732f0fb21092925",
+      "size": 84093828,
+      "peak_ram_gb": null
+    },
+    "rgg_n_2_22_s0": {
+      "file": "rgg_n_2_22_s0.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/rgg_n_2_22_s0.mtx.gz",
+      "md5": "5e523385edae687c87ce277ef7fae1b2",
+      "size": 104661307,
+      "peak_ram_gb": null
+    },
+    "soc-LiveJournal": {
+      "file": "soc-LiveJournal.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/soc-LiveJournal.mtx.gz",
+      "md5": "4283864cda069ab97a64725cb9a8b9f5",
+      "size": 255807047,
+      "peak_ram_gb": null
+    },
+    "indochina-2004": {
+      "file": "indochina-2004.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/indochina-2004.mtx.gz",
+      "md5": "da67a2e1b5c9e5c23cd0d495e255e41c",
+      "size": 450626304,
+      "peak_ram_gb": null
+    },
+    "rgg_n_2_23_s0": {
+      "file": "rgg_n_2_23_s0.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/rgg_n_2_23_s0.mtx.gz",
+      "md5": "7ad59c08ef7512f656a84b5abe639c08",
+      "size": 225435405,
+      "peak_ram_gb": null
+    },
+    "road_central": {
+      "file": "road_central.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/road_central.mtx.gz",
+      "md5": "9e7a1572f65b8e8c657f47cacba0b890",
+      "size": 82703392,
+      "peak_ram_gb": null
+    },
+    "twitter7": {
+      "file": "twitter7.mtx.gz",
+      "url": "https://zenodo.org/records/25309425/files/twitter7.mtx.gz",
+      "md5": "a5a19b53a71d0199a7440bc4bfff2c5d",
+      "size": 6482650523,
+      "peak_ram_gb": 47.0
+    }
+  }
+}
