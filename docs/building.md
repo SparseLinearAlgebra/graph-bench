@@ -19,10 +19,13 @@ nothing fails.
 
 ## Preflight checks
 
-Before building, `graphbench` checks that every required executable is on
-PATH and exits with one clear, actionable error listing **all** missing
-tools and why each is needed — instead of a cryptic subprocess failure
-mid-build. `run` only preflights for the tools it actually still has to
+Before building, `graphbench` checks the executables each build needs
+(spla: `cmake` + `ninja`; gunrock: `cmake` + `patch` + `nvcc` or `hipcc`)
+and exits with one clear, actionable error listing **all** missing tools
+and why each is needed — instead of a cryptic subprocess failure
+mid-build. The LAGraph build has no preflight: it needs `cmake` and a C
+compiler, but a missing compiler surfaces later as a GraphBLAS build
+failure. `run` only preflights for the tools it actually still has to
 build (a tool whose binaries already exist is skipped, along with its
 requirements).
 
