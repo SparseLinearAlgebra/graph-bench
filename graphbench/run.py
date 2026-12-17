@@ -170,19 +170,24 @@ def resolve_or_register(args):
 def select_graphs(graph_arg, algo_arg):
     """Flat, deduped, order-preserving list of selected Graph objects.
 
-    ``graph_arg=None`` selects the per-algo default lists (union when
-    ``algo_arg == "all"``); otherwise the comma-separated ids are looked up.
+    ``graph_arg=None`` selects the per-algo default lists, unioned over the
+    comma-separated ``algo_arg`` subset (all algos when ``"all"``); otherwise
+    the comma-separated graph ids are looked up.
     """
     if graph_arg is None:
-        if algo_arg == "all":
-            seen, out = set(), []
-            for algo in dataset.ALGORITHMS:
-                for g in dataset.GRAPHS[algo]:
-                    if g.id not in seen:
-                        seen.add(g.id)
-                        out.append(g)
-            return out
-        return list(dataset.GRAPHS[algo_arg])
+        algos = (
+            dataset.ALGORITHMS if algo_arg == "all" else [a.strip() for a in algo_arg.split(",")]
+        )
+        unknown = set(algos) - set(dataset.GRAPHS)
+        if unknown:
+            sys.exit(f"Unknown algorithm(s): {sorted(unknown)}")
+        seen, out = set(), []
+        for algo in algos:
+            for g in dataset.GRAPHS[algo]:
+                if g.id not in seen:
+                    seen.add(g.id)
+                    out.append(g)
+        return out
     ids = [g.strip() for g in graph_arg.split(",")]
     unknown = set(ids) - set(dataset.GRAPHS_DATA.keys())
     if unknown:
@@ -269,7 +274,11 @@ def main(argv=None):
     ap.add_argument(
         "--device", default="all", help="Device id(s) from hosts.json, comma separated, or 'all'"
     )
-    ap.add_argument("--algo", default="all", help="Algorithm to test [all, bfs, sssp, pr, tc]")
+    ap.add_argument(
+        "--algo",
+        default="all",
+        help="Algorithm(s) to test, comma separated [all, bfs, sssp, pr, tc]",
+    )
     ap.add_argument("--tool", default="all", help="Tool to test [all, gunrock, lagraph, spla]")
     ap.add_argument(
         "--graph", help="Comma separated graph ids to run (default: all graphs of each algo)"
