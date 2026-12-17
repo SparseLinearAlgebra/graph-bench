@@ -1,8 +1,13 @@
 """Unit tests for hostmatch (live fingerprint matching + host slug derivation)."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from graphbench import hostmatch
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Registry-shaped host entries (subset of the real hosts.json fields).
 HOST_I7_RX = {
@@ -27,6 +32,14 @@ HOST_RYZEN_V100 = {
         {"id": "vega8", "vendor": "amd", "type": "gpu", "name": "AMD Radeon gfx90c (iGPU)"},
         {"id": "v100", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA Tesla V100-SXM2-32GB"},
         {"id": "pocl-cpu", "vendor": "amd", "type": "cpu", "name": "PoCL (host CPU)"},
+    ],
+}
+HOST_RX580 = {
+    "id": "i7-rx580",
+    "cpu": "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz",
+    "devices": [
+        {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+        {"id": "rx580", "vendor": "amd", "type": "gpu", "name": "AMD Radeon RX 580"},
     ],
 }
 HOST_CPU_ONLY = {
@@ -108,6 +121,26 @@ def test_gpu_set_cpu_only_host():
     assert not hostmatch.gpu_set_matches([RX6750XT], HOST_CPU_ONLY["devices"])
 
 
+def test_identity_match_rejects_different_models():
+    # Brand tokens dominate the fuzzy match; the numeric model tokens must
+    # still agree, or a live i7+RX6750XT machine would resolve to a registry
+    # host that is i7+RX580 (results silently attributed to the wrong box).
+    assert not hostmatch._identity_match("AMD Radeon RX 6750 XT", "AMD Radeon RX 580")
+    assert not hostmatch._identity_match("NVIDIA GeForce GT 1030", "NVIDIA GeForce GTX 1050")
+
+
+def test_identity_match_accepts_same_model_variants():
+    assert hostmatch._identity_match("AMD Radeon RX 6750 XT", "AMD Radeon RX 6750 XT (gfx1031)")
+    assert hostmatch._identity_match("NVIDIA Tesla V100", "NVIDIA Tesla V100-SXM2-32GB")
+    # No numeric tokens on either side: the fuzzy match alone decides.
+    assert hostmatch._identity_match("PowerVR B-Series BXE-2-32", "PowerVR BXE-2-32")
+
+
+def test_gpu_set_mismatch_different_gpu_model():
+    # Same card family, different model: NOT the same machine.
+    assert not hostmatch.gpu_set_matches(["AMD Radeon RX 6750 XT"], HOST_RX580["devices"])
+
+
 def test_match_hosts_unique():
     hosts = [HOST_I7_RX, HOST_RYZEN_V100, HOST_CPU_ONLY]
     matches = hostmatch.match_hosts(hosts, I7_4790, [RX6750XT])
@@ -119,6 +152,18 @@ def test_match_hosts_none():
     # Same CPU family, different GPU set -> no match.
     matches = hostmatch.match_hosts(hosts, I7_4790, ["NVIDIA GeForce GT 1030", RX6750XT])
     assert matches == []
+
+
+def test_match_hosts_same_cpu_different_gpu_model_no_match():
+    # Same CPU, different GPU model: must NOT resolve (wrong machine).
+    assert hostmatch.match_hosts([HOST_RX580], I7_4790, [RX6750XT]) == []
+    assert hostmatch.match_hosts([HOST_I7_RX], I7_4790, ["AMD Radeon RX 580"]) == []
+
+
+def test_match_hosts_same_cpu_same_gpu_model_matches():
+    assert [h["id"] for h in hostmatch.match_hosts([HOST_I7_RX], I7_4790, [RX6750XT])] == [
+        "i7-rx6750xt"
+    ]
 
 
 def test_match_hosts_ambiguous():
@@ -167,6 +212,20 @@ def test_resolve_host_fingerprint_ambiguous():
     assert "i7-rx6750xt" in msg and "i7-rx6750xt-b" in msg
 
 
+def test_resolve_host_ambiguous_is_distinct_error_type():
+    # Multiple matches must be distinguishable from zero matches: callers
+    # (run/smoke) auto-register on zero matches but must hard-stop on
+    # ambiguity (auto-registering would add a third duplicate entry).
+    twin = dict(HOST_I7_RX, id="i7-rx6750xt-b")
+    hosts = [HOST_I7_RX, twin]
+    with pytest.raises(hostmatch.AmbiguousHostError):
+        hostmatch.resolve_host(hosts, cpu=I7_4790, gpu_names=[RX6750XT])
+    # Zero matches is NOT ambiguous.
+    with pytest.raises(hostmatch.HostResolutionError) as exc:
+        hostmatch.resolve_host(hosts, cpu="ARM Cortex-A78", gpu_names=[])
+    assert not isinstance(exc.value, hostmatch.AmbiguousHostError)
+
+
 def test_derive_host_slug_cpu_plus_gpus_sorted():
     assert hostmatch.derive_host_slug(I7_4790, ["rx6750xt", "gt1030"]) == "i7-4790-gt1030-rx6750xt"
 
@@ -178,3 +237,30 @@ def test_derive_host_slug_single_gpu():
 def test_derive_host_slug_no_gpus():
     assert hostmatch.derive_host_slug(I7_4790, []) == "i7-4790"
     assert hostmatch.derive_host_slug("Spacemit(R) X60", []) == "spacemit-x60"
+
+
+# --- committed registry: the self-hosted smoke runner -------------------------
+
+
+def test_committed_registry_has_smoke_runner_entry():
+    # The smoke runner has a curated entry: the smoke CI must resolve to it
+    # (idempotent path), not auto-register a throwaway host on every run.
+    doc = json.loads((REPO_ROOT / "results" / "hosts.json").read_text())
+    runner = next((h for h in doc["hosts"] if h["id"] == "i7-4790-gt1030-rx6750xt"), None)
+    assert runner is not None
+    # The floor cells (metafiles/smoke_expectations.json) key off these ids.
+    dev_ids = {d["id"] for d in runner["devices"]}
+    assert {"gt1030", "rx6750xt", "pocl-cpu", "host-cpu"} <= dev_ids
+
+
+def test_runner_fingerprint_resolves_uniquely_against_committed_registry():
+    # The runner's live fingerprint (i7-4790 + GT 1030 + RX 6750 XT) must
+    # match EXACTLY the runner entry - not i7-rx6750xt (one GPU fewer), not
+    # any other host.
+    doc = json.loads((REPO_ROOT / "results" / "hosts.json").read_text())
+    matches = hostmatch.match_hosts(
+        doc["hosts"],
+        "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz",
+        ["NVIDIA GeForce GT 1030", "AMD Radeon RX 6750 XT"],
+    )
+    assert [h["id"] for h in matches] == ["i7-4790-gt1030-rx6750xt"]
