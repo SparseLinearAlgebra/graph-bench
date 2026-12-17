@@ -10,6 +10,7 @@ Covers:
 """
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -560,6 +561,21 @@ def test_bad_json_incoming_refused(results, monkeypatch):
     assert (results / "runs.jsonl").read_text() == runs_before
 
 
+def test_null_host_incoming_refused(results, monkeypatch, capsys):
+    # A null/empty host must be rejected by the working-file check with a
+    # clear error, not slip through to a confusing "host 'None'" prompt.
+    wf = results / "runs_nullhost.jsonl"
+    rec = _rec("2026-01-02T00:00:00Z", "host-a", "v100")
+    rec["host"] = None
+    _write_jsonl(wf, [rec])
+    runs_before = (results / "runs.jsonl").read_text()
+    with pytest.raises(SystemExit) as exc:
+        merge.main(_args(results, str(wf)))
+    assert exc.value.code != 0
+    assert "INVALID working file" in capsys.readouterr().err
+    assert (results / "runs.jsonl").read_text() == runs_before
+
+
 def test_multi_host_working_file_refused(results, monkeypatch):
     _stub_detection(
         monkeypatch, [_dev("v100", name="NVIDIA Tesla V100", opencl={"platform": 0, "device": 0})]
@@ -592,6 +608,19 @@ def test_validation_failure_canonical_untouched(results, monkeypatch):
     assert exc.value.code != 0
     assert (results / "runs.jsonl").read_text() == runs_before
     assert (results / "hosts.json").read_text() == hosts_before
+
+
+def test_write_atomic_removes_temp_on_failure(tmp_path, monkeypatch):
+    target = tmp_path / "out.jsonl"
+
+    def _boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError):
+        merge.write_atomic(target, "data")
+    assert not target.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
 
 
 # ---------------------------------------------------------------------------
