@@ -190,6 +190,37 @@ def _apply_rocm_ref_patch():
     return 0
 
 
+def _purge_stale_build_dir(bdir, backend):
+    """Wipe a build dir whose cached compiler no longer exists.
+
+    The self-hosted runner's workspace persists between runs. When the
+    toolchain changes (e.g. a ROCm upgrade removes /opt/rocm-6.4.2), a stale
+    CMakeCache.txt still points CMake at the old compiler and the configure
+    aborts with 'CMAKE_HIP_COMPILER ... is not a full path to an existing
+    compiler tool'. Detect that and wipe the build dir so CMake reconfigures
+    against the current toolchain. No-op when the build dir is absent or its
+    cached compiler still exists.
+    """
+    cache = bdir / "CMakeCache.txt"
+    if not cache.is_file():
+        return
+    key = "CMAKE_HIP_COMPILER" if backend == "amd" else "CMAKE_CUDA_COMPILER"
+    try:
+        text = cache.read_text(errors="replace")
+    except OSError:
+        return
+    m = re.search(rf"^{re.escape(key)}:FILEPATH=(.+)$", text, re.MULTILINE)
+    if not m:
+        return
+    compiler = m.group(1).strip()
+    if compiler and not os.path.exists(compiler):
+        print(
+            f"stale {backend} build dir: cached {key} '{compiler}' no longer exists; "
+            f"wiping {bdir} and reconfiguring"
+        )
+        shutil.rmtree(bdir, ignore_errors=True)
+
+
 def _max_supported_gcc(cuda_major, cuda_minor):
     """Highest GCC major the given CUDA release supports as host compiler
     (Linux x86_64), or None when unknown (the check is then skipped)."""
@@ -386,6 +417,7 @@ def build(args):
         return 1
     arch = resolve_arch(args.backend, args.arch)
     bdir = build_dir(args.backend)
+    _purge_stale_build_dir(bdir, args.backend)
     try:
         env = os.environ.copy()
         if args.cc:
