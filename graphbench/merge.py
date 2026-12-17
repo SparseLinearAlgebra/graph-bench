@@ -46,6 +46,7 @@ import os
 import re
 import socket
 import sys
+import tempfile
 from pathlib import Path
 
 from . import collect, config, stats, validate
@@ -125,13 +126,13 @@ def check_working_file(path):
         for f in REQUIRED:
             if f not in r:
                 problems.append(f"line {i}: missing field '{f}'")
-        if r.get("host") is not None:
-            if host is None:
-                host = r["host"]
-            elif r["host"] != host:
-                problems.append(
-                    f"line {i}: host={r['host']!r}, expected {host!r} (one host per working file)"
-                )
+        h = r.get("host")
+        if h is None or h == "":
+            problems.append(f"line {i}: host is null or empty")
+        elif host is None:
+            host = h
+        elif h != host:
+            problems.append(f"line {i}: host={h!r}, expected {host!r} (one host per working file)")
         if r.get("status") == "ok":
             for f in NUMERIC_FIELDS:
                 v = r.get(f)
@@ -228,12 +229,22 @@ def merge_hosts_entry(hosts_doc, target_id):
 
 
 def write_atomic(path, text):
-    """Write text to path via a same-directory temp file + os.replace, so a
-    crash mid-write never leaves a torn canonical file."""
+    """Write text to path via a unique same-directory temp file
+    (tempfile.mkstemp) + os.replace, so a crash or a concurrent merge never
+    leaves a torn or half-written canonical file. The temp file is removed if
+    the write fails."""
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def main(argv=None):
