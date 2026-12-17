@@ -127,13 +127,19 @@ def test_identity_match_rejects_different_models():
     # host that is i7+RX580 (results silently attributed to the wrong box).
     assert not hostmatch._identity_match("AMD Radeon RX 6750 XT", "AMD Radeon RX 580")
     assert not hostmatch._identity_match("NVIDIA GeForce GT 1030", "NVIDIA GeForce GTX 1050")
+    # Different models with a single shared brand token: no match (the
+    # fuzzy match alone already rejects these).
+    assert not hostmatch._identity_match("Vega 8", "Vega 10")
 
 
 def test_identity_match_accepts_same_model_variants():
     assert hostmatch._identity_match("AMD Radeon RX 6750 XT", "AMD Radeon RX 6750 XT (gfx1031)")
     assert hostmatch._identity_match("NVIDIA Tesla V100", "NVIDIA Tesla V100-SXM2-32GB")
-    # No numeric tokens on either side: the fuzzy match alone decides.
+    # Numeric tokens present and agreeing (2, 32): same model, different
+    # marketing strings.
     assert hostmatch._identity_match("PowerVR B-Series BXE-2-32", "PowerVR BXE-2-32")
+    # Truly no numeric tokens on either side: the fuzzy match alone decides.
+    assert hostmatch._identity_match("Intel UHD", "Intel UHD Graphics")
 
 
 def test_gpu_set_mismatch_different_gpu_model():
