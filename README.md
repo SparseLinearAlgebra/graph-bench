@@ -72,6 +72,11 @@ To add results from your own hardware:
    python3 -m graphbench merge
    ```
 
+   With no argument, `merge` picks up the sole `results/runs_<host>.jsonl`
+   working file (the one `run`/`bench` just wrote); with several working
+   files present, pass the path explicitly
+   (`graphbench merge results/runs_<host>.jsonl`).
+
    If the host id in the working file is not registered yet, you are prompted
    for a publish-safe slug (a hardware slug — never a username or local
    hostname); non-interactively, pass `--rename OLD=NEW --yes`. The merge is
