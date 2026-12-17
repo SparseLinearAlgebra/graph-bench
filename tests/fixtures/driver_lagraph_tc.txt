@@ -1,0 +1,14 @@
+# of trials: 2
+threads to test:  1
+# of triangles: 42 slow time: 0.000900 sec
+
+warmup method: auto sort
+# of triangles: 42
+nthreads:   1 time:   0.000500 rate: 999.00 (Sandia_ULT, one trial)
+
+Method: auto sort
+trial  1:   0.001234 sec rate 1234.56  # triangles: 42
+trial  2:   0.002000 sec rate 750.00  # triangles: 42
+
+Best method: auto sort
+nthreads:   1 time:   0.001234 rate: 1234.56

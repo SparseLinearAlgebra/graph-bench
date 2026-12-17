@@ -1,0 +1,3 @@
+Loading graph from /tmp/tiny.mtx
+n=1000 m=2000
+done

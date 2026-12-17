@@ -1,0 +1,1 @@
+{"ts": "2026-01-01T00:00:00Z", "host": "h1", "device": "host-cpu", "tool": "lagraph", "tool_version": "v1.2.2", "algo": "bfs", "graph": "bcsstk08", "params": {}, "status": "pending", "error": "not finished"}

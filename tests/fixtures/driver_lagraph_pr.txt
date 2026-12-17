@@ -1,0 +1,7 @@
+nsinks: 0
+warmup: 0.000500 sec
+# of trials: 2
+
+--------------------------- nthreads:  1
+trial:  1 time:   0.001234 sec
+trial:  2 time:   0.002000 sec
