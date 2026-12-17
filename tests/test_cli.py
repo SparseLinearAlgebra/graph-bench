@@ -60,6 +60,17 @@ def test_build_flags_dispatch_to_build_all(monkeypatch):
     assert calls == [["--tool", "spla", "--j", "8"]]
 
 
+def test_build_tool_dispatches_to_single_tool_module(monkeypatch):
+    # `build <tool>` still routes to the single-tool module, not build_all:
+    # the flag-dispatch change must not swallow the subcommand path.
+    from graphbench import build_spla
+
+    calls = []
+    monkeypatch.setattr(build_spla, "main", lambda argv: calls.append(argv) or 0)
+    assert cli.main(["build", "spla", "--j", "2"]) == 0
+    assert calls == [["--j", "2"]]
+
+
 def test_build_help_shows_build_all_flags(capsys):
     # `build --help` shows build_all's flag listing, not the subcommand list.
     with pytest.raises(SystemExit) as exc:
