@@ -192,7 +192,10 @@ def main(argv=None):
     parser.add_argument("--tool", default="all", help="Tool to test [all, gunrock, lagraph, spla]")
     parser.add_argument("--num-iterations", default=10, help="Number of iteration to run each test")
     parser.add_argument(
-        "--source", default=config.DEFAULT_SOURCE_VERTEX, help="Source vertex for bfs, sssp, etc."
+        "--source",
+        default=config.DEFAULT_SOURCE_VERTEX,
+        type=int,
+        help="Source vertex for bfs, sssp, etc.",
     )
     parser.add_argument(
         "--graph", help="Comma separated graph ids to run (default: all graphs of each algo)"

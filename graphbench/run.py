@@ -142,11 +142,15 @@ def resolve_or_register(args):
     hosts = _load_hosts()
     try:
         return hostmatch.resolve_host(hosts, explicit=args.host)
+    except hostmatch.AmbiguousHostError as e:
+        # Multiple registry entries match this fingerprint: hard-stop (like
+        # register) instead of auto-registering a third duplicate.
+        sys.exit(str(e))
     except hostmatch.HostResolutionError as e:
         if args.host:
             sys.exit(str(e))
-        # A brand-new machine: auto-register it under its derived hardware
-        # slug, then resolve again.
+        # A brand-new machine (zero matches): auto-register it under its
+        # derived hardware slug, then resolve again.
         cpu, _gpu_names = hostmatch.live_fingerprint()
         devices = collect.detect_opencl()
         gpu_ids = [d["id"] for d in devices if d.get("type") == "gpu"]
@@ -207,7 +211,12 @@ def _prepare_graphs(graphs):
             continue
         if g.id in manifest["graphs"]:
             print(f"  download: {g.id}")
-            download.download_graph(g.id)
+            try:
+                download.download_graph(g.id)
+            except (RuntimeError, KeyError) as e:
+                # e.g. persistent MD5 mismatch after re-fetch: stop the
+                # pipeline with a clear message, not a raw traceback.
+                sys.exit(f"error: failed to download {g.id}: {e}")
         elif g.id.startswith(prepare_dataset.SYNTH_PREFIX):
             print(f"  generate: {g.id} (synthetic smoke graph)")
             gen_smoke_graphs.main()
@@ -267,7 +276,10 @@ def main(argv=None):
     )
     ap.add_argument("--num-iterations", default=10, type=int, help="Timed iterations per cell")
     ap.add_argument(
-        "--source", default=config.DEFAULT_SOURCE_VERTEX, help="Source vertex for bfs, sssp, etc."
+        "--source",
+        default=config.DEFAULT_SOURCE_VERTEX,
+        type=int,
+        help="Source vertex for bfs, sssp, etc.",
     )
     ap.add_argument(
         "--timeout",

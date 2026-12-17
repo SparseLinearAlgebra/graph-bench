@@ -347,3 +347,64 @@ def test_run_main_auto_registers_new_host(tmp_path, monkeypatch):
     )
     assert rc == 0
     assert calls == [["--host", "i7-4790"]]  # derived slug (CPU-only machine)
+
+
+def test_prepare_graphs_download_failure_exits(tmp_path, monkeypatch):
+    # A persistent download failure (e.g. MD5 mismatch after re-fetch) must
+    # stop the pipeline with a clear message, not a raw traceback.
+    g = dataset.GRAPHS_DATA["bcsstk08"]
+    monkeypatch.setattr(g, "path_original", lambda: tmp_path / "bcsstk08.mtx", raising=False)
+
+    def boom(gid):
+        raise RuntimeError(f"MD5 mismatch for {gid}.mtx.gz (after re-fetch)")
+
+    monkeypatch.setattr(download, "download_graph", boom)
+    with pytest.raises(SystemExit) as exc:
+        run._prepare_graphs([g])
+    assert "bcsstk08" in str(exc.value)
+    assert "MD5 mismatch" in str(exc.value)
+
+
+def test_run_source_flag_is_int(run_env, monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        benchmark,
+        "run_bench",
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None: (
+            captured.update(params=params)
+        ),
+    )
+    run.main(
+        [
+            "--graph",
+            "synth1k",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+            "--source",
+            "5",
+        ]
+    )
+    assert captured["params"]["source"] == 5
+
+
+def test_run_main_ambiguous_fingerprint_hard_stops(tmp_path, monkeypatch):
+    # Two identical registry entries match the live fingerprint: run must
+    # hard-stop (like register), NOT auto-register a third duplicate.
+    twin = dict(HOST, id="testhost-b")
+    hosts_file = tmp_path / "hosts.json"
+    hosts_file.write_text(json.dumps({"hosts": [dict(HOST), twin]}))
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    monkeypatch.setattr(collect, "detect_cpu", lambda: I7_4790)
+    monkeypatch.setattr(collect, "detect_opencl", lambda: [])
+
+    with pytest.raises(SystemExit) as exc:
+        run.resolve_or_register(SimpleNamespace(host=None))
+    msg = str(exc.value)
+    assert "testhost" in msg and "testhost-b" in msg
+    assert "--host" in msg
+    # No duplicate was auto-registered.
+    assert len(json.loads(hosts_file.read_text())["hosts"]) == 2
