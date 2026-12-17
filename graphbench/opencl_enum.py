@@ -211,7 +211,11 @@ def match_device(mapping, device_entry):
     identity-grade, so different models sharing brand tokens do not
     collide); an ambiguous or absent match returns None - the entry is left
     unmapped rather than guessed (a wrong guess silently runs on the wrong
-    device).
+    device). A lone candidate is name-checked too, for named GPU entries:
+    with two same-vendor GPUs in the registry but only one visible to spla
+    (driver issue, probe timeout), the invisible device must not inherit
+    the visible one's index. CPU entries keep the shortcut (the PoCL
+    registry name never identity-matches the enumerated CPU name).
     """
     if device_entry.get("type") == "cpu":
         wanted = POCL_VENDOR
@@ -227,9 +231,15 @@ def match_device(mapping, device_entry):
     ]
     if not candidates:
         return None
-    if len(candidates) == 1:
-        return {"platform": candidates[0][0], "device": candidates[0][1]}
     name = device_entry.get("name", "")
+    if len(candidates) == 1:
+        p, d, n = candidates[0]
+        # A lone candidate is trusted only when the entry has no name to
+        # contradict it (see docstring). GPU-only: PoCL CPU entries keep
+        # the shortcut.
+        if device_entry.get("type") != "cpu" and name and not hostmatch._identity_match(name, n):
+            return None
+        return {"platform": p, "device": d}
     named = [(p, d) for p, d, n in candidates if hostmatch._identity_match(name, n)]
     if len(named) == 1:
         return {"platform": named[0][0], "device": named[0][1]}
