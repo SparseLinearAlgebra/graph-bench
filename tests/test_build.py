@@ -254,9 +254,11 @@ def test_cuda_host_compat_respects_cudacxx(monkeypatch):
 # --- bundled rocprim/hipcub version headers (AMD sparse-checkout) -------------
 
 
-def test_ensure_rocm_version_headers_stub(tmp_path):
-    # config.hpp pulls in the version header but it is absent, and no system
-    # install is available -> a minimal stub is generated next to it.
+def test_ensure_rocm_version_headers_stub_single_integer(tmp_path):
+    # config.hpp pulls in the version header but it is absent and no template
+    # exists -> a minimal stub is generated. The version macro MUST be a single
+    # integer token (the bundled config.hpp token-pastes it into an inline
+    # namespace), never an arithmetic expression.
     externals = tmp_path / "externals"
     inc = (
         externals
@@ -269,23 +271,51 @@ def test_ensure_rocm_version_headers_stub(tmp_path):
     )
     inc.mkdir(parents=True)
     (inc / "config.hpp").write_text('#include "rocprim_version.hpp"\n')
-    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[])
+    build_gunrock._ensure_rocm_version_headers(externals)
     ver = inc / "rocprim_version.hpp"
     assert ver.is_file()
-    assert "ROCPRIM_VERSION" in ver.read_text()
+    text = ver.read_text()
+    assert "#define ROCPRIM_VERSION 300400" in text
+    # The version line must be a bare integer, not an expression.
+    ver_line = next(
+        line for line in text.splitlines() if line.startswith("#define ROCPRIM_VERSION ")
+    )
+    assert "*" not in ver_line and "+" not in ver_line
 
 
-def test_ensure_rocm_version_headers_copy_from_system(tmp_path):
-    # A system install provides the header -> it is copied verbatim.
+def test_ensure_rocm_version_headers_renders_template(tmp_path):
+    # A bundled .hpp.in template is present -> it is rendered with a
+    # single-integer version (mirroring gunrock's rocthrust handling).
     externals = tmp_path / "externals"
     inc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
     inc.mkdir(parents=True)
     (inc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
-    sysroot = tmp_path / "sys" / "include"
-    (sysroot / "hipcub").mkdir(parents=True)
-    (sysroot / "hipcub" / "hipcub_version.hpp").write_text("// system\n#define HIPCUB_VERSION 99\n")
-    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[sysroot])
-    assert (inc / "hipcub_version.hpp").read_text() == "// system\n#define HIPCUB_VERSION 99\n"
+    (inc / "hipcub_version.hpp.in").write_text(
+        "#define HIPCUB_VERSION @hipcub_VERSION_NUMBER@\n"
+        "#define HIPCUB_VERSION_MAJOR @hipcub_VERSION_MAJOR@\n"
+        "#define HIPCUB_CCCL_VERSION @HIPCUB_CCCL_VERSION_NUMBER@\n"
+    )
+    build_gunrock._ensure_rocm_version_headers(externals)
+    text = (inc / "hipcub_version.hpp").read_text()
+    assert "#define HIPCUB_VERSION 300400" in text
+    assert "#define HIPCUB_VERSION_MAJOR 3" in text
+    assert "#define HIPCUB_CCCL_VERSION 300003" in text
+    assert "@" not in text  # every placeholder was substituted
+
+
+def test_ensure_rocm_version_headers_stub_includes_cccl_for_hipcub(tmp_path):
+    # The hipcub stub must also define HIPCUB_CCCL_VERSION (the develop
+    # config.hpp references it); rocprim does not need it.
+    externals = tmp_path / "externals"
+    hinc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
+    rinc = externals / "y" / "rocprim" / "rocprim" / "include" / "rocprim"
+    hinc.mkdir(parents=True)
+    rinc.mkdir(parents=True)
+    (hinc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
+    (rinc / "config.hpp").write_text('#include "rocprim_version.hpp"\n')
+    build_gunrock._ensure_rocm_version_headers(externals)
+    assert "HIPCUB_CCCL_VERSION" in (hinc / "hipcub_version.hpp").read_text()
+    assert "CCCL" not in (rinc / "rocprim_version.hpp").read_text()
 
 
 def test_ensure_rocm_version_headers_noop_when_present(tmp_path):
@@ -295,7 +325,7 @@ def test_ensure_rocm_version_headers_noop_when_present(tmp_path):
     inc.mkdir(parents=True)
     (inc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
     (inc / "hipcub_version.hpp").write_text("#define HIPCUB_VERSION 1\n")
-    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[])
+    build_gunrock._ensure_rocm_version_headers(externals)
     assert (inc / "hipcub_version.hpp").read_text() == "#define HIPCUB_VERSION 1\n"
 
 
@@ -305,7 +335,7 @@ def test_ensure_rocm_version_headers_ignores_unrelated_config(tmp_path):
     inc = externals / "x" / "rocprim" / "rocprim" / "include" / "rocprim"
     inc.mkdir(parents=True)
     (inc / "config.hpp").write_text("// no version include\n")
-    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[])
+    build_gunrock._ensure_rocm_version_headers(externals)
     assert not (inc / "rocprim_version.hpp").exists()
 
 
