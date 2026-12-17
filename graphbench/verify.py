@@ -19,8 +19,9 @@ built-in CPU-reference check and report PASS/FAIL:
                against reference.py is done separately on small graphs.
 
 Usage:
-  verify.py [--host H] [--device all|ids] [--algo all|...] [--tool all|...]
-            [--graph g1,g2,...] [--niters N] [--source S]
+  python3 -m graphbench verify [--host H] [--device all|ids] [--algo all|...]
+                               [--tool all|...] [--graph g1,g2,...]
+                               [--niters N] [--source S]
 """
 
 import argparse

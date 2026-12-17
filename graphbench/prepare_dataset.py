@@ -16,12 +16,12 @@ materialises everything at once (``download`` defaults to the graphs the
 feasibility planner deems runnable on this host).
 
 Usage:
-  prepare_dataset.py download [graph ...]  # fetch from Zenodo (default: all feasible)
-  prepare_dataset.py plan                  # feasibility per graph (RAM + disk)
-  prepare_dataset.py extract [graph ...]   # extract .mtx from zip (default: all real)
-  prepare_dataset.py convert [graph ...]   # .mtx -> .conv via spla convert tool
-  prepare_dataset.py clean   [graph ...]   # delete .mtx and .conv
-  prepare_dataset.py status                 # show presence + sizes + free disk
+  python3 -m graphbench data download [graph ...]  # fetch from Zenodo (default: all feasible)
+  python3 -m graphbench data plan                  # feasibility per graph (RAM + disk)
+  python3 -m graphbench data extract [graph ...]   # extract .mtx from zip (default: all real)
+  python3 -m graphbench data convert [graph ...]   # .mtx -> .conv via spla convert tool
+  python3 -m graphbench data clean   [graph ...]   # delete .mtx and .conv
+  python3 -m graphbench data status                 # show presence + sizes + free disk
 """
 
 import argparse
