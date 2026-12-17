@@ -58,7 +58,7 @@ NUMERIC_FIELDS = ("warmup_ms", "avg_ms", "sd_ms", "min_ms", "max_ms")
 
 # Publish-safe host id: lowercase letters/digits separated by single dashes
 # (e.g. 'ryzen-v100'). The format check cannot enforce publish-safety itself:
-# a slug like 'vkutuev-pc' passes the regex but must never be published
+# a slug like 'someuser-pc' passes the regex but must never be published
 # (no usernames or local hostnames).
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
