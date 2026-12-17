@@ -1,15 +1,23 @@
 """Prepare the benchmark dataset on this host.
 
-The canonical store is ``dataset.zip`` (in the repo root). This script
-extracts individual ``.mtx`` files from the zip into ``dataset/`` and runs
-the spla ``convert`` tool to produce the ``.conv`` edge-lists that gunrock
-and lagraph consume.
+Two sources:
+  * ``dataset.zip`` (legacy, in the repo root) - ``extract`` pulls individual
+    ``.mtx`` files out of the zip.
+  * Zenodo (preferred) - ``download`` fetches per-graph ``.mtx.gz`` files
+    from the manifest (metafiles/zenodo_manifest.json), MD5-verifies them
+    into ``dataset/cache/`` and decompresses to ``dataset/<id>.mtx``.
+
+``convert`` runs the spla ``convert`` tool to produce the ``.conv``
+edge-lists that gunrock and lagraph consume.
 
 Disk strategy: on hosts with limited free space, process graphs in batches
-and ``clean`` between batches. On roomy hosts, ``extract --all`` +
-``convert --all`` materialises everything at once.
+and ``clean`` between batches. On roomy hosts, ``download`` + ``convert``
+materialises everything at once (``download`` defaults to the graphs the
+feasibility planner deems runnable on this host).
 
 Usage:
+  prepare_dataset.py download [graph ...]  # fetch from Zenodo (default: all feasible)
+  prepare_dataset.py plan                  # feasibility per graph (RAM + disk)
   prepare_dataset.py extract [graph ...]   # extract .mtx from zip (default: all real)
   prepare_dataset.py convert [graph ...]   # .mtx -> .conv via spla convert tool
   prepare_dataset.py clean   [graph ...]   # delete .mtx and .conv
@@ -93,6 +101,41 @@ def cmd_clean(graphs):
                 print(f"  removed {p.name}")
 
 
+def cmd_download(graph_args):
+    from . import download
+
+    if graph_args:
+        graphs = select(graph_args)
+    else:
+        rows = download.plan()
+        for r in rows:
+            if not r["feasible"]:
+                print(f"  infeasible: {r['id']} ({'; '.join(r['reasons'])})")
+        graphs = [dataset.GRAPHS_DATA[g] for g in download.feasible_ids(rows)]
+    failed = []
+    for g in graphs:
+        try:
+            rc = download.download_graph(g.identifier)
+        except (RuntimeError, KeyError) as e:
+            failed.append(g.identifier)
+            print(f"  FAILED {g.identifier}: {e}")
+        else:
+            print(f"  {rc}: {g.identifier}")
+    if failed:
+        sys.exit(f"download failed for: {', '.join(failed)}")
+    print("Download done.")
+
+
+def cmd_plan():
+    from . import download
+
+    rows = download.plan()
+    print(f"{'graph':<22} {'feasible':<10} reasons")
+    for r in rows:
+        mark = "yes" if r["feasible"] else "NO"
+        print(f"{r['id']:<22} {mark:<10} {'; '.join(r['reasons'])}")
+
+
 def cmd_status(_graphs):
     print(
         f"dataset.zip: {'present' if ZIP.exists() else 'MISSING'} "
@@ -112,13 +155,23 @@ def cmd_status(_graphs):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="graphbench data", description=__doc__)
-    ap.add_argument("action", choices=["extract", "convert", "clean", "status"])
-    ap.add_argument("graphs", nargs="*", help="graph ids (default: all real)")
+    ap.add_argument(
+        "action", choices=["download", "plan", "extract", "convert", "clean", "status"]
+    )
+    ap.add_argument(
+        "graphs", nargs="*", help="graph ids (default: all real; for download: all feasible)"
+    )
     args = ap.parse_args(argv)
-    graphs = select(args.graphs) if args.action != "status" else []
-    {"extract": cmd_extract, "convert": cmd_convert, "clean": cmd_clean, "status": cmd_status}[
-        args.action
-    ](graphs)
+    if args.action == "plan":
+        cmd_plan()
+    elif args.action == "download":
+        cmd_download(args.graphs)
+    elif args.action == "status":
+        cmd_status([])
+    else:
+        {"extract": cmd_extract, "convert": cmd_convert, "clean": cmd_clean}[args.action](
+            select(args.graphs)
+        )
 
 
 if __name__ == "__main__":
