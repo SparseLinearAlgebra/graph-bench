@@ -10,12 +10,15 @@ Toolchain preflight: the NVIDIA backend fails fast when nvcc's version can't
 compile with the effective host C++ compiler (an incompatible pair otherwise
 surfaces as ~100 cryptic `__half`/avx512fp16intrin.h errors mid-build); the
 AMD backend derives the ROCm root from hipcc and adds it to CMAKE_PREFIX_PATH
-so find_package(hip) works on non-default ROCm prefixes.
+so find_package(hip) works on non-default ROCm prefixes, and ensures the
+bundled rocprim/hipcub version headers exist (gunrock's sparse-checkout
+fallback generates rocthrust's but not theirs).
 """
 
 import argparse
 import itertools
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -229,6 +232,65 @@ def _add_rocm_to_prefix_path(env):
     print(f"ROCm root: {root} (added to CMAKE_PREFIX_PATH)")
 
 
+def _ensure_rocm_version_headers(externals=None, system_roots=None):
+    """Ensure the bundled rocprim/hipcub version headers exist (AMD backend).
+
+    Gunrock's FetchThrustCUB.cmake sparse-checkout fallback generates
+    rocthrust_version.hpp but not the rocprim/hipcub siblings, so the bundled
+    config.hpp fails to compile ('hipcub_version.hpp file not found' /
+    'ROCPRIM_VERSION undeclared'). For each bundled <lib>/config.hpp that
+    includes <lib>_version.hpp, ensure that header exists next to it: copy it
+    from a system install if present, else emit a minimal stub defining the
+    version macros. No-op when the sparse-checkout is absent (find_package
+    path) or the headers already exist (e.g. restored from the build cache).
+    """
+    if externals is None:
+        externals = GUNROCK_PATH / "externals"
+    externals = pathlib.Path(externals)
+    if not externals.is_dir():
+        return
+    if system_roots is None:
+        system_roots = ["/usr/include", "/usr/local/include"]
+        rocm_root = detect_rocm_root()
+        if rocm_root:
+            system_roots.append(str(pathlib.Path(rocm_root) / "include"))
+    system_roots = [pathlib.Path(r) for r in system_roots]
+    for lib in ("rocprim", "hipcub"):
+        for config_hpp in externals.rglob(f"{lib}/config.hpp"):
+            try:
+                includes_ver = f"{lib}_version.hpp" in config_hpp.read_text(errors="replace")
+            except OSError:
+                continue
+            if not includes_ver:
+                continue  # this config.hpp does not pull in the version header
+            ver_hpp = config_hpp.parent / f"{lib}_version.hpp"
+            if ver_hpp.exists():
+                continue
+            src = next(
+                (
+                    root / lib / f"{lib}_version.hpp"
+                    for root in system_roots
+                    if (root / lib / f"{lib}_version.hpp").is_file()
+                ),
+                None,
+            )
+            if src is not None:
+                shutil.copyfile(src, ver_hpp)
+                print(f"copied {lib}_version.hpp from {src}")
+            else:
+                LIB = lib.upper()
+                ver_hpp.write_text(
+                    f"#ifndef {LIB}_VERSION_HPP_\n"
+                    f"#define {LIB}_VERSION_HPP_\n"
+                    f"#define {LIB}_VERSION 2 * 100000 + 13 * 100 + 1\n"
+                    f"#define {LIB}_VERSION_MAJOR 2\n"
+                    f"#define {LIB}_VERSION_MINOR 13\n"
+                    f"#define {LIB}_VERSION_PATCH 1\n"
+                    f"#endif // {LIB}_VERSION_HPP_\n"
+                )
+                print(f"generated minimal {lib}_version.hpp stub at {ver_hpp}")
+
+
 def build(args):
     preflight.check_tools(
         {
@@ -287,6 +349,8 @@ def build(args):
             ],
             env=env,
         )
+        if args.backend == "amd":
+            _ensure_rocm_version_headers()
         subprocess.check_call(
             ["cmake", "--build", str(bdir)]
             + list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS]))
