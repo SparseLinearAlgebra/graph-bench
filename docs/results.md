@@ -78,11 +78,15 @@ The canonical `results/runs.jsonl` is only written by `merge`.
 and refreshes that host's registry entry:
 
 ```shell
-python3 -m graphbench merge                          # results/runs_<hostname>.jsonl
+python3 -m graphbench merge                          # the sole results/runs_<host>.jsonl
 python3 -m graphbench merge results/runs_myhost.jsonl
 python3 -m graphbench merge --rename old=new --yes   # non-interactive rename
 python3 -m graphbench merge other-host.jsonl --no-refresh   # records only
 ```
+
+With no argument, `merge` uses the sole `results/runs_<host>.jsonl` working
+file (announcing which one it picked); with several present it refuses and
+asks for an explicit path.
 
 Semantics:
 
