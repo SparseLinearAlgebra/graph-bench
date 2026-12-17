@@ -418,6 +418,54 @@ def test_apply_rocm_ref_patch_applies(tmp_path, monkeypatch):
     assert "REF develop" not in text
 
 
+# --- stale build-dir purge (persistent workspace + toolchain change) ---------
+
+
+def test_purge_stale_build_dir_wipes_when_compiler_missing(tmp_path):
+    # A persistent-workspace build dir whose cached compiler was removed by a
+    # toolchain upgrade (e.g. ROCm 6.4.2 -> 7.2.4) is wiped so CMake
+    # reconfigures against the current toolchain.
+    bdir = tmp_path / "build-amd"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(
+        "CMAKE_HIP_COMPILER:FILEPATH=/nonexistent/rocm-6.4.2/lib/llvm/bin/clang++\n"
+        "CMAKE_HIP_ARCHITECTURES:UNINITIALIZED=gfx1031\n"
+    )
+    (bdir / "artifact.o").write_text("x")
+    build_gunrock._purge_stale_build_dir(bdir, "amd")
+    assert not bdir.exists()
+
+
+def test_purge_stale_build_dir_keeps_when_compiler_exists(tmp_path):
+    # The cached compiler still exists -> the build dir is left intact (a
+    # normal incremental build).
+    bdir = tmp_path / "build-amd"
+    bdir.mkdir()
+    fake_compiler = tmp_path / "clang++"
+    fake_compiler.write_text("#!/bin/sh\n")
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_HIP_COMPILER:FILEPATH={fake_compiler}\n")
+    (bdir / "artifact.o").write_text("x")
+    build_gunrock._purge_stale_build_dir(bdir, "amd")
+    assert bdir.is_dir()
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_purge_stale_build_dir_noop_when_absent(tmp_path):
+    # No build dir (fresh checkout) -> graceful no-op, no exception.
+    build_gunrock._purge_stale_build_dir(tmp_path / "build-amd", "amd")
+
+
+def test_purge_stale_build_dir_nvidia_uses_cuda_compiler(tmp_path):
+    # The nvidia backend keys off CMAKE_CUDA_COMPILER, not CMAKE_HIP_COMPILER.
+    bdir = tmp_path / "build-nvidia"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(
+        "CMAKE_CUDA_COMPILER:FILEPATH=/nonexistent/cuda/bin/nvcc\n"
+    )
+    build_gunrock._purge_stale_build_dir(bdir, "nvidia")
+    assert not bdir.exists()
+
+
 # --- bare `graphbench build` dispatch ----------------------------------------
 
 
