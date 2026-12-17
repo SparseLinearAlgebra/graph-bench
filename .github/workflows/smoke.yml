@@ -29,7 +29,10 @@ on:
 jobs:
   smoke:
     name: Smoke bench
-    runs-on: jbLabSelfHostedCI
+    # The runner advertises the generic `self-hosted` label (the same one
+    # spla's self-hosted CI uses) — NOT its hostname. Match that or the job
+    # queues forever.
+    runs-on: self-hosted
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
