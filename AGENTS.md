@@ -1,15 +1,16 @@
 # AGENTS.md — graph-bench
 
 Entry point for AI agents working on this repository. Read this first, then
-[README.md](README.md) for the full, detailed workflow.
+[README.md](README.md) for the two basic scenarios (run / contribute); the
+advanced topics live in the MkDocs site under [docs/](docs/).
 
 ## What this is
 
 A **reproducible, cross-hardware benchmark** of three graph-analysis
 frameworks — **spla** (OpenCL; runs on GPUs *and* PoCL CPU), **Gunrock**
 (CUDA/HIP; NVIDIA/AMD GPUs), and **LAGraph** (SuiteSparse:GraphBLAS, OpenMP;
-the CPU baseline) — across four diverse hosts (x86-64 Intel, x86-64 AMD, and a
-RISC-V board). It measures four algorithms (**bfs, sssp, pr, tc**) on 18
+the CPU baseline) — across five diverse hosts (x86-64 Intel, x86-64 AMD, and
+a RISC-V board). It measures four algorithms (**bfs, sssp, pr, tc**) on 18
 real-world sparse graphs.
 
 Outputs:
@@ -39,10 +40,13 @@ hardware needs **no code changes** — just new records.
 | `deps/` | Four git submodules: `spla`, `gunrock`, `lagraph`, `graphblas`. |
 | `patches/` | Local modifications to the submodules (applied with `patch -p1`). |
 | `metafiles/dataset.json` | Per-graph metadata (sizes, degree stats). |
-| `docs/` | `figures/` — static publication figures (generated). |
+| `docs/` | MkDocs site sources (advanced topics) + `figures/` — static publication figures (generated). |
+| `mkdocs.yml` | Docs site config (Material theme; built with the `docs` extra). |
 | `dashboard/` | Generated dashboard (**gitignored**). |
-| `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy dashboard to Pages on push-main. |
-| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke --fresh`). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #10). |
+| `site/` | Combined Pages site build dir: dashboard at `/`, docs at `/docs/` (**gitignored**). |
+| `.github/workflows/ci.yml` | CI: unit tests (3.10/3.15 matrix) + lint (ruff, mypy) + `mkdocs build --strict` on PRs. |
+| `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (dashboard at `/`, docs at `/docs/`) to Pages on push-main. |
+| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke --fresh`). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
 | `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
 
 ## The pipeline (golden path)
@@ -75,7 +79,9 @@ Step by step:
                       python3 -m graphbench render figures           # -> docs/figures/
 ```
 
-See [README.md](README.md) §1–§6 for the full workflow.
+See [README.md](README.md) for the two basic scenarios and
+[docs/](docs/) for the advanced topics (running, dataset, building,
+results, verifying, CI, contributing, troubleshooting).
 
 ## Data model
 
@@ -110,13 +116,16 @@ Display resolution order everywhere: `label ?? name ?? id`.
 One JSON object per line:
 ```json
 {"ts":"...","host":"...","device":"...","tool":"spla|gunrock|lagraph","tool_version":"...",
- "algo":"bfs|sssp|pr|tc","graph":"...","params":{...},"status":"ok|error",
+ "algo":"bfs|sssp|pr|tc","graph":"...","params":{...},"status":"ok|error|skipped",
  "warmup_ms":0.0,"avg_ms":0.0,"sd_ms":0.0,"min_ms":0.0,"max_ms":0.0}
 ```
-- `status:"ok"` → the five `*_ms` fields (mean of 10 timed iterations after 1
-  warmup).
+- `status:"ok"` → the five `*_ms` fields (mean of the timed iterations after
+  1 warmup).
 - `status:"error"` → an `error` message instead of timings (honest hardware
   limits, not software bugs).
+- `status:"skipped"` → the graph was infeasible on this host (RAM/disk, per
+  the feasibility planner); the `error` field carries the reason. Written
+  once per cell by `run`; no timings.
 - **Append-only.** Consumers resolve duplicates by **latest `ts` per
   `(host, device, tool, algo, graph)`**; `graphbench merge` dedupes preferring
   `ok` over a later error (a transient failure never discards a good record).
@@ -171,15 +180,16 @@ One JSON object per line:
    Building spla is a prerequisite for dataset prep.
 7. **Memory hazards.** `spla convert` on `twitter7` peaks ~47 GB RAM;
    `mycielskian19` ~21.6 GB. Skip infeasible graphs on small hosts (the
-   error records in `results/runs.jsonl` document which cells were infeasible).
-8. **spla is pinned to an untagged main commit** (`b7d2159`, bumped for PoCL
-   CPU support). Don't "upgrade" it to a tag without understanding the
-   `pocl_cpu` vendor token used by `opencl_enum.py`/`collect.py`/`benchmark.py`.
-9. **Untracked shell scripts** (`zhigul_*.sh`, `streamer_*.sh`,
-   `milkv_rescue.sh`, `spotcheck_local.sh`) are host-specific incident/recovery
-   playbooks from the final campaign — prior art, not part of the canonical
-   pipeline.
-10. **The smoke runner's opencl indices are bootstrapped, not curated.**
+   `status:"skipped"` records in `results/runs.jsonl` document which cells
+   were infeasible).
+8. **spla is pinned to an untagged main commit** (`401722e`, the tip of
+   `main`; the spla repo publishes no release tags at all). The pin was
+   bumped from `b7d2159` (which added PoCL CPU support, gh-235) to pick up
+   correctness fixes (BFS pull-mode transpose, sssp feedback counting,
+   MtxLoader index validation). Don't "upgrade" it without understanding
+   the `pocl_cpu` vendor token used by `opencl_enum.py`/`collect.py`/
+   `benchmark.py` (it depends on spla >= b7d2159).
+9. **The smoke runner's opencl indices are bootstrapped, not curated.**
     The committed `i7-4790-gt1030-rx6750xt` entry in `results/hosts.json`
     has no `opencl` mappings: spla's ICD-loader ordering (gotcha #3) can only
     be learned by running spla on the runner. The first `graphbench smoke`
@@ -190,8 +200,9 @@ One JSON object per line:
 
 ### Never commit
 `dataset/*` (except `dataset/instructions.txt`), `dataset.zip`,
-`dataset-mock/`, `dashboard/`, `results/runs_*_final.jsonl`, any `*.csv` or
-`*.pdf`, `__pycache__/`, `a.out`, `.idea/`. (All are in `.gitignore`.)
+`dataset-mock/`, `dashboard/`, `site/`, `results/runs_*.jsonl` +
+`results/smoke_*.jsonl` (per-host working files), any `*.csv` or `*.pdf`,
+`__pycache__/`, `a.out`, `.idea/`. (All are in `.gitignore`.)
 
 ## CLI quick reference
 
@@ -213,15 +224,20 @@ One JSON object per line:
 | `graphbench build` | Build every tool this host can build | `--tool`, `--j`, `--backend`, `--arch` |
 | `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build one tool | see each `-h` |
 | `graphbench opencl` | Audit the OpenCL mapping | `--audit`, `--host` |
-| `graphbench merge` | Merge a per-host working file → canonical `runs.jsonl` + `hosts.json` | `[working-file]`, `--rename OLD=NEW`, `--yes`, `--render` |
+| `graphbench synth` | Generate the small synthetic smoke graphs (synth1k/10k/100k) | (none) |
+| `graphbench reference` | Pure-Python reference answers + dump comparison | `bfs\|sssp\|pr\|tc <conv> [src]`, `compare <kind> <conv> <dump> [src]` |
+| `graphbench summarize` | Markdown summary of `runs.jsonl` (coverage, errors, comparisons) | (none) |
+| `graphbench merge` | Merge a per-host working file → canonical `runs.jsonl` + `hosts.json` | `[working-file]`, `--rename OLD=NEW`, `--yes`, `--no-refresh`, `--render` |
 
 Env overrides: `BENCH_DRIVER_SPLA` / `BENCH_DRIVER_LAGRAPH` redirect the
 executable dirs; `TMPDIR` for hosts whose `/tmp` is too small for Gunrock's
 temp symmetric MTX.
 
 ## Where to look
-- **[README.md](README.md)** — the full workflow (build → data → register →
-  benchmark → verify → contribute) and the patch table.
+- **[README.md](README.md)** — the two basic scenarios (run a benchmark /
+  contribute results).
+- **[docs/](docs/)** — the MkDocs site: running, dataset, building (patch
+  table), results, verifying, CI, contributing, troubleshooting.
 - **`dashboard/index.html`** (generated) — the live view of all results;
   rebuild locally with `python3 -m graphbench render dashboard`.
 - **`graphbench/opencl_enum.py`** (module docstring) — the **platform-index
