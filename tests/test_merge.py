@@ -684,9 +684,8 @@ def test_write_atomic_removes_temp_on_failure(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_default_working_file_from_hostname(tmp_path, monkeypatch):
+def test_default_working_file_picks_sole_candidate(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ROOT", tmp_path)
-    monkeypatch.setattr("socket.gethostname", lambda: "testhost")
     d = tmp_path / "results"
     d.mkdir()
     _write_hosts(
@@ -705,7 +704,6 @@ def test_default_working_file_from_hostname(tmp_path, monkeypatch):
 
 def test_missing_default_working_file_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ROOT", tmp_path)
-    monkeypatch.setattr("socket.gethostname", lambda: "testhost")
     (tmp_path / "results").mkdir()
     with pytest.raises(SystemExit) as exc:
         merge.main([])
