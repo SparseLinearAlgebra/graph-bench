@@ -103,7 +103,7 @@ One JSON object per line:
 - `status:"error"` → an `error` message instead of timings (honest hardware
   limits, not software bugs).
 - **Append-only.** Consumers resolve duplicates by **latest `ts` per
-  `(host, device, tool, algo, graph)`**; `merge_final.py` dedupes preferring
+  `(host, device, tool, algo, graph)`**; `graphbench merge` dedupes preferring
   `ok` over a later error (a transient failure never discards a good record).
 
 ## Conventions
@@ -185,7 +185,7 @@ One JSON object per line:
 | `graphbench convert` | `.mtx` → `.conv` (via spla) | `--statsonly` |
 | `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build the tools | see each `-h` |
 | `graphbench opencl` | Audit the OpenCL mapping | `--audit`, `--host` |
-| `python3 -m graphbench.merge_final` | Merge per-host files → canonical `runs.jsonl` | `--skip-render` |
+| `graphbench merge` | Merge a per-host working file → canonical `runs.jsonl` + `hosts.json` | `[working-file]`, `--rename OLD=NEW`, `--yes`, `--render` |
 
 Env overrides: `BENCH_DRIVER_SPLA` / `BENCH_DRIVER_LAGRAPH` redirect the
 executable dirs; `TMPDIR` for hosts whose `/tmp` is too small for Gunrock's

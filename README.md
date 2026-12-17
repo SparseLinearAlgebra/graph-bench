@@ -230,9 +230,18 @@ To add results from your own hardware:
 1. Build the tools on your machine (steps 2.1–2.3).
 2. Register the host: `python3 -m graphbench collect --merge`.
 3. Set device labels: `python3 -m graphbench label --host=<id>`.
-4. Run the benchmarks: `python3 -m graphbench bench`.
-5. Validate: `python3 -m graphbench validate`.
-6. Commit `results/hosts.json` + `results/runs.jsonl` and open a pull request.
+4. Run the benchmarks: `python3 -m graphbench bench` (point `--out` at a
+   per-host working file, e.g. `results/runs_<host>.jsonl`).
+5. Merge the working file into the canonical results:
+   `python3 -m graphbench merge results/runs_<host>.jsonl` (or just
+   `graphbench merge` to pick up `results/runs_<hostname>.jsonl`). If the host
+   id in the working file is not registered yet, you are prompted for a
+   publish-safe slug; non-interactively, pass `--rename OLD=NEW --yes`. The
+   merge unions the records with the canonical file (deduped per
+   host/device/tool/algo/graph — a later error never discards an ok record),
+   refreshes the host's registry entry, and validates before writing anything.
+6. Validate: `python3 -m graphbench validate`.
+7. Commit `results/hosts.json` + `results/runs.jsonl` and open a pull request.
 
 CI validates the results on the PR and, on merge, rebuilds the
 dashboard and deploys it to GitHub Pages (also uploaded as a GitHub
