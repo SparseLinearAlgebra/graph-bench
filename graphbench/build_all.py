@@ -1,0 +1,91 @@
+"""``graphbench build`` (no subcommand): build every tool this host can build.
+
+Auto-detects what to build:
+  * spla    - always (OpenCL; needs cmake + ninja)
+  * gunrock - for EACH detected GPU compiler toolkit: nvcc -> nvidia
+    backend, hipcc -> amd backend; when both are present (as on the
+    self-hosted runner) BOTH are built, each into its own build dir
+    (needs cmake + patch + the compilers)
+  * lagraph - always (needs cmake; GraphBLAS is cloned/built as needed)
+
+Use ``graphbench build <tool>`` to build a single tool explicitly.
+"""
+
+import argparse
+import shutil
+import sys
+from types import SimpleNamespace
+
+from . import build_gunrock, build_lagraph, build_spla, preflight
+
+
+def detect_backends() -> list:
+    """Gunrock backends buildable on this host, from the compiler toolkits."""
+    backends = []
+    if shutil.which("nvcc"):
+        backends.append("nvidia")
+    if shutil.which("hipcc"):
+        backends.append("amd")
+    return backends
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="graphbench build", description=__doc__)
+    ap.add_argument(
+        "--tool",
+        default="all",
+        choices=["all", "spla", "gunrock", "lagraph"],
+        help="Restrict to a single tool (default: auto-detect all buildable)",
+    )
+    ap.add_argument("--j", default=4, help="Number of threads used to build")
+    ap.add_argument(
+        "--backend",
+        default=None,
+        choices=["nvidia", "amd"],
+        help="gunrock backend (default: auto-detect from nvcc/hipcc)",
+    )
+    ap.add_argument("--arch", default=None, help="gunrock target arch (default: auto-detect)")
+    args = ap.parse_args(argv)
+
+    tools = ["spla", "gunrock", "lagraph"] if args.tool == "all" else [args.tool]
+    backends = [args.backend] if args.backend else detect_backends()
+
+    # Preflight for everything we are about to build (clear errors up front).
+    needed = {"cmake": "all builds"}
+    if "spla" in tools:
+        needed["ninja"] = "spla build"
+    if "gunrock" in tools:
+        needed["patch"] = "gunrock atomic-fix patch"
+        for b in backends:
+            needed["nvcc" if b == "nvidia" else "hipcc"] = f"gunrock {b} backend"
+    preflight.check_tools(needed)
+
+    rc = 0
+    if "spla" in tools:
+        rc |= build_spla.build(SimpleNamespace(j=args.j))
+    if "gunrock" in tools:
+        if not backends:
+            print(
+                "gunrock: no nvcc/hipcc on PATH; skipping (install a CUDA/HIP toolkit to build it)"
+            )
+        else:
+            for b in backends:
+                rc |= build_gunrock.build(
+                    SimpleNamespace(
+                        backend=b,
+                        arch=args.arch,
+                        j=args.j,
+                        cc=None,
+                        cxx=None,
+                        cudacxx=None,
+                        tests=None,
+                        extra_cmake=[],
+                    )
+                )
+    if "lagraph" in tools:
+        rc |= build_lagraph.main(["--j", str(args.j)]) or 0
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
