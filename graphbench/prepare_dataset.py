@@ -155,9 +155,7 @@ def cmd_status(_graphs):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="graphbench data", description=__doc__)
-    ap.add_argument(
-        "action", choices=["download", "plan", "extract", "convert", "clean", "status"]
-    )
+    ap.add_argument("action", choices=["download", "plan", "extract", "convert", "clean", "status"])
     ap.add_argument(
         "graphs", nargs="*", help="graph ids (default: all real; for download: all feasible)"
     )
