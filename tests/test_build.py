@@ -251,6 +251,64 @@ def test_cuda_host_compat_respects_cudacxx(monkeypatch):
     assert build_gunrock._check_cuda_host_compat({"CUDAHOSTCXX": "g++-11"}) == 0
 
 
+# --- bundled rocprim/hipcub version headers (AMD sparse-checkout) -------------
+
+
+def test_ensure_rocm_version_headers_stub(tmp_path):
+    # config.hpp pulls in the version header but it is absent, and no system
+    # install is available -> a minimal stub is generated next to it.
+    externals = tmp_path / "externals"
+    inc = (
+        externals
+        / "rocm_libraries-src"
+        / "projects"
+        / "rocprim"
+        / "rocprim"
+        / "include"
+        / "rocprim"
+    )
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "rocprim_version.hpp"\n')
+    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[])
+    ver = inc / "rocprim_version.hpp"
+    assert ver.is_file()
+    assert "ROCPRIM_VERSION" in ver.read_text()
+
+
+def test_ensure_rocm_version_headers_copy_from_system(tmp_path):
+    # A system install provides the header -> it is copied verbatim.
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
+    sysroot = tmp_path / "sys" / "include"
+    (sysroot / "hipcub").mkdir(parents=True)
+    (sysroot / "hipcub" / "hipcub_version.hpp").write_text("// system\n#define HIPCUB_VERSION 99\n")
+    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[sysroot])
+    assert (inc / "hipcub_version.hpp").read_text() == "// system\n#define HIPCUB_VERSION 99\n"
+
+
+def test_ensure_rocm_version_headers_noop_when_present(tmp_path):
+    # The header already exists (e.g. cache restore) -> left untouched.
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
+    (inc / "hipcub_version.hpp").write_text("#define HIPCUB_VERSION 1\n")
+    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[])
+    assert (inc / "hipcub_version.hpp").read_text() == "#define HIPCUB_VERSION 1\n"
+
+
+def test_ensure_rocm_version_headers_ignores_unrelated_config(tmp_path):
+    # A config.hpp that does NOT include the version header is ignored.
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "rocprim" / "rocprim" / "include" / "rocprim"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text("// no version include\n")
+    build_gunrock._ensure_rocm_version_headers(externals, system_roots=[])
+    assert not (inc / "rocprim_version.hpp").exists()
+
+
 # --- bare `graphbench build` dispatch ----------------------------------------
 
 
