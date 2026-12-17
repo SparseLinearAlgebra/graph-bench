@@ -232,30 +232,38 @@ def _add_rocm_to_prefix_path(env):
     print(f"ROCm root: {root} (added to CMAKE_PREFIX_PATH)")
 
 
-def _ensure_rocm_version_headers(externals=None, system_roots=None):
+def _ensure_rocm_version_headers(externals=None):
     """Ensure the bundled rocprim/hipcub version headers exist (AMD backend).
 
     Gunrock's FetchThrustCUB.cmake sparse-checkout fallback generates
     rocthrust_version.hpp but not the rocprim/hipcub siblings, so the bundled
     config.hpp fails to compile ('hipcub_version.hpp file not found' /
     'ROCPRIM_VERSION undeclared'). For each bundled <lib>/config.hpp that
-    includes <lib>_version.hpp, ensure that header exists next to it: copy it
-    from a system install if present, else emit a minimal stub defining the
-    version macros. No-op when the sparse-checkout is absent (find_package
-    path) or the headers already exist (e.g. restored from the build cache).
+    includes <lib>_version.hpp, ensure that header exists next to it.
+
+    The version macro MUST be a single integer token (major*100000 + minor*100
+    + patch): the bundled develop-branch config.hpp token-pastes it into an
+    inline namespace (e.g. ROCPRIM_300400_NS), so an expression like
+    '2 * 100000 + 13 * 100 + 1' (the format of packaged version headers) breaks
+    the token-paste. We therefore never copy a system header; instead we render
+    the bundled <lib>_version.hpp.in template (mirroring gunrock's rocthrust
+    handling) or, if the template is absent, emit a minimal single-integer stub.
+    No-op when the sparse-checkout is absent (find_package path) or the headers
+    already exist (e.g. restored from the build cache).
     """
     if externals is None:
         externals = GUNROCK_PATH / "externals"
     externals = pathlib.Path(externals)
     if not externals.is_dir():
         return
-    if system_roots is None:
-        system_roots = ["/usr/include", "/usr/local/include"]
-        rocm_root = detect_rocm_root()
-        if rocm_root:
-            system_roots.append(str(pathlib.Path(rocm_root) / "include"))
-    system_roots = [pathlib.Path(r) for r in system_roots]
+    # Single-integer version, mirroring gunrock's rocthrust default. The value
+    # only feeds the inline-namespace name and any #if version guards, so a
+    # recent, realistic default suffices. 300400 == 3.4.0 (the example in the
+    # develop-branch config.hpp comment).
+    major, minor, patch = 3, 4, 0
+    number = major * 100000 + minor * 100 + patch
     for lib in ("rocprim", "hipcub"):
+        LIB = lib.upper()
         for config_hpp in externals.rglob(f"{lib}/config.hpp"):
             try:
                 includes_ver = f"{lib}_version.hpp" in config_hpp.read_text(errors="replace")
@@ -263,31 +271,46 @@ def _ensure_rocm_version_headers(externals=None, system_roots=None):
                 continue
             if not includes_ver:
                 continue  # this config.hpp does not pull in the version header
-            ver_hpp = config_hpp.parent / f"{lib}_version.hpp"
+            d = config_hpp.parent
+            ver_hpp = d / f"{lib}_version.hpp"
             if ver_hpp.exists():
                 continue
-            src = next(
-                (
-                    root / lib / f"{lib}_version.hpp"
-                    for root in system_roots
-                    if (root / lib / f"{lib}_version.hpp").is_file()
-                ),
-                None,
-            )
-            if src is not None:
-                shutil.copyfile(src, ver_hpp)
-                print(f"copied {lib}_version.hpp from {src}")
+            template = d / f"{lib}_version.hpp.in"
+            if template.is_file():
+                content = template.read_text(errors="replace")
+                # The version placeholders use the lowercase lib name; the
+                # hipcub CCCL placeholders are uppercase.
+                for key, val in (
+                    (f"@{lib}_VERSION_NUMBER@", str(number)),
+                    (f"@{lib}_VERSION_MAJOR@", str(major)),
+                    (f"@{lib}_VERSION_MINOR@", str(minor)),
+                    (f"@{lib}_VERSION_PATCH@", str(patch)),
+                    ("@HIPCUB_CCCL_VERSION_NUMBER@", "300003"),
+                    ("@HIPCUB_CCCL_VERSION_MAJOR@", "3"),
+                    ("@HIPCUB_CCCL_VERSION_MINOR@", "0"),
+                    ("@HIPCUB_CCCL_VERSION_PATCH@", "3"),
+                ):
+                    content = content.replace(key, val)
+                ver_hpp.write_text(content)
+                print(f"generated {lib}_version.hpp from template {template}")
             else:
-                LIB = lib.upper()
-                ver_hpp.write_text(
+                stub = (
                     f"#ifndef {LIB}_VERSION_HPP_\n"
                     f"#define {LIB}_VERSION_HPP_\n"
-                    f"#define {LIB}_VERSION 2 * 100000 + 13 * 100 + 1\n"
-                    f"#define {LIB}_VERSION_MAJOR 2\n"
-                    f"#define {LIB}_VERSION_MINOR 13\n"
-                    f"#define {LIB}_VERSION_PATCH 1\n"
-                    f"#endif // {LIB}_VERSION_HPP_\n"
+                    f"#define {LIB}_VERSION {number}\n"
+                    f"#define {LIB}_VERSION_MAJOR {major}\n"
+                    f"#define {LIB}_VERSION_MINOR {minor}\n"
+                    f"#define {LIB}_VERSION_PATCH {patch}\n"
                 )
+                if lib == "hipcub":
+                    stub += (
+                        "#define HIPCUB_CCCL_VERSION 300003\n"
+                        "#define HIPCUB_CCCL_VERSION_MAJOR 3\n"
+                        "#define HIPCUB_CCCL_VERSION_MINOR 0\n"
+                        "#define HIPCUB_CCCL_VERSION_PATCH 3\n"
+                    )
+                stub += f"#endif // {LIB}_VERSION_HPP_\n"
+                ver_hpp.write_text(stub)
                 print(f"generated minimal {lib}_version.hpp stub at {ver_hpp}")
 
 
