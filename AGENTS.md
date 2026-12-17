@@ -184,11 +184,12 @@ One JSON object per line:
    were infeasible).
 8. **spla is pinned to an untagged main commit** (`401722e`, the tip of
    `main`; the spla repo publishes no release tags at all). The pin was
-   bumped from `b7d2159` (which added PoCL CPU support, gh-235) to pick up
-   correctness fixes (BFS pull-mode transpose, sssp feedback counting,
-   MtxLoader index validation). Don't "upgrade" it without understanding
-   the `pocl_cpu` vendor token used by `opencl_enum.py`/`collect.py`/
-   `benchmark.py` (it depends on spla >= b7d2159).
+   bumped from `b7d2159` (which includes PoCL CPU support from gh-235,
+   `d0b1b64`) to pick up correctness fixes (BFS pull-mode transpose, sssp
+   feedback counting, MtxLoader index validation). Don't "upgrade" it
+   without understanding the `pocl_cpu` vendor token used by
+   `opencl_enum.py`/`collect.py`/`benchmark.py` (it depends on spla >=
+   b7d2159).
 9. **The smoke runner's opencl indices are bootstrapped, not curated.**
     The committed `i7-4790-gt1030-rx6750xt` entry in `results/hosts.json`
     has no `opencl` mappings: spla's ICD-loader ordering (gotcha #3) can only
