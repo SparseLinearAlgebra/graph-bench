@@ -142,6 +142,29 @@ def test_select_graphs_default_per_algo():
     assert len(gs) == len({g.id for g in gs})
 
 
+def test_select_graphs_algo_subset_union():
+    # Comma-separated subset: order-preserving deduped union of the lists.
+    gs = run.select_graphs(None, "bfs,pr")
+    seen, expected = set(), []
+    for algo in ("bfs", "pr"):
+        for g in dataset.GRAPHS[algo]:
+            if g.id not in seen:
+                seen.add(g.id)
+                expected.append(g.id)
+    assert [g.id for g in gs] == expected
+
+
+def test_select_graphs_algo_subset_strips_whitespace():
+    assert run.select_graphs(None, "bfs, pr") == run.select_graphs(None, "bfs,pr")
+
+
+def test_select_graphs_unknown_algo_exits():
+    with pytest.raises(SystemExit):
+        run.select_graphs(None, "bogus")
+    with pytest.raises(SystemExit):
+        run.select_graphs(None, "bfs,bogus")
+
+
 def test_skipped_records_shape():
     host = {"id": "h", "tools": {}}
     devices = [{"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"}]

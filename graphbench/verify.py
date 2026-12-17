@@ -207,7 +207,11 @@ def main(argv=None):
     ap.add_argument(
         "--device", default="all", help="Device id(s) from hosts.json, comma separated, or 'all'"
     )
-    ap.add_argument("--algo", default="all", help="Algorithm to test [all, bfs, sssp, pr, tc]")
+    ap.add_argument(
+        "--algo",
+        default="all",
+        help="Algorithm(s) to test, comma separated [all, bfs, sssp, pr, tc]",
+    )
     ap.add_argument("--tool", default="all", help="Tool to test [all, gunrock, lagraph, spla]")
     ap.add_argument(
         "--graph", help="Comma separated graph ids to verify (default: all graphs of each algo)"

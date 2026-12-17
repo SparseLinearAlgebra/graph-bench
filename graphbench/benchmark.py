@@ -199,7 +199,11 @@ def main(argv=None):
     parser.add_argument(
         "--device", default="all", help="Device id(s) from hosts.json, comma separated, or 'all'"
     )
-    parser.add_argument("--algo", default="all", help="Algorithm to test [all, bfs, sssp, pr, tc]")
+    parser.add_argument(
+        "--algo",
+        default="all",
+        help="Algorithm(s) to test, comma separated [all, bfs, sssp, pr, tc]",
+    )
     parser.add_argument("--tool", default="all", help="Tool to test [all, gunrock, lagraph, spla]")
     parser.add_argument(
         "--num-iterations",
