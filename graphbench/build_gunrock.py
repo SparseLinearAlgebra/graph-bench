@@ -1,16 +1,71 @@
 import argparse
 import itertools
 import os
+import re
 import subprocess
 
-from . import config
+from . import config, preflight
 
 GUNROCK_PATH = config.DEPS / "gunrock"
-GUNROCK_BUILD = GUNROCK_PATH / "build"
 GUNROCK_TARGETS = ["bfs", "sssp", "pr", "tc"]
 GUNROCK_PATCH = config.ROOT / "patches" / "gunrock-v2.2.0-atomic-fix.patch"
 # Marker string that indicates the atomic fix is already present in math.hxx.
 _ATOMIC_FIX_MARKER = "defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__)"
+
+
+def _run_cmd(cmd):
+    try:
+        return subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8", "replace")
+    except Exception:
+        return None
+
+
+def build_dir(backend: str):
+    """Per-backend build dir: deps/gunrock/build-<backend>.
+
+    This is the path driver_gunrock/verify already look in, so building
+    directly here removes the old manual-rename step (audit A2).
+    """
+    return GUNROCK_PATH / f"build-{backend}"
+
+
+def detect_cuda_arch():
+    """Highest CUDA compute capability on this host as 'NN' (e.g. '61' for a
+    GT 1030), or None when nvidia-smi is unavailable/has no GPU."""
+    out = _run_cmd(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"])
+    if not out:
+        return None
+    caps = [line.strip() for line in out.splitlines() if line.strip()]
+    if not caps:
+        return None
+    best = max(caps, key=lambda c: tuple(int(x) for x in c.split(".")))
+    return "".join(best.split("."))
+
+
+def detect_hip_arch():
+    """First AMD gfx target reported by rocminfo (e.g. 'gfx1031'), or None."""
+    out = _run_cmd(["rocminfo"])
+    if not out:
+        return None
+    m = re.search(r"\bgfx\d+\b", out)
+    return m.group(0) if m else None
+
+
+def resolve_arch(backend: str, arch):
+    """Auto-detect the gunrock target arch; fall back to the built-in default
+    with a warning when detection is impossible (pass --arch to override)."""
+    if arch:
+        return arch
+    detected = detect_cuda_arch() if backend == "nvidia" else detect_hip_arch()
+    if detected:
+        print(f"Auto-detected {backend} arch: {detected}")
+        return detected
+    fallback = "70" if backend == "nvidia" else "gfx90a"
+    print(
+        f"warning: could not auto-detect the {backend} arch; falling back to "
+        f"'{fallback}' (pass --arch to override)"
+    )
+    return fallback
 
 
 def apply_patches():
@@ -51,8 +106,17 @@ def apply_patches():
 
 
 def build(args):
+    preflight.check_tools(
+        {
+            "cmake": "gunrock build",
+            "patch": "gunrock atomic-fix patch",
+            "nvcc" if args.backend == "nvidia" else "hipcc": f"gunrock {args.backend} backend",
+        }
+    )
     if apply_patches() != 0:
         return 1
+    arch = resolve_arch(args.backend, args.arch)
+    bdir = build_dir(args.backend)
     try:
         env = os.environ.copy()
         if args.cc:
@@ -65,10 +129,10 @@ def build(args):
         # Gunrock v2.x ("essentials") requires exactly one backend to be ON.
         if args.backend == "nvidia":
             backend_flags = ["-DESSENTIALS_NVIDIA_BACKEND=ON", "-DESSENTIALS_AMD_BACKEND=OFF"]
-            arch_flag = f"-DCMAKE_CUDA_ARCHITECTURES={args.arch}"
+            arch_flag = f"-DCMAKE_CUDA_ARCHITECTURES={arch}"
         else:
             backend_flags = ["-DESSENTIALS_AMD_BACKEND=ON", "-DESSENTIALS_NVIDIA_BACKEND=OFF"]
-            arch_flag = f"-DCMAKE_HIP_ARCHITECTURES={args.arch}"
+            arch_flag = f"-DCMAKE_HIP_ARCHITECTURES={arch}"
 
         # Unit tests: gunrock defaults to ON for NVIDIA, OFF for AMD.
         if args.tests:
@@ -85,7 +149,7 @@ def build(args):
                 "cmake",
                 str(GUNROCK_PATH),
                 "-B",
-                str(GUNROCK_BUILD),
+                str(bdir),
                 *backend_flags,
                 arch_flag,
                 *args.extra_cmake,
@@ -93,7 +157,7 @@ def build(args):
             env=env,
         )
         subprocess.check_call(
-            ["cmake", "--build", str(GUNROCK_BUILD)]
+            ["cmake", "--build", str(bdir)]
             + list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS]))
             + ["-j", str(args.j)]
         )
@@ -116,9 +180,10 @@ def main(argv=None):
     )
     parser.add_argument(
         "--arch",
-        default="70",
+        default=None,
         help="Target architecture. NVIDIA: compute cap e.g. 70 (V100), 80 (A100). "
-        "AMD: gfx target e.g. gfx90a, gfx90c, gfx942",
+        "AMD: gfx target e.g. gfx90a, gfx90c, gfx942. "
+        "Default: auto-detect (nvidia-smi / rocminfo), with a warning on fallback",
     )
     parser.add_argument("--cc", default=None, help="Path to CC compiler")
     parser.add_argument("--cxx", default=None, help="Path to CXX compiler")
