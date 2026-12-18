@@ -45,7 +45,7 @@ jobs:
     # The runner is a single machine: a new push to the same branch cancels
     # the superseded run instead of letting stale runs queue.
     concurrency:
-      group: smoke-${{ github.workflow }}-${{ github.ref }}
+      group: smoke-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
@@ -62,7 +62,7 @@ jobs:
       - name: Set up GPU toolchain PATH
         run: |
           for d in /usr/local/cuda/bin /opt/rocm/bin; do
-            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+            if [ -d "$d" ]; then echo "$d" >> "$GITHUB_PATH"; fi
           done
 
       # The smoke floor requires BOTH gunrock backends (nvcc for CUDA, hipcc
