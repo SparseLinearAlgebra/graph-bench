@@ -1,4 +1,4 @@
-"""Build spla (OpenCL) with cmake (Unix Makefiles) into deps/spla/build/.
+"""Build spla (OpenCL) with cmake into deps/spla/build/.
 
 Produces the four algorithm examples (bfs, sssp, pr, tc), the convert tool
 used for dataset preparation (.mtx -> .conv), and the opencl_enum
@@ -7,7 +7,6 @@ device-enumeration tool (see opencl_enum.py).
 
 import argparse
 import itertools
-import shutil
 import subprocess
 
 from . import config, preflight
@@ -50,23 +49,8 @@ def _apply_opencl_enum_patch():
     return 0
 
 
-def _wipe_foreign_build():
-    """Wipe the build dir if it was configured with a different CMake
-    generator (e.g. a pre-change Ninja build), which would otherwise trip a
-    generator-mismatch error when reconfiguring with Unix Makefiles."""
-    cache = SPLA_BUILD / "CMakeCache.txt"
-    if not cache.exists():
-        return
-    for line in cache.read_text().splitlines():
-        if line.startswith("CMAKE_GENERATOR:INTERNAL="):
-            if line.split("=", 1)[1] != "Unix Makefiles":
-                shutil.rmtree(SPLA_BUILD, ignore_errors=True)
-            return
-
-
 def build(args):
     preflight.check_tools({"cmake": "spla build", "patch": "spla opencl_enum patch"})
-    _wipe_foreign_build()
     if _apply_opencl_enum_patch() != 0:
         return 1
     try:
@@ -77,8 +61,6 @@ def build(args):
                 str(SPLA_PATH),
                 "-B",
                 str(SPLA_BUILD),
-                "-G",
-                "Unix Makefiles",
                 "-DCMAKE_BUILD_TYPE=Release",
             ]
         )

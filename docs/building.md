@@ -35,11 +35,10 @@ requirements).
 python3 -m graphbench build spla [--j N]
 ```
 
-Builds the pinned spla submodule (`deps/spla`) with cmake (Unix Makefiles)
-into `deps/spla/build/`. The four algorithm examples (`bfs`, `sssp`, `pr`,
-`tc`) land in `deps/spla/build/`. A build dir configured with a different
-generator (e.g. a pre-change Ninja build) is wiped and reconfigured
-automatically.
+Builds the pinned spla submodule (`deps/spla`) with cmake (the platform's
+default generator) into `deps/spla/build/`. The four algorithm examples
+(`bfs`, `sssp`, `pr`, `tc`) and the `opencl_enum` device-enumeration tool
+land in `deps/spla/build/`.
 
 ## gunrock — dual backend
 
