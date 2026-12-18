@@ -6,7 +6,7 @@ Three tracks, in three workflows:
 |:---------|:------|:-----|:-----|
 | [`ci.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/ci.yml) | GitHub-hosted | every PR + push | unit tests (Python 3.10 + 3.15 matrix), lint (ruff check, ruff format, mypy), docs build (`mkdocs build --strict`) |
 | [`dashboard.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/dashboard.yml) | GitHub-hosted | PR: validate · push to `main` / manual: deploy | validate `results/`; build the combined site (dashboard at `/`, docs at `/docs/`) and deploy to GitHub Pages |
-| [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + PRs (path-filtered) / manual | build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
+| [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + `dev` + PRs (no path filter) / manual | build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
 
 All steps run through `uv` with `--locked`, so a stale `uv.lock` fails the
 build (complements Dependabot's `uv.lock` tracking).
@@ -40,12 +40,13 @@ so build + smoke verification happen there; dev machines stay lean.
 
 - `runs-on: self-hosted` — the runner advertises the generic `self-hosted`
   **label**, not its hostname; matching anything else queues forever.
-- Triggers: push to `main`, **pull requests**, and manual dispatch — all
-  path-filtered to pipeline-relevant changes (`graphbench/**`, `deps/**`,
-  `patches/**`, `metafiles/**`, `results/hosts.json`, `pyproject.toml`,
-  `uv.lock`, the workflow itself). Fork PRs can't reach self-hosted runners
-  (GitHub restriction); this repo pushes branches directly, so every PR is
-  eligible.
+- Triggers: push to `main` and `dev`, **pull requests**, and manual dispatch
+  — **no path filter**, so every push/PR runs the smoke and the merged /
+  integrated state is always validated (not just pushes that happen to touch
+  pipeline files). Feature branches are covered by the `pull_request`
+  trigger, so they don't double-run on the `push` trigger. Fork PRs can't
+  reach self-hosted runners (GitHub restriction); this repo pushes branches
+  directly, so every PR is eligible.
 - 120-minute timeout. `concurrency` (grouped per `github.ref`,
   `cancel-in-progress: true`): a new push to the same branch cancels the
   superseded run — the runner is a single machine, so stale runs must not

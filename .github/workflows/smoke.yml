@@ -1,13 +1,13 @@
 # Self-hosted smoke CI: pipeline regression test on the benchmark runner.
 #
-#   push to main / pull request / manual dispatch -> build all tools ->
+#   push to main/dev / pull request / manual dispatch -> build all tools ->
 #   LAGraph verify-capable rebuild -> `graphbench smoke` (tiny graphs on
 #   every available cell + expected-capability floor, see
 #   metafiles/smoke_expectations.json).
 #
-# Modeled on spla's self-hosted workflow (checkout with submodules, path
-# filters). The runner is the only machine with the full GPU stack, so this
-# is where build + smoke verification happens (dev machines stay lean).
+# Modeled on spla's self-hosted workflow (checkout with submodules). The
+# runner is the only machine with the full GPU stack, so this is where build
+# + smoke verification happens (dev machines stay lean).
 #
 # PRs: fork PRs cannot run on self-hosted runners (GitHub restriction), but
 # this repo's workflow pushes branches directly, so every PR is eligible.
@@ -23,20 +23,15 @@
 name: smoke
 
 on:
+  # No path filter: the smoke runs on EVERY push to main/dev and every PR,
+  # so the merged/integrated state is always validated (not just pushes that
+  # happen to touch pipeline files). Feature branches are covered by the
+  # pull_request trigger, so they don't double-run here.
   push:
     branches:
       - main
-    paths: &smoke-paths
-      - ".github/workflows/smoke.yml"
-      - "graphbench/**"
-      - "deps/**"
-      - "patches/**"
-      - "metafiles/**"
-      - "results/hosts.json"
-      - "pyproject.toml"
-      - "uv.lock"
+      - dev
   pull_request:
-    paths: *smoke-paths
   workflow_dispatch:
 
 jobs:
