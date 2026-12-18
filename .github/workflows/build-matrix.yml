@@ -1,17 +1,18 @@
-# Cross-platform build CI: compile every buildable tool on Windows and macOS.
+# Windows build CI: compile every buildable tool on Windows.
 #
-#   push to main/dev / manual dispatch -> build matrix (os x tool)
+#   push to main/dev / manual dispatch -> build matrix (tool)
 #
 # The self-hosted smoke runner already covers Linux comprehensively (all tools,
-# both gunrock backends, real GPUs), so this workflow adds the OSes it cannot:
-# Windows (spla, gunrock-nvidia, lagraph) and macOS (spla, lagraph). Hosted
+# both gunrock backends, real GPUs), so this workflow adds Windows
+# (spla, gunrock-nvidia, lagraph). macOS is in its own workflow
+# (build-macos.yml) because GitHub's arm64 macOS runners are capacity-
+# constrained and would otherwise mark this run red on infra cancels. Hosted
 # runners have no GPUs, so this is a COMPILE test (toolkits present, no device).
 #
 # Excluded cells: gunrock-amd (ROCm is Linux-only) and gunrock on macOS (no
-# CUDA/ROCm). spla on macOS uses the system OpenCL framework (deprecated); the
-# cell is dropped if it proves too hard to configure.
+# CUDA/ROCm; see build-macos.yml).
 #
-# Toolchain setup is OS/tool-specific and lives in the `Set up ...` steps below
+# Toolchain setup is tool-specific and lives in the `Set up ...` steps below
 # (each gated by an `if:` on the matrix). The build step is uniform.
 
 name: build-matrix
@@ -25,23 +26,20 @@ on:
 
 jobs:
   build:
-    name: build (${{ matrix.os }} / ${{ matrix.tool }})
-    runs-on: ${{ matrix.os }}
+    name: build (windows-latest / ${{ matrix.tool }})
+    runs-on: windows-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Windows
-          - os: windows-latest
-            tool: spla
+          - tool: spla
             # -DSPLA_BUILD_TESTS=OFF: skip spla's unit tests. Their POST_BUILD
             # step copies the spla DLL into build/tests assuming a flat output
             # dir, which the multi-config VS generator breaks (it builds into
             # build/<config>/). The six benchmark targets are unaffected.
             build_args: "spla --extra-cmake -DSPLA_BUILD_TESTS=OFF"
-          - os: windows-latest
-            tool: gunrock-nvidia
+          - tool: gunrock-nvidia
             # --cudacxx cl: set CUDAHOSTCXX=cl so build_gunrock's host-compat
             # preflight skips the GCC check (cl is not GCC; the runner's MinGW
             # g++ 15 exceeds CUDA 12.9's max host GCC 14). CXX is left unset so
@@ -50,15 +48,7 @@ jobs:
             # --tests off: skip gunrock's googletest FetchContent (the four
             # example targets don't need it) to avoid a configure-time fetch.
             build_args: "gunrock --backend nvidia --cudacxx cl --tests off"
-          - os: windows-latest
-            tool: lagraph
-            build_args: "lagraph"
-          # macOS
-          - os: macos-latest
-            tool: spla
-            build_args: "spla"
-          - os: macos-latest
-            tool: lagraph
+          - tool: lagraph
             build_args: "lagraph"
     steps:
       - uses: actions/checkout@v7
@@ -71,7 +61,7 @@ jobs:
           version: "0.13.9"
           enable-cache: true
 
-      # --- Toolchain setup (OS/tool-specific) --------------------------------
+      # --- Toolchain setup (tool-specific) ------------------------------------
       # spla: cmake + a C++ compiler (preinstalled on hosted runners); the ICD
       # loader is bundled, so no GPU/ICD is needed to compile.
       # gunrock-nvidia: needs nvcc (the CUDA toolkit).
@@ -90,7 +80,7 @@ jobs:
       #   - The action adds CUDA_PATH/bin to PATH for the build step. The host
       #     compiler is set via --cudacxx cl in build_args (see the matrix).
       - name: Set up CUDA toolkit (Windows / gunrock-nvidia)
-        if: matrix.os == 'windows-latest' && matrix.tool == 'gunrock-nvidia'
+        if: matrix.tool == 'gunrock-nvidia'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: '12.9.2'
@@ -101,7 +91,7 @@ jobs:
       # only install that omits it would otherwise surface late as a cryptic
       # link error. The action exports CUDA_PATH to GITHUB_ENV.
       - name: Verify CUDA driver API (Windows / gunrock-nvidia)
-        if: matrix.os == 'windows-latest' && matrix.tool == 'gunrock-nvidia'
+        if: matrix.tool == 'gunrock-nvidia'
         shell: pwsh
         run: |
           if (-not (Test-Path "$env:CUDA_PATH\lib\x64\cuda.lib")) {
@@ -121,32 +111,12 @@ jobs:
       #     .conda (zip) package, which build_lagraph.py's bz2-only extractor
       #     (tarfile.open(..., "r:bz2")) cannot read.
       - name: Set up make + GraphBLAS (Windows / lagraph)
-        if: matrix.os == 'windows-latest' && matrix.tool == 'lagraph'
+        if: matrix.tool == 'lagraph'
         shell: pwsh
         run: |
           make --version
           Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=MinGW Makefiles"
           Write-Host "lagraph toolchain: MinGW make + CMAKE_GENERATOR=MinGW Makefiles"
-
-      - name: Set up macOS toolchain (spla / lagraph)
-        if: matrix.os == 'macos-latest'
-        run: |
-          # Xcode Command Line Tools (clang, make) are preinstalled on hosted
-          # macOS runners; confirm they resolve (lagraph builds with `make`).
-          xcode-select -p
-          cc --version | head -1
-          make --version | head -1
-          # spla links the system OpenCL framework (find_package(OpenCL
-          # REQUIRED) in deps/spla/CMakeLists.txt). Apple deprecated OpenCL in
-          # macOS 10.14 (Mojave) but the SDK still ships it; report whether the
-          # framework is present so a missing-framework failure is unambiguous.
-          # If it is absent, drop the macOS spla cell (see the workflow header).
-          sdk="$(xcrun --show-sdk-path)"
-          if [ -d "$sdk/System/Library/Frameworks/OpenCL.framework" ]; then
-            echo "OpenCL framework: present in SDK ($sdk)"
-          else
-            echo "::warning::OpenCL framework not found in the SDK; the spla cell will likely fail"
-          fi
 
       # --- Build -------------------------------------------------------------
       - name: Build ${{ matrix.tool }}
