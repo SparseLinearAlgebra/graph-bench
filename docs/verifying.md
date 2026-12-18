@@ -60,7 +60,7 @@ Mitigations:
 2. **Hard exit** — `benchmark.py` verifies the mapping before running spla and
    **hard-exits** rather than producing numbers for the wrong device: on a
    verified mismatch (the registry disagrees with what spla sees), and when the
-   mapping *cannot be verified at all* (the spla probe fails — e.g. spla not
+   mapping *cannot be verified at all* (the `opencl_enum` tool fails — e.g. spla not
    built or no OpenCL ICD). Running spla on an unverified mapping risks the
    wrong device or a silent CPU fallback, so it refuses to continue. (The check
    is skipped when spla will not run — filtered out or not built.)
