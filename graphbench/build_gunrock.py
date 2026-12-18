@@ -103,6 +103,62 @@ def detect_rocm_root():
     return None
 
 
+def detect_rocm_version():
+    """Installed ROCm release version (e.g. '7.2.4'), or None.
+
+    Reads ``<rocm>/.info/version`` (written by the ROCm installer); falls back
+    to parsing a versioned install-dir name (e.g. ``/opt/rocm-7.2.4``). This is
+    the ROCm *release* version, not the HIP packaging version (``7.2.53211``)
+    that hip-config reports -- the rocm-libraries release tags are keyed on the
+    former (``rocm-7.2.4``).
+    """
+    root = detect_rocm_root()
+    if not root:
+        return None
+    info = os.path.join(root, ".info", "version")
+    if os.path.exists(info):
+        try:
+            v = pathlib.Path(info).read_text().strip()
+        except OSError:
+            v = ""
+        if re.fullmatch(r"\d+\.\d+(\.\d+)?", v):
+            return v
+    # Fallback: a versioned install dir, e.g. /opt/rocm-7.2.4
+    m = re.search(r"rocm-(\d+\.\d+(?:\.\d+)?)$", root.rstrip("/"))
+    return m.group(1) if m else None
+
+
+def resolve_rocm_ref(args):
+    """The rocm-libraries ref for the AMD backend, or None (use the built-in
+    default). Priority: an explicit ``-DROCM_LIBRARIES_REF`` already in
+    ``extra_cmake`` > ``--rocm-ref`` > the auto-detected ROCm version.
+
+    rocm-libraries only publishes ``rocm-7.x`` release tags, so a detected
+    non-7.x version still yields ``rocm-<ver>`` (the closest intent) but with a
+    warning that the tag may not exist and how to override it.
+    """
+    if any(a.startswith("-DROCM_LIBRARIES_REF") for a in args.extra_cmake):
+        return None  # the user already set it explicitly
+    if getattr(args, "rocm_ref", None):
+        return args.rocm_ref
+    ver = detect_rocm_version()
+    if not ver:
+        print(
+            "warning: could not auto-detect the ROCm version; using the built-in "
+            "rocm-libraries default (override with --rocm-ref)"
+        )
+        return None
+    ref = f"rocm-{ver}"
+    print(f"Auto-detected ROCm {ver}; using rocm-libraries ref '{ref}'")
+    if not ver.startswith("7."):
+        print(
+            f"warning: rocm-libraries only publishes rocm-7.x release tags, so "
+            f"'{ref}' may not exist. If the build fails to fetch it, override "
+            f"with --rocm-ref=<tag>."
+        )
+    return ref
+
+
 def resolve_arch(backend: str, arch):
     """Auto-detect the gunrock target arch; fall back to the built-in default
     with a warning when detection is impossible (pass --arch to override)."""
@@ -516,22 +572,26 @@ def build(args):
                 f"-DESSENTIALS_BUILD_TESTS={'ON' if args.tests == 'on' else 'OFF'}"
             )
 
+        # AMD: pin the rocm-libraries checkout to a ref matching the installed
+        # ROCm (auto-detected, or --rocm-ref / -DROCM_LIBRARIES_REF override).
+        rocm_ref = resolve_rocm_ref(args) if args.backend == "amd" else None
+
         print(f"Build gunrock ({args.backend} backend) inside {GUNROCK_PATH} directory")
         print(
             f"Using env: CC={env.get('CC')} CXX={env.get('CXX')} CUDAHOSTCXX={env.get('CUDAHOSTCXX')}"
         )
-        subprocess.check_call(
-            [
-                "cmake",
-                str(GUNROCK_PATH),
-                "-B",
-                str(bdir),
-                *backend_flags,
-                arch_flag,
-                *args.extra_cmake,
-            ],
-            env=env,
-        )
+        cmake_cmd = [
+            "cmake",
+            str(GUNROCK_PATH),
+            "-B",
+            str(bdir),
+            *backend_flags,
+            arch_flag,
+        ]
+        if rocm_ref:
+            cmake_cmd.append(f"-DROCM_LIBRARIES_REF={rocm_ref}")
+        cmake_cmd.extend(args.extra_cmake)
+        subprocess.check_call(cmake_cmd, env=env)
         if args.backend == "amd":
             _ensure_rocm_version_headers()
             if _apply_rocm_nv_if_target_patch() != 0:
@@ -564,6 +624,12 @@ def main(argv=None):
         help="Target architecture. NVIDIA: compute cap e.g. 70 (V100), 80 (A100). "
         "AMD: gfx target e.g. gfx90a, gfx90c, gfx942. "
         "Default: auto-detect (nvidia-smi / rocminfo), with a warning on fallback",
+    )
+    parser.add_argument(
+        "--rocm-ref",
+        default=None,
+        help="rocm-libraries ref to check out (AMD only), e.g. rocm-7.2.4. "
+        "Default: auto-detect from the installed ROCm version",
     )
     parser.add_argument("--cc", default=None, help="Path to the C compiler (sets CC)")
     parser.add_argument("--cxx", default=None, help="Path to the C++ compiler (sets CXX)")

@@ -10,6 +10,7 @@ from graphbench import (
     benchmark,
     build_all,
     build_gunrock,
+    build_spla,
     collect,
     config,
     dataset,
@@ -103,6 +104,7 @@ def build_stage_env(tmp_path, monkeypatch):
     (deps / "gunrock" / "CMakeLists.txt").touch()
     monkeypatch.setattr(config, "DEPS", deps)
     monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(preflight, "missing", lambda tools: {})
     monkeypatch.setattr(build_all, "detect_backends", lambda: ["nvidia", "amd"])
     monkeypatch.setattr(run, "spla_built", lambda root=None: True)
     monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
@@ -115,13 +117,123 @@ def build_stage_env(tmp_path, monkeypatch):
 def test_build_stage_dual_backend(build_stage_env):
     # Both toolkits detected (self-hosted runner): gunrock is built for BOTH
     # backends, each into its own build dir; no error is raised.
-    run._build_stage(SimpleNamespace(backend=None, arch=None, j=4))
+    run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
     assert build_stage_env == ["nvidia", "amd"]
 
 
 def test_build_stage_backend_filter(build_stage_env):
-    run._build_stage(SimpleNamespace(backend="amd", arch=None, j=4))
+    run._build_stage(SimpleNamespace(backend="amd", arch=None, j=4, rocm_ref=None))
     assert build_stage_env == ["amd"]
+
+
+def test_build_stage_best_effort_continues_on_failure(tmp_path, monkeypatch, capsys):
+    # A tool that fails to build is skipped, NOT fatal: the pipeline
+    # continues with whatever built (here: lagraph only).
+    deps = tmp_path / "deps"
+    (deps / "spla").mkdir(parents=True)
+    (deps / "spla" / "CMakeLists.txt").touch()
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(preflight, "missing", lambda tools: {})
+    monkeypatch.setattr(build_all, "detect_backends", lambda: [])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: False)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    monkeypatch.setattr(build_spla, "build", lambda args: 1)  # non-zero = failure
+    available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    assert available == {"lagraph"}
+    assert "spla build failed" in capsys.readouterr().out
+
+
+def test_build_stage_skips_missing_toolchain(tmp_path, monkeypatch, capsys):
+    # A detected backend whose compiler is missing is skipped (not fatal).
+    deps = tmp_path / "deps"
+    (deps / "gunrock").mkdir(parents=True)
+    (deps / "gunrock" / "CMakeLists.txt").touch()
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(preflight, "missing", lambda tools: {"hipcc": "gunrock amd backend"})
+    monkeypatch.setattr(build_all, "detect_backends", lambda: ["amd"])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: True)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    monkeypatch.setattr(run, "gunrock_built", lambda root=None, backend="nvidia": False)
+    built = []
+    monkeypatch.setattr(build_gunrock, "build", lambda args: built.append(args.backend) or 0)
+    available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    assert available == {"spla", "lagraph"}
+    assert built == []  # gunrock never attempted
+    assert "hipcc missing" in capsys.readouterr().out
+
+
+def test_run_main_exits_when_no_tools_available(run_env, monkeypatch):
+    # Nothing built and nothing buildable -> a clear error, not a silent no-op.
+    monkeypatch.setattr(run, "_build_stage", lambda args: set())
+    with pytest.raises(SystemExit) as exc:
+        run.main(
+            ["--graph", "synth1k", "--algo", "bfs", "--tool", "lagraph", "--device", "host-cpu"]
+        )
+    assert "no tools are available" in str(exc.value)
+
+
+def test_tool_available_per_backend():
+    # Gunrock is keyed per backend: a host that built only the nvidia backend
+    # skips gunrock on its amd GPU (and vice versa).
+    avail = {"spla", "gunrock:nvidia", "lagraph"}
+    assert benchmark._tool_available("spla", {"vendor": "nvidia"}, avail)
+    assert benchmark._tool_available("lagraph", {"vendor": "unknown"}, avail)
+    assert benchmark._tool_available("gunrock", {"vendor": "nvidia"}, avail)
+    assert not benchmark._tool_available("gunrock", {"vendor": "amd"}, avail)
+
+
+def test_tool_name_available():
+    # A tool requested by NAME is available if any of its backends built
+    # (gunrock is keyed per backend).
+    avail = {"spla", "gunrock:nvidia", "lagraph"}
+    assert run._tool_name_available("spla", avail)
+    assert run._tool_name_available("lagraph", avail)
+    assert run._tool_name_available("gunrock", avail)
+    assert not run._tool_name_available("gunrock", {"spla", "lagraph"})
+    assert not run._tool_name_available("spla", {"lagraph"})
+
+
+def test_run_main_requested_tool_not_available_exits(run_env, monkeypatch):
+    # S4: --tool gunrock but gunrock didn't build (no backend) -> a clear
+    # error, not a successful-looking empty run (every cell "Skip (not built)").
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+    with pytest.raises(SystemExit) as exc:
+        run.main(
+            ["--graph", "synth1k", "--algo", "bfs", "--tool", "gunrock", "--device", "host-cpu"]
+        )
+    assert "none of the requested tool(s)" in str(exc.value)
+
+
+def test_run_main_spla_needed_for_conv_exits_early(run_env, monkeypatch):
+    # S2: spla didn't build and the selected graph lacks its .conv -> exit
+    # BEFORE downloading (spla produces the .conv that gunrock/lagraph read).
+    g = dataset.GRAPHS_DATA["synth1k"]
+    monkeypatch.setattr(g, "path", lambda: run_env.parent / "synth1k.conv", raising=False)
+    monkeypatch.setattr(run, "_build_stage", lambda args: {"lagraph"})  # no spla
+    with pytest.raises(SystemExit) as exc:
+        run.main(
+            ["--graph", "synth1k", "--algo", "bfs", "--tool", "lagraph", "--device", "host-cpu"]
+        )
+    assert "spla is required to convert" in str(exc.value)
+
+
+def test_run_main_calls_verify_opencl_mapping_before_data(run_env, monkeypatch):
+    # S3: run.main verifies the OpenCL mapping (with the resolved tool_filter
+    # and available set) before the data stage.
+    calls = []
+    monkeypatch.setattr(
+        benchmark,
+        "verify_opencl_mapping",
+        lambda devices, tool_filter, available: calls.append((tool_filter, available)),
+    )
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+    run.main(["--graph", "synth1k", "--algo", "bfs", "--tool", "lagraph", "--device", "host-cpu"])
+    assert len(calls) == 1
+    tool_filter, available = calls[0]
+    assert tool_filter == {"lagraph"}
+    assert "lagraph" in available and "spla" in available
 
 
 def test_select_graphs_explicit():
@@ -188,7 +300,17 @@ def test_skipped_records_respect_tool_filter():
 def test_run_main_passthrough_and_resume(run_env, monkeypatch):
     captured = {}
 
-    def fake_run_bench(host, devices, algos, tool_filter, graphs, params, out, completed=None):
+    def fake_run_bench(
+        host,
+        devices,
+        algos,
+        tool_filter,
+        graphs,
+        params,
+        out,
+        completed=None,
+        available_tools=None,
+    ):
         captured.update(
             host=host,
             devices=devices,
@@ -234,7 +356,7 @@ def test_run_main_rerun_clears_completed(run_env, monkeypatch):
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
             captured.update(completed=completed)
         ),
     )
@@ -272,7 +394,7 @@ def test_run_main_infeasible_graph_records_skipped(run_env, monkeypatch, capsys)
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
             captured.update(graphs=graphs)
         ),
     )
@@ -395,7 +517,7 @@ def test_run_source_flag_is_int(run_env, monkeypatch):
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
             captured.update(params=params)
         ),
     )

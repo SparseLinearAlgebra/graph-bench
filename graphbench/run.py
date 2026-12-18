@@ -1,8 +1,11 @@
 """One-command benchmark pipeline: build -> register -> data -> bench.
 
 Stages (each skipped when its outcome is already present):
-  1. build   - spla (always), gunrock (when nvcc/hipcc is present), lagraph
-               (always; clones + builds SuiteSparse:GraphBLAS on first run)
+  1. build   - spla, gunrock (per detected nvcc/hipcc backend), lagraph
+               (clones + builds SuiteSparse:GraphBLAS on first run).
+               Best-effort: a tool that fails to build, or whose toolchain
+               is missing, is skipped (with a warning) rather than fatal;
+               the bench runs only the tools that actually built.
   2. host    - resolve this machine against results/hosts.json by hardware
                fingerprint; a brand-new machine is auto-registered under its
                derived hardware slug (e.g. i7-4790-gt1030-rx6750xt)
@@ -70,61 +73,131 @@ def lagraph_built(root=None):
 
 
 def _build_stage(args):
+    """Build the tools this host can build (best-effort).
+
+    A tool that fails to build - or whose required toolchain is missing - is
+    recorded and skipped, NOT fatal: the pipeline continues with whatever
+    built (or was already built). This is what makes the one-command path work
+    for a new user with a partial/finicky setup (e.g. a GPU toolkit that won't
+    build) instead of dying before any results. Returns the set of available
+    tool keys - ``{"spla", "gunrock:nvidia", "gunrock:amd", "lagraph"}`` - so
+    the bench stage runs only these (an unbuilt tool is skipped rather than
+    producing a wall of FileNotFoundError error records).
+    """
     # Each detected toolkit gets its own gunrock build (build-<backend>);
     # a host with both nvcc and hipcc builds BOTH backends.
     backends = [args.backend] if args.backend else build_all.detect_backends()
 
-    needed = {}
-    if not spla_built():
-        needed.update({"cmake": "spla build", "ninja": "spla build"})
-    for b in backends:
-        if not gunrock_built(b):
-            needed.update(
-                {
-                    "cmake": "gunrock build",
-                    "patch": "gunrock atomic-fix patch",
-                    "nvcc" if b == "nvidia" else "hipcc": f"gunrock {b} backend",
-                }
+    # cmake is a hard requirement for any build; fail fast if it's missing and
+    # something still needs building (otherwise every tool would be skipped).
+    if (
+        not spla_built() or any(not gunrock_built(b) for b in backends) or not lagraph_built()
+    ) and preflight.missing({"cmake": "all builds"}):
+        preflight.check_tools({"cmake": "all builds"})
+
+    available = set()
+
+    # --- spla (OpenCL; needs ninja) ---
+    if spla_built():
+        available.add("spla")
+    else:
+        missing = preflight.missing({"ninja": "spla build"})
+        if missing:
+            print(f"spla: {', '.join(missing)} missing; skipping")
+        elif not (config.DEPS / "spla" / "CMakeLists.txt").exists():
+            print(
+                "spla: deps/spla is not initialized; skipping "
+                "(git submodule update --init deps/spla)"
             )
-    if not lagraph_built():
-        needed["cmake"] = "lagraph build"
-    preflight.check_tools(needed)
+        else:
+            print("== Building spla ==")
+            if build_spla.build(SimpleNamespace(j=args.j)):
+                print("WARNING: spla build failed; continuing without spla")
+            else:
+                available.add("spla")
 
-    if not spla_built():
-        if not (config.DEPS / "spla" / "CMakeLists.txt").exists():
-            sys.exit("deps/spla is not initialized; run: git submodule update --init deps/spla")
-        print("== Building spla ==")
-        if build_spla.build(SimpleNamespace(j=args.j)):
-            sys.exit("spla build failed")
-
+    # --- gunrock (per detected backend; needs patch + the compiler) ---
     for b in backends:
-        if not gunrock_built(b):
-            if not (config.DEPS / "gunrock" / "CMakeLists.txt").exists():
-                sys.exit(
-                    "deps/gunrock is not initialized; run: git submodule update --init deps/gunrock"
-                )
-            print(f"== Building gunrock ({b} backend) ==")
-            if build_gunrock.build(
-                SimpleNamespace(
-                    backend=b,
-                    arch=args.arch,
-                    j=args.j,
-                    cc=None,
-                    cxx=None,
-                    cudacxx=None,
-                    tests=None,
-                    extra_cmake=[],
-                )
-            ):
-                sys.exit(f"gunrock build failed ({b})")
-
-    if not lagraph_built():
-        if not (config.DEPS / "lagraph" / "CMakeLists.txt").exists():
-            sys.exit(
-                "deps/lagraph is not initialized; run: git submodule update --init deps/lagraph"
+        key = f"gunrock:{b}"
+        if gunrock_built(b):
+            available.add(key)
+            continue
+        compiler = "nvcc" if b == "nvidia" else "hipcc"
+        missing = preflight.missing(
+            {"patch": "gunrock atomic-fix patch", compiler: f"gunrock {b} backend"}
+        )
+        if missing:
+            print(f"gunrock ({b}): {', '.join(missing)} missing; skipping")
+            continue
+        if not (config.DEPS / "gunrock" / "CMakeLists.txt").exists():
+            print(
+                f"gunrock ({b}): deps/gunrock is not initialized; skipping "
+                "(git submodule update --init deps/gunrock)"
             )
+            continue
+        print(f"== Building gunrock ({b} backend) ==")
+        if build_gunrock.build(
+            SimpleNamespace(
+                backend=b,
+                arch=args.arch,
+                j=args.j,
+                cc=None,
+                cxx=None,
+                cudacxx=None,
+                tests=None,
+                extra_cmake=[],
+                rocm_ref=args.rocm_ref,
+            )
+        ):
+            print(f"WARNING: gunrock ({b}) build failed; continuing without it")
+        else:
+            available.add(key)
+
+    # --- lagraph (CPU; needs cmake only) ---
+    if lagraph_built():
+        available.add("lagraph")
+    elif not (config.DEPS / "lagraph" / "CMakeLists.txt").exists():
+        print(
+            "lagraph: deps/lagraph is not initialized; skipping "
+            "(git submodule update --init deps/lagraph)"
+        )
+    else:
         print("== Building lagraph (clones + builds SuiteSparse:GraphBLAS) ==")
-        build_lagraph.main(["--j", str(args.j)])
+        try:
+            build_lagraph.main(["--j", str(args.j)])
+            available.add("lagraph")
+        except Exception as e:
+            print(f"WARNING: lagraph build failed ({e}); continuing without lagraph")
+
+    return available
+
+
+def _available_from_binaries():
+    """Tool keys whose binaries already exist (for --skip-build)."""
+    available = set()
+    if spla_built():
+        available.add("spla")
+    # Scan existing per-backend build dirs (not just toolchains on PATH): a
+    # toolkit removed after a build (e.g. a ROCm upgrade) still leaves a usable
+    # build-<backend>/bin/bfs.
+    gunrock_dir = config.DEPS / "gunrock"
+    if gunrock_dir.is_dir():
+        for bdir in sorted(gunrock_dir.glob("build-*")):
+            backend = bdir.name[len("build-") :]
+            if gunrock_built(backend=backend):
+                available.add(f"gunrock:{backend}")
+    if lagraph_built():
+        available.add("lagraph")
+    return available
+
+
+def _tool_name_available(tool, available):
+    """True if a tool requested by NAME (spla/gunrock/lagraph) is in the
+    available set. Gunrock is keyed per backend (``gunrock:<vendor>``), so it
+    counts as available if ANY backend built."""
+    if tool == "gunrock":
+        return any(k.startswith("gunrock:") for k in available)
+    return tool in available
 
 
 # --- host resolution (auto-register a new machine) --------------------------
@@ -313,13 +386,24 @@ def main(argv=None):
     )
     ap.add_argument("--arch", default=None, help="gunrock target arch (default: auto-detect)")
     ap.add_argument(
+        "--rocm-ref",
+        default=None,
+        help="rocm-libraries ref for the gunrock AMD build, e.g. rocm-7.2.4 "
+        "(default: auto-detect from the installed ROCm version)",
+    )
+    ap.add_argument(
         "--skip-build", action="store_true", help="Skip the build stage (tools already built)"
     )
     args = ap.parse_args(argv)
 
-    # 1. Build (skipped per-tool when the binaries already exist).
-    if not args.skip_build:
-        _build_stage(args)
+    # 1. Build (best-effort; skipped per-tool when the binaries already exist).
+    available = _available_from_binaries() if args.skip_build else _build_stage(args)
+    if not available:
+        sys.exit(
+            "error: no tools are available to benchmark (none built, none already present).\n"
+            "Install the required toolchains (cmake, ninja, and a GPU toolkit for\n"
+            "gunrock) and re-run, or build a tool explicitly: graphbench build <tool>."
+        )
 
     # 2. Host resolution (auto-registers a brand-new machine).
     host = resolve_or_register(args)
@@ -339,6 +423,21 @@ def main(argv=None):
     algos = dataset.ALGORITHMS if args.algo == "all" else [a.strip() for a in args.algo.split(",")]
     tool_filter = None if args.tool == "all" else set(t.strip() for t in args.tool.split(","))
     selected = select_graphs(args.graph, args.algo)
+
+    # An explicitly requested tool that didn't build is a clear error, not a
+    # successful-looking empty run (every cell would be "Skip (not built)").
+    if tool_filter is not None and not any(_tool_name_available(t, available) for t in tool_filter):
+        built = ", ".join(sorted(available)) or "none"
+        sys.exit(
+            f"error: none of the requested tool(s) {sorted(tool_filter)} are available "
+            f"on this host (they did not build, or their toolchain is missing). "
+            f"Available: {built}. Build the tool first: graphbench build <tool>."
+        )
+
+    # Verify the OpenCL mapping BEFORE the (potentially long) data stage: a
+    # broken/missing ICD would otherwise only surface as a hard-exit after all
+    # the downloads and converts.
+    benchmark.verify_opencl_mapping(devices, tool_filter, available)
 
     # 3. Data: feasibility plan, skipped records for infeasible graphs, then
     #    materialize the feasible ones.
@@ -367,6 +466,16 @@ def main(argv=None):
                 existing.add(cell)
 
     missing = graphs_ready(feasible)
+    # spla produces the .conv files that gunrock/lagraph read (and runs the
+    # OpenCL benchmarks). If it didn't build, a graph that lacks its .conv
+    # cannot be prepared - fail fast (before downloading) rather than waste the
+    # download and die in the convert step.
+    if "spla" not in available and any(not g.path().exists() for g in feasible):
+        sys.exit(
+            "error: spla is required to convert .mtx -> .conv (the format "
+            "gunrock/lagraph read) and to run the OpenCL benchmarks, but it did "
+            "not build on this host. Build it first: python3 -m graphbench build spla"
+        )
     if missing:
         print(f"Preparing data for: {[g.id for g in missing]}")
         _prepare_graphs(missing)
@@ -379,7 +488,17 @@ def main(argv=None):
         "timeout": args.timeout or None,
     }
     completed = benchmark.completed_cells(out) if not args.rerun else set()
-    benchmark.run_bench(host, devices, algos, tool_filter, graphs, params, out, completed)
+    benchmark.run_bench(
+        host,
+        devices,
+        algos,
+        tool_filter,
+        graphs,
+        params,
+        out,
+        completed,
+        available_tools=available,
+    )
     return 0
 
 

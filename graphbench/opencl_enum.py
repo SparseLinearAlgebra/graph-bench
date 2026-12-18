@@ -81,7 +81,18 @@ def _probe(repo_root: Path, platform: int, device: int) -> str | None:
     bin_path = find_spla_bin(repo_root)
     graph = config.DATASET / "synth1k.mtx"
     if not graph.exists():
-        raise OpenCLEnumError(f"probe graph not found: {graph}")
+        # The probe needs a tiny graph to load. A fresh clone has none, so
+        # generate the synthetic one on demand (idempotent, no dataset.json
+        # mutation) instead of failing - otherwise enumeration silently falls
+        # back to clinfo's unreliable platform ordering on first run.
+        from . import gen_smoke_graphs
+
+        try:
+            gen_smoke_graphs.ensure_probe_graph("synth1k")
+        except OSError as e:
+            # e.g. a read-only dataset/ dir: surface as the uniform probe error
+            # (a clear hard-exit message) rather than a raw traceback.
+            raise OpenCLEnumError(f"cannot generate probe graph {graph}: {e}") from e
     env = dict(os.environ)
     env["SPLA_OPENCL_PLATFORM"] = str(platform)
     env["SPLA_OPENCL_DEVICE"] = "0"

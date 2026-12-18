@@ -171,6 +171,104 @@ def test_detect_rocm_root_not_on_path(monkeypatch):
     assert build_gunrock.detect_rocm_root() is None
 
 
+# --- ROCm release-version detection + rocm-libraries ref ----------------------
+
+
+def _fake_rocm_versioned(tmp_path, dirname, version=None):
+    """A <tmp>/<dirname> ROCm layout; optionally write .info/version."""
+    rocm = tmp_path / dirname
+    (rocm / "bin").mkdir(parents=True)
+    (rocm / "bin" / "hipcc").write_text("#!/bin/sh\n")
+    (rocm / "lib" / "cmake" / "hip").mkdir(parents=True)
+    (rocm / "lib" / "cmake" / "hip" / "hip-config.cmake").write_text("# fake")
+    if version is not None:
+        (rocm / ".info").mkdir(parents=True)
+        (rocm / ".info" / "version").write_text(version + "\n")
+    return rocm
+
+
+def test_detect_rocm_version_from_info_file(monkeypatch, tmp_path):
+    rocm = _fake_rocm_versioned(tmp_path, "rocm", version="7.2.4")
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() == "7.2.4"
+
+
+def test_detect_rocm_version_from_dir_name(monkeypatch, tmp_path):
+    # No .info/version, but a versioned install dir name -> parsed from the path.
+    rocm = _fake_rocm_versioned(tmp_path, "rocm-6.4.2", version=None)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() == "6.4.2"
+
+
+def test_detect_rocm_version_info_file_wins_over_dir_name(monkeypatch, tmp_path):
+    # .info/version is authoritative even when the dir name disagrees.
+    rocm = _fake_rocm_versioned(tmp_path, "rocm-9.9.9", version="7.2.4")
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() == "7.2.4"
+
+
+def test_detect_rocm_version_ignores_malformed_info_file(monkeypatch, tmp_path):
+    # A non-numeric .info/version falls back to the dir name (or None).
+    rocm = _fake_rocm_versioned(tmp_path, "rocm", version="not-a-version")
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() is None
+
+
+def test_detect_rocm_version_none_without_rocm(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda t: None)
+    assert build_gunrock.detect_rocm_version() is None
+
+
+def _ns(extra_cmake=None, rocm_ref=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(extra_cmake=extra_cmake or [], rocm_ref=rocm_ref)
+
+
+def test_resolve_rocm_ref_auto_detect(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "7.2.4")
+    assert build_gunrock.resolve_rocm_ref(_ns()) == "rocm-7.2.4"
+    assert "Auto-detected ROCm 7.2.4" in capsys.readouterr().out
+
+
+def test_resolve_rocm_ref_explicit_flag_wins(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "7.2.4")
+    assert build_gunrock.resolve_rocm_ref(_ns(rocm_ref="rocm-7.0.1")) == "rocm-7.0.1"
+    # The explicit flag suppresses the auto-detect message.
+    assert "Auto-detected" not in capsys.readouterr().out
+
+
+def test_resolve_rocm_ref_extra_cmake_wins(monkeypatch):
+    # An explicit -DROCM_LIBRARIES_REF already in extra_cmake is respected as-is
+    # (resolve returns None so build() does not append a duplicate).
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "7.2.4")
+    assert (
+        build_gunrock.resolve_rocm_ref(_ns(extra_cmake=["-DROCM_LIBRARIES_REF=rocm-7.1.1"])) is None
+    )
+
+
+def test_resolve_rocm_ref_non7x_warns(monkeypatch, capsys):
+    # rocm-libraries only publishes rocm-7.x tags; a 6.x install still yields
+    # rocm-<ver> (closest intent) but with a warning that the tag may not exist.
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "6.4.2")
+    assert build_gunrock.resolve_rocm_ref(_ns()) == "rocm-6.4.2"
+    assert "may not exist" in capsys.readouterr().out
+
+
+def test_resolve_rocm_ref_undetected_warns(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: None)
+    assert build_gunrock.resolve_rocm_ref(_ns()) is None
+    assert "could not auto-detect" in capsys.readouterr().out
+
+
 def test_add_rocm_to_prefix_path_appends(monkeypatch, tmp_path, capsys):
     rocm = _fake_rocm(tmp_path)
     monkeypatch.setattr(

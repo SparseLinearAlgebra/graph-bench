@@ -30,7 +30,10 @@ present:
 
 1. **build** — spla (always), gunrock for *each* detected GPU toolkit
    (`nvcc` → nvidia, `hipcc` → amd, both when both are present), lagraph
-   (clones + builds SuiteSparse:GraphBLAS on first run).
+   (clones + builds SuiteSparse:GraphBLAS on first run). **Best-effort:** a
+   tool that fails to build — or whose toolchain is missing — is skipped (with
+   a warning), not fatal, so a partial setup still yields results for the tools
+   that do build.
 2. **host** — resolves this machine against `results/hosts.json` by hardware
    fingerprint (CPU model + GPU names); a brand-new machine is auto-registered
    under a derived hardware slug (e.g. `i7-4790-gt1030-rx6750xt`).

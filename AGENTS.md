@@ -54,7 +54,9 @@ hardware needs **no code changes** — just new records.
 
 ```
 One command:       python3 -m graphbench run
-                   # build (spla/gunrock/lagraph, skipped when binaries exist)
+                   # build (spla/gunrock/lagraph; best-effort - a tool that
+                   #       fails to build is skipped, not fatal; skipped when
+                   #       binaries exist)
                    # -> host resolve (fingerprint; auto-registers new machines)
                    # -> data (feasibility plan; Zenodo download; .conv convert;
                    #    infeasible graphs recorded as status:"skipped")
@@ -214,7 +216,7 @@ files), any `*.csv` or `*.pdf`, `__pycache__/`, `.venv/`,
 
 | Command | Purpose | Key options |
 |---|---|---|
-| `graphbench run` | One-command pipeline: build → register → data → bench | `--graph`, `--algo`, `--tool`, `--device`, `--num-iterations`, `--source`, `--timeout`, `--out`, `--rerun`, `--skip-build`, `--j`, `--backend`, `--arch` |
+| `graphbench run` | One-command pipeline: build (best-effort) → register → data → bench | `--graph`, `--algo`, `--tool`, `--device`, `--num-iterations`, `--source`, `--timeout`, `--out`, `--rerun`, `--skip-build`, `--j`, `--backend`, `--arch`, `--rocm-ref` |
 | `graphbench smoke` | Smoke bench: tiny graphs on every available cell + capability floor | `--expectations`, `--host`, `--num-iterations`, `--source`, `--timeout`, `--verify-timeout`, `--fresh` |
 | `graphbench detect` | Read-only hardware survey; suggests a host id | (none) |
 | `graphbench register` | Register this machine (fingerprint-driven) | `--host <slug>` (new machines), `--yes`, `--tool-version TOOL=VER` |
@@ -227,7 +229,7 @@ files), any `*.csv` or `*.pdf`, `__pycache__/`, `.venv/`,
 | `graphbench render figures` | → `docs/figures/` | `--outdir`, `--host` (default `ryzen-v100`), `--formats png,pdf` |
 | `graphbench data` | Materialize dataset (Zenodo per-graph / `dataset.zip`) | `download <g>` / `plan` / `extract` / `convert` / `clean` / `status` |
 | `graphbench convert` | `.mtx` → `.conv` (via spla) | `--statsonly` |
-| `graphbench build` | Build every tool this host can build | `--tool`, `--j`, `--backend`, `--arch` |
+| `graphbench build` | Build every tool this host can build | `--tool`, `--j`, `--backend`, `--arch`, `--rocm-ref` |
 | `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build one tool | see each `-h` |
 | `graphbench opencl` | Audit the OpenCL mapping | `--audit`, `--host` |
 | `graphbench synth` | Generate the small synthetic smoke graphs (synth1k/10k/100k) | (none) |
