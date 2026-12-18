@@ -20,10 +20,10 @@ index 2424bc7d..c83c4866 100644
  
 diff --git a/examples/opencl_enum.cpp b/examples/opencl_enum.cpp
 new file mode 100644
-index 00000000..2d14700c
+index 00000000..1216512e
 --- /dev/null
 +++ b/examples/opencl_enum.cpp
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,85 @@
 +/**********************************************************************************/
 +/* This file is part of spla project                                              */
 +/* https://github.com/SparseLinearAlgebra/spla                                    */
@@ -66,6 +66,7 @@ index 00000000..2d14700c
 +// where vendor_code is one of nvidia / intel / amd / img / pocl_cpu.
 +
 +#include <opencl/cl_accelerator.hpp>
++#include <spla/library.hpp>
 +
 +#include <iostream>
 +#include <string>
@@ -77,6 +78,11 @@ index 00000000..2d14700c
 +
 +int main() {
 +    using namespace spla;
++    // Initialize the library explicitly, upfront, rather than relying on the
++    // incidental Library::get() that the first LOG_MSG inside set_platform /
++    // set_device would otherwise trigger. finalize() releases the library's
++    // own accelerator at the end (must be the last library call).
++    Library::get();
 +    CLAccelerator acc;
 +    for (int p = 0; p < MAX_PLATFORMS; ++p) {
 +        std::string platform_name;
@@ -88,15 +94,18 @@ index 00000000..2d14700c
 +        }
 +        std::cout << "P\t" << p << "\t" << platform_name << "\n";
 +        for (int d = 0; d < MAX_DEVICES; ++d) {
++            std::string device_name;
++            std::string vendor_code;
 +            try {
 +                if (acc.set_device(d) != Status::Ok) break;
++                device_name = acc.get_device().getInfo<CL_DEVICE_NAME>();
++                vendor_code = acc.get_vendor_code();
 +            } catch (...) {
 +                break;
 +            }
-+            std::string device_name = acc.get_device().getInfo<CL_DEVICE_NAME>();
-+            std::string vendor_code = acc.get_vendor_code();
 +            std::cout << "D\t" << p << "\t" << d << "\t" << device_name << "\t" << vendor_code << "\n";
 +        }
 +    }
++    Library::get()->finalize();
 +    return 0;
 +}
