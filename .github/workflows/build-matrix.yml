@@ -1,0 +1,94 @@
+# Cross-platform build CI: compile every buildable tool on Windows and macOS.
+#
+#   push to main/dev / manual dispatch -> build matrix (os x tool)
+#
+# The self-hosted smoke runner already covers Linux comprehensively (all tools,
+# both gunrock backends, real GPUs), so this workflow adds the OSes it cannot:
+# Windows (spla, gunrock-nvidia, lagraph) and macOS (spla, lagraph). Hosted
+# runners have no GPUs, so this is a COMPILE test (toolkits present, no device).
+#
+# Excluded cells: gunrock-amd (ROCm is Linux-only) and gunrock on macOS (no
+# CUDA/ROCm). spla on macOS uses the system OpenCL framework (deprecated); the
+# cell is dropped if it proves too hard to configure.
+#
+# Toolchain setup is OS/tool-specific and lives in the `Set up ...` steps below
+# (each gated by an `if:` on the matrix). The build step is uniform.
+
+name: build-matrix
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build (${{ matrix.os }} / ${{ matrix.tool }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows
+          - os: windows-latest
+            tool: spla
+            build_args: "spla"
+          - os: windows-latest
+            tool: gunrock-nvidia
+            build_args: "gunrock --backend nvidia"
+          - os: windows-latest
+            tool: lagraph
+            build_args: "lagraph"
+          # macOS
+          - os: macos-latest
+            tool: spla
+            build_args: "spla"
+          - os: macos-latest
+            tool: lagraph
+            build_args: "lagraph"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: true
+
+      # --- Toolchain setup (OS/tool-specific) --------------------------------
+      # spla: cmake + a C++ compiler (preinstalled on hosted runners); the ICD
+      # loader is bundled, so no GPU/ICD is needed to compile.
+      # gunrock-nvidia: needs nvcc (the CUDA toolkit).
+      # lagraph: needs `make` + GraphBLAS (built from source by default).
+
+      - name: Set up CUDA toolkit (Windows / gunrock-nvidia)
+        if: matrix.os == 'windows-latest' && matrix.tool == 'gunrock-nvidia'
+        run: |
+          # TODO(S2): install/locate the CUDA toolkit so nvcc is on PATH.
+          echo "::error::CUDA toolchain setup not yet implemented"
+          exit 1
+
+      - name: Set up make + GraphBLAS (Windows / lagraph)
+        if: matrix.os == 'windows-latest' && matrix.tool == 'lagraph'
+        run: |
+          # TODO(S2): provide `make` (MSYS2/choco) and choose the GraphBLAS
+          # source (default clone+build, or --gb-download precompiled).
+          echo "::error::lagraph toolchain setup not yet implemented"
+          exit 1
+
+      - name: Set up macOS toolchain (spla / lagraph)
+        if: matrix.os == 'macos-latest'
+        run: |
+          # TODO(S3): verify the system OpenCL framework (spla) and `make`
+          # (lagraph, via Xcode CLT) are available; add SDK setup if needed.
+          xcode-select -p || xcode-select --install
+          echo "macOS toolchain: relying on Xcode CLT (clang, make) + system OpenCL"
+
+      # --- Build -------------------------------------------------------------
+      - name: Build ${{ matrix.tool }}
+        run: uv run --locked python -m graphbench build ${{ matrix.build_args }}

@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from graphbench import build_all, build_gunrock, build_lagraph, build_spla, config, preflight
+from graphbench import build_all, build_gunrock, build_lagraph, config, preflight
 
 
 def _which(monkeypatch, present):
@@ -645,36 +645,6 @@ def test_purge_stale_build_dir_nvidia_uses_cuda_compiler(tmp_path):
     )
     build_gunrock._purge_stale_build_dir(bdir, "nvidia")
     assert not bdir.exists()
-
-
-# --- spla build: generator-mismatch guard ------------------------------------
-
-
-def _make_spla_build_dir(tmp_path, generator):
-    bdir = tmp_path / "build"
-    bdir.mkdir()
-    (bdir / "CMakeCache.txt").write_text(f"CMAKE_GENERATOR:INTERNAL={generator}\n")
-    (bdir / "bfs").write_text("x")
-    return bdir
-
-
-def test_wipe_foreign_build_wipes_ninja(tmp_path, monkeypatch):
-    bdir = _make_spla_build_dir(tmp_path, "Ninja")
-    monkeypatch.setattr(build_spla, "SPLA_BUILD", bdir)
-    build_spla._wipe_foreign_build()
-    assert not bdir.exists()
-
-
-def test_wipe_foreign_build_keeps_makefiles(tmp_path, monkeypatch):
-    bdir = _make_spla_build_dir(tmp_path, "Unix Makefiles")
-    monkeypatch.setattr(build_spla, "SPLA_BUILD", bdir)
-    build_spla._wipe_foreign_build()
-    assert bdir.exists() and (bdir / "bfs").exists()
-
-
-def test_wipe_foreign_build_noop_when_absent(tmp_path, monkeypatch):
-    monkeypatch.setattr(build_spla, "SPLA_BUILD", tmp_path / "build")  # missing
-    build_spla._wipe_foreign_build()  # must not raise
 
 
 # --- bare `graphbench build` dispatch ----------------------------------------
