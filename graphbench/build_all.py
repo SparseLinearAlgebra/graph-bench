@@ -45,6 +45,12 @@ def main(argv=None):
         help="gunrock backend (default: auto-detect from nvcc/hipcc)",
     )
     ap.add_argument("--arch", default=None, help="gunrock target arch (default: auto-detect)")
+    ap.add_argument(
+        "--rocm-ref",
+        default=None,
+        help="rocm-libraries ref for the gunrock AMD build, e.g. rocm-7.2.4 "
+        "(default: auto-detect from the installed ROCm version)",
+    )
     args = ap.parse_args(argv)
 
     tools = ["spla", "gunrock", "lagraph"] if args.tool == "all" else [args.tool]
@@ -80,6 +86,7 @@ def main(argv=None):
                         cudacxx=None,
                         tests=None,
                         extra_cmake=[],
+                        rocm_ref=args.rocm_ref,
                     )
                 )
     if "lagraph" in tools:

@@ -57,9 +57,13 @@ Mitigations:
    spla sees it; `--audit` checks it against the registry entries and reports
    mismatches. Fix `hosts.json` to match the table (or re-run after changing
    the ICD configuration).
-2. **Hard exit** — `benchmark.py` verifies the mapping before running and
-   **hard-exits on a verified mismatch** rather than producing numbers for
-   the wrong device.
+2. **Hard exit** — `benchmark.py` verifies the mapping before running spla and
+   **hard-exits** rather than producing numbers for the wrong device: on a
+   verified mismatch (the registry disagrees with what spla sees), and when the
+   mapping *cannot be verified at all* (the spla probe fails — e.g. spla not
+   built or no OpenCL ICD). Running spla on an unverified mapping risks the
+   wrong device or a silent CPU fallback, so it refuses to continue. (The check
+   is skipped when spla will not run — filtered out or not built.)
 
 Since spla ≥ b7d2159 (gh-235), `set_device` falls back to CPU devices on
 GPU-less platforms, so the table also lists PoCL CPU devices (marked

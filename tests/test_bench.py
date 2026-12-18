@@ -20,6 +20,22 @@ HOSTS = [
     }
 ]
 
+# A host with an OpenCL (spla) device: the mapping check applies to it.
+SPLA_HOST = {
+    "id": "splahost",
+    "cpu": I7_4790,
+    "devices": [
+        {
+            "id": "rx6750xt",
+            "vendor": "amd",
+            "type": "gpu",
+            "name": "RX 6750 XT",
+            "opencl": {"platform": 0, "device": 0},
+        },
+    ],
+    "tools": {},
+}
+
 
 def _ok_rec(**over):
     rec = {
@@ -232,3 +248,97 @@ def test_bench_without_resume_reruns(tmp_path, monkeypatch):
         ]
     )
     assert len(_read(out)) == 2  # default behavior unchanged: re-runs
+
+
+# --- OpenCL mapping check vs. best-effort build (available_tools) -------------
+
+
+def test_run_bench_skips_opencl_check_when_spla_not_available(tmp_path, monkeypatch):
+    # spla didn't build (best-effort): the mapping check is skipped (spla won't
+    # run), NOT a hard-exit. The spla/gunrock cells are skipped as not-built, so
+    # no records are written.
+    out = tmp_path / "runs.jsonl"
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    benchmark.run_bench(
+        SPLA_HOST,
+        SPLA_HOST["devices"],
+        ["bfs"],
+        None,
+        graphs,
+        params,
+        str(out),
+        available_tools={"lagraph"},
+    )
+    assert _read(out) == []
+
+
+def test_run_bench_skips_opencl_check_when_spla_binary_missing(tmp_path, monkeypatch, capsys):
+    # S1: a missing spla binary means spla cannot run at all (no wrong-device
+    # risk) -> the check is skipped with a note, NOT a hard-exit, even for a
+    # bench-style call (available_tools=None). The spla cell then errors
+    # individually in the loop.
+    from graphbench import opencl_enum
+
+    def no_bin(root):
+        raise opencl_enum.OpenCLEnumError("spla binary not found")
+
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", no_bin)
+    out = tmp_path / "runs.jsonl"
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    benchmark.run_bench(SPLA_HOST, SPLA_HOST["devices"], ["bfs"], None, graphs, params, str(out))
+    assert "skipping OpenCL mapping check" in capsys.readouterr().out
+    # The spla cell was attempted (and errored on the missing binary), not
+    # silently skipped by the check.
+    assert any(r["tool"] == "spla" and r["status"] == "error" for r in _read(out))
+
+
+def test_run_bench_opencl_check_exits_on_mapping_mismatch(tmp_path, monkeypatch):
+    # spla binary present but the registry mapping does not match what spla
+    # sees (stale indices / no device found) -> hard-exit (never run spla on an
+    # unverified device, which could be the wrong one or a silent CPU fallback).
+    from graphbench import opencl_enum
+
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "enumerate", lambda root: [])  # no devices found
+    out = tmp_path / "runs.jsonl"
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    with pytest.raises(SystemExit) as exc:
+        benchmark.run_bench(
+            SPLA_HOST,
+            SPLA_HOST["devices"],
+            ["bfs"],
+            None,
+            graphs,
+            params,
+            str(out),
+            available_tools={"spla", "lagraph"},
+        )
+    assert "Fix opencl.platform/device" in str(exc.value)
+
+
+def test_run_bench_opencl_check_skipped_when_spla_filtered_out(tmp_path, monkeypatch, capsys):
+    # The tool_filter conjunct of spla_will_run: --tool gunrock (spla filtered
+    # out) with a missing spla binary must NOT hard-exit.
+    from graphbench import opencl_enum
+
+    def no_bin(root):
+        raise opencl_enum.OpenCLEnumError("spla binary not found")
+
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", no_bin)
+    out = tmp_path / "runs.jsonl"
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    benchmark.run_bench(
+        SPLA_HOST,
+        SPLA_HOST["devices"],
+        ["bfs"],
+        {"gunrock"},
+        graphs,
+        params,
+        str(out),
+    )
+    # No hard-exit (the test would have raised), and the check was skipped.
+    assert "skipping OpenCL mapping check" not in capsys.readouterr().out
