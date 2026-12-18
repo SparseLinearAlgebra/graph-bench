@@ -418,6 +418,78 @@ def test_apply_rocm_ref_patch_applies(tmp_path, monkeypatch):
     assert "REF develop" not in text
 
 
+# --- rocthrust NV_IF_TARGET host/device dispatch fix (clang-based HIP) -------
+
+
+def _nvif_libcxx(tmp_path):
+    libcxx = (
+        tmp_path
+        / "gunrock"
+        / "externals"
+        / "rocm_libraries-src"
+        / "projects"
+        / "rocthrust"
+        / "thrust"
+        / "detail"
+        / "config"
+        / "libcxx.h"
+    )
+    libcxx.parent.mkdir(parents=True)
+    return libcxx
+
+
+def test_apply_rocm_nv_if_target_patch_skips_when_marker_present(tmp_path, monkeypatch):
+    # Idempotency: libcxx.h already carries the dispatch-fix marker (e.g. a
+    # persistent workspace from a prior run) -> the patch is not re-applied,
+    # and the patch file is never even consulted.
+    libcxx = _nvif_libcxx(tmp_path)
+    libcxx.write_text("// HIP host/device dispatch fix.\n")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 0
+    assert libcxx.read_text() == "// HIP host/device dispatch fix.\n"
+
+
+def test_apply_rocm_nv_if_target_patch_skips_when_checkout_absent(tmp_path, monkeypatch):
+    # No rocm-libraries sparse checkout (the find_package path) -> graceful no-op.
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 0
+
+
+def test_apply_rocm_nv_if_target_patch_errors_when_patch_missing(tmp_path, monkeypatch, capsys):
+    # libcxx.h needs the patch but the patch file is absent from the repo ->
+    # fail loudly (return 1) rather than silently build against the broken dispatch.
+    libcxx = _nvif_libcxx(tmp_path)
+    libcxx.write_text("#include <cuda/std/version>\n")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 1
+    assert "patch not found" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("patch") is None, reason="patch(1) not available")
+def test_apply_rocm_nv_if_target_patch_applies(tmp_path, monkeypatch):
+    # A libcxx.h without the marker plus a present patch -> the patch is applied
+    # and the dispatch-fix marker appears.
+    libcxx = _nvif_libcxx(tmp_path)
+    libcxx.write_text("line1\nline2\nline3\n")
+    patch_file = tmp_path / "nvif.patch"
+    patch_file.write_text(
+        "--- a/projects/rocthrust/thrust/detail/config/libcxx.h\n"
+        "+++ b/projects/rocthrust/thrust/detail/config/libcxx.h\n"
+        "@@ -1,3 +1,4 @@\n"
+        " line1\n"
+        " line2\n"
+        " line3\n"
+        "+// HIP host/device dispatch fix.\n"
+    )
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", patch_file)
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 0
+    assert "HIP host/device dispatch fix." in libcxx.read_text()
+
+
 # --- stale build-dir purge (persistent workspace + toolchain change) ---------
 
 
