@@ -58,12 +58,21 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      # The runner *service* environment must expose both GPU toolchains
-      # (nvcc for the CUDA backend, hipcc for the AMD backend) -- the smoke
-      # floor requires both gunrock backends. They come from the runner's
-      # systemd drop-in (/usr/local/cuda/bin + /opt/rocm/bin on the service
-      # PATH); fail fast with an actionable message instead of building for
-      # minutes and failing at the floor.
+      # The runner's *ambient* PATH is not a reliable CI dependency: the
+      # runner snapshots PATH into a `.path` file at install (see the runner
+      # runbook) and that snapshot can go stale. So the workflow declares its
+      # own toolchain needs: prepend the standard bin dirs to GITHUB_PATH
+      # (applies to subsequent steps). Missing dirs are skipped, so a runner
+      # without a given toolkit just omits that backend.
+      - name: Set up GPU toolchain PATH
+        run: |
+          for d in /usr/local/cuda/bin /opt/rocm/bin; do
+            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+          done
+
+      # The smoke floor requires BOTH gunrock backends (nvcc for CUDA, hipcc
+      # for AMD). Fail fast with an actionable message if a toolchain is
+      # missing, instead of building for minutes and failing at the floor.
       - name: Check GPU toolchain availability
         run: |
           missing=""
@@ -72,9 +81,10 @@ jobs:
           done
           if [ -n "$missing" ]; then
             echo "::error::Missing GPU toolchain(s) on PATH:$missing"
-            echo "The runner service PATH must include /usr/local/cuda/bin"
-            echo "(nvcc) and /opt/rocm/bin (hipcc) -- check the runner's"
-            echo "systemd drop-in (override.conf) and restart the runner."
+            echo "Expected the toolchains at /usr/local/cuda/bin (nvcc) and"
+            echo "/opt/rocm/bin (hipcc). Install the CUDA/ROCm toolkits on the"
+            echo "runner, or check those dirs exist (the step above adds them"
+            echo "to PATH only if present)."
             exit 1
           fi
           echo "nvcc : $(command -v nvcc)"
