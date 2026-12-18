@@ -62,7 +62,9 @@ def build(args):
                 "-B",
                 str(SPLA_BUILD),
                 "-DCMAKE_BUILD_TYPE=Release",
-                *args.extra_cmake,
+                # Optional override; callers that build via a minimal namespace
+                # (build_all.py, run.py) don't set it, so default to none.
+                *getattr(args, "extra_cmake", []),
             ]
         )
         subprocess.check_call(
