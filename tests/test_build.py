@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from graphbench import build_all, build_gunrock, build_lagraph, config, preflight
+from graphbench import build_all, build_gunrock, build_lagraph, build_spla, config, preflight
 
 
 def _which(monkeypatch, present):
@@ -112,22 +112,33 @@ def test_gunrock_build_dir_per_backend():
 def test_preflight_missing_lists_tools(monkeypatch, capsys):
     _which(monkeypatch, set())
     with pytest.raises(SystemExit) as exc:
-        preflight.check_tools({"ninja": "spla build", "cmake": "all builds"})
+        preflight.check_tools({"make": "build", "cmake": "configure"})
     assert exc.value.code == 1
     out = capsys.readouterr().out
-    assert "ninja" in out and "cmake" in out
-    assert "spla build" in out
+    assert "make" in out and "cmake" in out
+    assert "build" in out
 
 
 def test_preflight_all_present(monkeypatch):
-    _which(monkeypatch, {"ninja", "cmake"})
-    preflight.check_tools({"ninja": "spla build", "cmake": "all builds"})  # no exit
+    _which(monkeypatch, {"make", "cmake"})
+    preflight.check_tools({"make": "build", "cmake": "configure"})  # no exit
 
 
 def test_preflight_partial(monkeypatch):
     _which(monkeypatch, {"cmake"})
-    miss = preflight.missing({"ninja": "spla build", "cmake": "all builds"})
-    assert miss == {"ninja": "spla build"}
+    miss = preflight.missing({"make": "build", "cmake": "configure"})
+    assert miss == {"make": "build"}
+
+
+def test_default_jobs_tracks_cpu_count(monkeypatch):
+    # Default build jobs track the CPU count (nproc); fall back to 4 when the
+    # count is undeterminable.
+    monkeypatch.setattr(config.os, "cpu_count", lambda: 16)
+    assert config.default_jobs() == 16
+    monkeypatch.setattr(config.os, "cpu_count", lambda: 1)
+    assert config.default_jobs() == 1
+    monkeypatch.setattr(config.os, "cpu_count", lambda: None)
+    assert config.default_jobs() == 4
 
 
 # --- toolchain preflight (CUDA/host-compiler, ROCm prefix) --------------------
@@ -636,11 +647,41 @@ def test_purge_stale_build_dir_nvidia_uses_cuda_compiler(tmp_path):
     assert not bdir.exists()
 
 
+# --- spla build: generator-mismatch guard ------------------------------------
+
+
+def _make_spla_build_dir(tmp_path, generator):
+    bdir = tmp_path / "build"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_GENERATOR:INTERNAL={generator}\n")
+    (bdir / "bfs").write_text("x")
+    return bdir
+
+
+def test_wipe_foreign_build_wipes_ninja(tmp_path, monkeypatch):
+    bdir = _make_spla_build_dir(tmp_path, "Ninja")
+    monkeypatch.setattr(build_spla, "SPLA_BUILD", bdir)
+    build_spla._wipe_foreign_build()
+    assert not bdir.exists()
+
+
+def test_wipe_foreign_build_keeps_makefiles(tmp_path, monkeypatch):
+    bdir = _make_spla_build_dir(tmp_path, "Unix Makefiles")
+    monkeypatch.setattr(build_spla, "SPLA_BUILD", bdir)
+    build_spla._wipe_foreign_build()
+    assert bdir.exists() and (bdir / "bfs").exists()
+
+
+def test_wipe_foreign_build_noop_when_absent(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_spla, "SPLA_BUILD", tmp_path / "build")  # missing
+    build_spla._wipe_foreign_build()  # must not raise
+
+
 # --- bare `graphbench build` dispatch ----------------------------------------
 
 
 def test_build_all_dispatches_detected_tools(monkeypatch, capsys):
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(
@@ -653,7 +694,7 @@ def test_build_all_dispatches_detected_tools(monkeypatch, capsys):
 
 
 def test_build_all_skips_gunrock_without_toolkit(monkeypatch, capsys):
-    _which(monkeypatch, {"cmake", "ninja", "patch"})
+    _which(monkeypatch, {"cmake", "patch"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(build_all.build_gunrock, "build", lambda args: calls.append("gunrock") or 0)
@@ -665,7 +706,7 @@ def test_build_all_skips_gunrock_without_toolkit(monkeypatch, capsys):
 
 
 def test_build_all_tool_filter(monkeypatch):
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(build_all.build_gunrock, "build", lambda args: calls.append("gunrock") or 0)
@@ -678,7 +719,7 @@ def test_build_all_tool_filter(monkeypatch):
 def test_build_all_dual_backend_builds_both(monkeypatch):
     # Both toolkits present (as on the self-hosted runner): gunrock is built
     # for EACH backend, into its own build dir.
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc", "hipcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc", "hipcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(
@@ -691,7 +732,7 @@ def test_build_all_dual_backend_builds_both(monkeypatch):
 
 
 def test_build_all_backend_filter_with_both_toolkits(monkeypatch):
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc", "hipcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc", "hipcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(
@@ -704,11 +745,11 @@ def test_build_all_backend_filter_with_both_toolkits(monkeypatch):
 
 
 def test_build_all_preflight_failure(monkeypatch, capsys):
-    _which(monkeypatch, {"cmake"})  # ninja missing
+    _which(monkeypatch, set())  # cmake missing
     with pytest.raises(SystemExit) as exc:
         build_all.main([])
     assert exc.value.code == 1
-    assert "ninja" in capsys.readouterr().out
+    assert "cmake" in capsys.readouterr().out
 
 
 # --- GraphBLAS configure ------------------------------------------------------

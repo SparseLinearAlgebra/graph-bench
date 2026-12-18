@@ -1,4 +1,4 @@
-"""Build spla (OpenCL) with cmake + ninja into deps/spla/build/.
+"""Build spla (OpenCL) with cmake (Unix Makefiles) into deps/spla/build/.
 
 Produces the four algorithm examples (bfs, sssp, pr, tc) plus the convert
 tool used for dataset preparation (.mtx -> .conv).
@@ -6,6 +6,7 @@ tool used for dataset preparation (.mtx -> .conv).
 
 import argparse
 import itertools
+import shutil
 import subprocess
 
 from . import config, preflight
@@ -15,8 +16,23 @@ SPLA_BUILD = SPLA_PATH / "build"
 SPLA_TARGETS = ["bfs", "sssp", "pr", "tc", "convert"]
 
 
+def _wipe_foreign_build():
+    """Wipe the build dir if it was configured with a different CMake
+    generator (e.g. a pre-change Ninja build), which would otherwise trip a
+    generator-mismatch error when reconfiguring with Unix Makefiles."""
+    cache = SPLA_BUILD / "CMakeCache.txt"
+    if not cache.exists():
+        return
+    for line in cache.read_text().splitlines():
+        if line.startswith("CMAKE_GENERATOR:INTERNAL="):
+            if line.split("=", 1)[1] != "Unix Makefiles":
+                shutil.rmtree(SPLA_BUILD, ignore_errors=True)
+            return
+
+
 def build(args):
-    preflight.check_tools({"cmake": "spla build", "ninja": "spla build (Ninja generator)"})
+    preflight.check_tools({"cmake": "spla build"})
+    _wipe_foreign_build()
     try:
         print(f"Build spla inside {SPLA_PATH} directory")
         subprocess.check_call(
@@ -25,8 +41,6 @@ def build(args):
                 str(SPLA_PATH),
                 "-B",
                 str(SPLA_BUILD),
-                "-G",
-                "Ninja",
                 "-DCMAKE_BUILD_TYPE=Release",
             ]
         )
@@ -45,7 +59,11 @@ def build(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="graphbench build spla", description=__doc__)
-    parser.add_argument("--j", default=4, help="Number of threads used to build")
+    parser.add_argument(
+        "--j",
+        default=config.default_jobs(),
+        help="Number of threads used to build (default: nproc)",
+    )
     args = parser.parse_args(argv)
     return build(args)
 

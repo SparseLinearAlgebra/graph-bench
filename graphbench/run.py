@@ -97,11 +97,11 @@ def _build_stage(args):
 
     available = set()
 
-    # --- spla (OpenCL; needs ninja) ---
+    # --- spla (OpenCL; needs cmake) ---
     if spla_built():
         available.add("spla")
     else:
-        missing = preflight.missing({"ninja": "spla build"})
+        missing = preflight.missing({"cmake": "spla build"})
         if missing:
             print(f"spla: {', '.join(missing)} missing; skipping")
         elif not (config.DEPS / "spla" / "CMakeLists.txt").exists():
@@ -377,7 +377,12 @@ def main(argv=None):
     ap.add_argument(
         "--rerun", action="store_true", help="Re-run cells that already have an ok record"
     )
-    ap.add_argument("--j", default=4, type=int, help="Number of threads used to build")
+    ap.add_argument(
+        "--j",
+        default=config.default_jobs(),
+        type=int,
+        help="Number of threads used to build (default: nproc)",
+    )
     ap.add_argument(
         "--backend",
         default=None,
@@ -401,7 +406,7 @@ def main(argv=None):
     if not available:
         sys.exit(
             "error: no tools are available to benchmark (none built, none already present).\n"
-            "Install the required toolchains (cmake, ninja, and a GPU toolkit for\n"
+            "Install the required toolchains (cmake, and a GPU toolkit for\n"
             "gunrock) and re-run, or build a tool explicitly: graphbench build <tool>."
         )
 
