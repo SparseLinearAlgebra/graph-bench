@@ -38,16 +38,24 @@ jobs:
             # step copies the spla DLL into build/tests assuming a flat output
             # dir, which the multi-config VS generator breaks (it builds into
             # build/<config>/). The six benchmark targets are unaffected.
-            build_args: "spla --extra-cmake -DSPLA_BUILD_TESTS=OFF"
+            # The '=' form is required: --extra-cmake is action=append, and a
+            # space-separated '-D...' value would be parsed as a new option.
+            build_args: "spla --extra-cmake=-DSPLA_BUILD_TESTS=OFF"
           - tool: gunrock-nvidia
             # --cudacxx cl: set CUDAHOSTCXX=cl so build_gunrock's host-compat
             # preflight skips the GCC check (cl is not GCC; the runner's MinGW
-            # g++ 15 exceeds CUDA 12.9's max host GCC 14). CXX is left unset so
-            # CMake's VS generator locates cl via vswhere (cl is not on the
-            # default PATH, so CXX=cl would break compiler-ID detection).
+            # g++ would otherwise be detected and could exceed the CUDA max).
+            # The VS generator ignores CUDAHOSTCXX (it uses cl from VS), so this
+            # only affects the preflight; CXX is left unset so the VS generator
+            # locates cl via vswhere (CXX=cl would break compiler-ID detection,
+            # since cl is not on the default PATH).
+            # --arch 80: CUDA 13.x dropped sm_70 (Volta), the arch build_gunrock
+            # falls back to on a GPU-less runner; override to sm_80 (Ampere),
+            # which CUDA 13.2 supports. Compile-only test, so the arch just
+            # needs to be a valid target.
             # --tests off: skip gunrock's googletest FetchContent (the four
             # example targets don't need it) to avoid a configure-time fetch.
-            build_args: "gunrock --backend nvidia --cudacxx cl --tests off"
+            build_args: "gunrock --backend nvidia --cudacxx cl --arch 80 --tests off"
           - tool: lagraph
             build_args: "lagraph"
     steps:
@@ -68,13 +76,14 @@ jobs:
       # lagraph: needs `make` + GraphBLAS (built from source by default).
 
       # gunrock-nvidia: install the CUDA toolkit so nvcc is on PATH.
-      #   - CUDA 12.9.2 (latest 12.x) still supports sm_70 (Volta) -- the arch
-      #     build_gunrock falls back to on this GPU-less runner; CUDA 13.x
-      #     dropped sm_70. Matches the Linux runner's CUDA 12.x era.
+      #   - CUDA 13.2.0: the first release with Visual Studio 2026 (v18)
+      #     integration -- windows-latest now ships VS 2026 (MSVC 19.5x), and
+      #     CUDA 12.x only integrates with VS <= 2022, so a 12.x install fails
+      #     with "No CUDA Toolkit integration found in Visual Studio". CUDA 13.x
+      #     dropped sm_70 (Volta), so the build passes --arch 80 (see matrix).
       #   - method: local (the FULL installer): the VS generator needs the CUDA
-      #     Visual Studio integration (CUDA 12.9.props/targets in the VS
-      #     BuildCustomizations folder), which a sub-package-only install omits
-      #     (it fails with "No CUDA Toolkit integration found in Visual Studio").
+      #     Visual Studio integration (CUDA 13.2.props/targets in the VS
+      #     BuildCustomizations folder), which a sub-package-only install omits.
       #     A full install includes it. CCCL (CUB/Thrust) headers are NOT taken
       #     from the toolkit: gunrock FetchContent-clones NVIDIA/cccl.
       #   - The action adds CUDA_PATH/bin to PATH for the build step. The host
@@ -83,7 +92,7 @@ jobs:
         if: matrix.tool == 'gunrock-nvidia'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
-          cuda: '12.9.2'
+          cuda: '13.2.0'
           method: local
 
       # Fail fast if the driver API (cuda.lib) is missing from the base CUDA

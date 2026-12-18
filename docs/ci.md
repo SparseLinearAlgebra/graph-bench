@@ -145,19 +145,24 @@ itself for the same scarce capacity.
   the multi-config VS generator breaks (it builds into `build/<config>/`). The
   six benchmark targets are unaffected.
 - **gunrock-nvidia:** installs the CUDA toolkit
-  ([`Jimver/cuda-toolkit`](https://github.com/Jimver/cuda-toolkit), CUDA 12.9.2
-  — the latest 12.x that still supports `sm_70`, the arch `build_gunrock`
-  falls back to on a GPU-less runner), via `method: local` (the full installer)
-  because the VS generator needs the CUDA Visual Studio integration that a
-  sub-package-only install omits. The host compiler is set via `--cudacxx cl`
-  (sets `CUDAHOSTCXX=cl`): the runner's MinGW g++ (15) exceeds CUDA 12.9's max
-  supported host GCC (14), which would trip `build_gunrock`'s host-compat
-  preflight, and leaving `CXX` unset lets the VS generator locate `cl` via
-  vswhere (`CXX=cl` would break CMake's compiler-ID detection, since `cl` is
-  not on the default PATH). A patch (`gunrock-msvc-stdcxxfs.patch`) guards
-  gunrock's otherwise-unguarded `-lstdc++fs` link item on the NVIDIA branch,
-  which would fail the MSVC link with `LNK1181`; `--tests off` skips gunrock's
-  googletest fetch.
+  ([`Jimver/cuda-toolkit`](https://github.com/Jimver/cuda-toolkit), CUDA 13.2.0)
+  via `method: local` (the full installer) because the VS generator needs the
+  CUDA Visual Studio integration that a sub-package-only install omits. CUDA
+  13.2.0 is the **first release with Visual Studio 2026 (v18) integration** —
+  `windows-latest` now ships VS 2026 (MSVC 19.5x), and CUDA 12.x only
+  integrates with VS ≤ 2022, so a 12.x install fails with "No CUDA Toolkit
+  integration found in Visual Studio". CUDA 13.x dropped `sm_70` (Volta), the
+  arch `build_gunrock` falls back to on a GPU-less runner, so the build passes
+  `--arch 80` (Ampere); it's a compile-only test, so the arch just needs to be
+  a valid target. The host compiler is set via `--cudacxx cl` (sets
+  `CUDAHOSTCXX=cl`): the VS generator ignores it (it uses `cl` from VS), but it
+  makes `build_gunrock`'s host-compat preflight skip the GCC check (the
+  runner's MinGW g++ would otherwise be detected); leaving `CXX` unset lets the
+  VS generator locate `cl` via vswhere (`CXX=cl` would break CMake's
+  compiler-ID detection, since `cl` is not on the default PATH). A patch
+  (`gunrock-msvc-stdcxxfs.patch`) guards gunrock's otherwise-unguarded
+  `-lstdc++fs` link item on the NVIDIA branch, which would fail the MSVC link
+  with `LNK1181`; `--tests off` skips gunrock's googletest fetch.
 - **lagraph:** `make` is preinstalled (MinGW-w64); the build forces
   `CMAKE_GENERATOR=MinGW Makefiles` because `build_lagraph.py` drives both the
   GraphBLAS and LAGraph builds with `make` (not `cmake --build`), and MinGW gcc

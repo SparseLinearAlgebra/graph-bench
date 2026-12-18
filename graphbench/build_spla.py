@@ -90,10 +90,11 @@ def main(argv=None):
     )
     parser.add_argument(
         "--extra-cmake",
-        nargs="*",
+        action="append",
         default=[],
-        help="Extra cmake -D flags. NOTE: values starting with '-' "
-        "must use the '=' form, e.g. --extra-cmake=-DFOO=bar",
+        help="Extra cmake -D flag (repeatable). Use the '=' form so the "
+        "'-'-prefixed value isn't parsed as an option, e.g. "
+        "--extra-cmake=-DFOO=bar",
     )
     args = parser.parse_args(argv)
     return build(args)
