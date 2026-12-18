@@ -35,16 +35,21 @@ jobs:
           # Windows
           - os: windows-latest
             tool: spla
-            build_args: "spla"
+            # -DSPLA_BUILD_TESTS=OFF: skip spla's unit tests. Their POST_BUILD
+            # step copies the spla DLL into build/tests assuming a flat output
+            # dir, which the multi-config VS generator breaks (it builds into
+            # build/<config>/). The six benchmark targets are unaffected.
+            build_args: "spla --extra-cmake -DSPLA_BUILD_TESTS=OFF"
           - os: windows-latest
             tool: gunrock-nvidia
-            # --cxx cl: pin the CUDA host compiler to MSVC cl. The runner's
-            # MinGW g++ (15) is newer than CUDA 12.9's max supported host GCC
-            # (14), so build_gunrock's host-compat preflight would otherwise
-            # fail; cl is also the correct host compiler for the VS generator.
+            # --cudacxx cl: set CUDAHOSTCXX=cl so build_gunrock's host-compat
+            # preflight skips the GCC check (cl is not GCC; the runner's MinGW
+            # g++ 15 exceeds CUDA 12.9's max host GCC 14). CXX is left unset so
+            # CMake's VS generator locates cl via vswhere (cl is not on the
+            # default PATH, so CXX=cl would break compiler-ID detection).
             # --tests off: skip gunrock's googletest FetchContent (the four
             # example targets don't need it) to avoid a configure-time fetch.
-            build_args: "gunrock --backend nvidia --cxx cl --tests off"
+            build_args: "gunrock --backend nvidia --cudacxx cl --tests off"
           - os: windows-latest
             tool: lagraph
             build_args: "lagraph"
@@ -76,23 +81,20 @@ jobs:
       #   - CUDA 12.9.2 (latest 12.x) still supports sm_70 (Volta) -- the arch
       #     build_gunrock falls back to on this GPU-less runner; CUDA 13.x
       #     dropped sm_70. Matches the Linux runner's CUDA 12.x era.
-      #   - method: network + the minimal subpackage set (nvcc, cudart, curand,
-      #     cusparse) cover gunrock's CMake needs and keep the download small;
-      #     the driver API (cuda.lib/cuda.h) ships in the base install. CCCL
-      #     (CUB/Thrust) headers are NOT taken from the toolkit: gunrock
-      #     FetchContent-clones NVIDIA/cccl, so the toolkit's thrust subpackage
-      #     is omitted (it would only risk shadowing the fetched headers).
+      #   - method: local (the FULL installer): the VS generator needs the CUDA
+      #     Visual Studio integration (CUDA 12.9.props/targets in the VS
+      #     BuildCustomizations folder), which a sub-package-only install omits
+      #     (it fails with "No CUDA Toolkit integration found in Visual Studio").
+      #     A full install includes it. CCCL (CUB/Thrust) headers are NOT taken
+      #     from the toolkit: gunrock FetchContent-clones NVIDIA/cccl.
       #   - The action adds CUDA_PATH/bin to PATH for the build step. The host
-      #     compiler is pinned to cl via --cxx in build_args: the runner's
-      #     MinGW g++ (15) exceeds CUDA 12.9's max supported host GCC (14), so
-      #     build_gunrock's host-compat preflight would otherwise fail.
+      #     compiler is set via --cudacxx cl in build_args (see the matrix).
       - name: Set up CUDA toolkit (Windows / gunrock-nvidia)
         if: matrix.os == 'windows-latest' && matrix.tool == 'gunrock-nvidia'
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: '12.9.2'
-          method: network
-          sub-packages: '["nvcc", "cudart", "curand", "cusparse"]'
+          method: local
 
       # Fail fast if the driver API (cuda.lib) is missing from the base CUDA
       # install: gunrock links `cuda` (-> cuda.lib on MSVC), and a sub-package-
