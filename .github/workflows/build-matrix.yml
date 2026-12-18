@@ -112,10 +112,22 @@ jobs:
       - name: Set up macOS toolchain (spla / lagraph)
         if: matrix.os == 'macos-latest'
         run: |
-          # TODO(S3): verify the system OpenCL framework (spla) and `make`
-          # (lagraph, via Xcode CLT) are available; add SDK setup if needed.
-          xcode-select -p || xcode-select --install
-          echo "macOS toolchain: relying on Xcode CLT (clang, make) + system OpenCL"
+          # Xcode Command Line Tools (clang, make) are preinstalled on hosted
+          # macOS runners; confirm they resolve (lagraph builds with `make`).
+          xcode-select -p
+          cc --version | head -1
+          make --version | head -1
+          # spla links the system OpenCL framework (find_package(OpenCL
+          # REQUIRED) in deps/spla/CMakeLists.txt). Apple deprecated OpenCL in
+          # macOS 12 but the SDK still ships it; report whether the framework
+          # is present so a missing-framework failure is unambiguous. If it is
+          # absent, drop the macOS spla cell (see the workflow header).
+          sdk="$(xcrun --show-sdk-path)"
+          if [ -d "$sdk/System/Library/Frameworks/OpenCL.framework" ]; then
+            echo "OpenCL framework: present in SDK ($sdk)"
+          else
+            echo "::warning::OpenCL framework not found in the SDK; the spla cell will likely fail"
+          fi
 
       # --- Build -------------------------------------------------------------
       - name: Build ${{ matrix.tool }}
