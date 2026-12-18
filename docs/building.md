@@ -10,7 +10,7 @@ python3 -m graphbench build --tool spla     # one tool (== build spla)
 
 | Tool | Always? | Needs |
 |:-----|:--------|:------|
-| spla | always | `cmake`, `ninja`, an OpenCL ICD at runtime |
+| spla | always | `cmake`, an OpenCL ICD at runtime |
 | gunrock | per detected toolkit | `cmake`, `patch`, `nvcc` (nvidia) and/or `hipcc` (amd) |
 | lagraph | always | `cmake`, a C compiler (GraphBLAS is cloned + built as needed) |
 
@@ -20,7 +20,7 @@ nothing fails.
 ## Preflight checks
 
 Before building, `graphbench` checks the executables each build needs
-(spla: `cmake` + `ninja`; gunrock: `cmake` + `patch` + `nvcc` or `hipcc`)
+(spla: `cmake`; gunrock: `cmake` + `patch` + `nvcc` or `hipcc`)
 and exits with one clear, actionable error listing **all** missing tools
 and why each is needed — instead of a cryptic subprocess failure
 mid-build. The LAGraph build has no preflight: it needs `cmake` and a C
@@ -35,9 +35,11 @@ requirements).
 python3 -m graphbench build spla [--j N]
 ```
 
-Builds the pinned spla submodule (`deps/spla`) with cmake + ninja into
-`deps/spla/build/`. The four algorithm examples (`bfs`, `sssp`, `pr`, `tc`)
-land in `deps/spla/build/`.
+Builds the pinned spla submodule (`deps/spla`) with cmake (Unix Makefiles)
+into `deps/spla/build/`. The four algorithm examples (`bfs`, `sssp`, `pr`,
+`tc`) land in `deps/spla/build/`. A build dir configured with a different
+generator (e.g. a pre-change Ninja build) is wiped and reconfigured
+automatically.
 
 ## gunrock — dual backend
 

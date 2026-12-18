@@ -56,7 +56,7 @@ so build + smoke verification happen there; dev machines stay lean.
   cold build (~30 min) only happens on a fresh/wiped workspace or after a
   submodule bump — acceptable for a single-machine self-hosted runner. The
   build logic is idempotent (graphblas/lagraph skip when their outputs
-  exist; spla/gunrock's cmake+ninja is a no-op on a consistent tree; both
+  exist; spla/gunrock's cmake is a no-op on a consistent tree; both
   patches apply idempotently), so re-runs stay cheap.
 - **Toolchain PATH + preflight:** the runner's *ambient* PATH is not a
   reliable CI dependency (the runner snapshots PATH into a `.path` file at
