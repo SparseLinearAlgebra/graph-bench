@@ -1,0 +1,37 @@
+--- a/projects/rocthrust/thrust/detail/config/libcxx.h	2026-12-18 04:21:10.944991694 +0300
++++ b/projects/rocthrust/thrust/detail/config/libcxx.h	2026-12-18 04:21:10.956928210 +0300
+@@ -86,3 +86,34 @@
+     {
+ #  define _THRUST_STD_NAMESPACE_END }
+ #endif
++
++// ---------------------------------------------------------------------------
++// HIP host/device dispatch fix.
++//
++// Including <cuda/std/version> above pulls in the CCCL <nv/target> header,
++// which defines NV_IS_HOST/NV_IS_DEVICE and the NV_IF_TARGET dispatch tables
++// (_NV_TARGET_BOOL___NV_IS_HOST / _NV_TARGET_BOOL___NV_IS_DEVICE). That
++// detection only recognizes NVCC, NVC++, and clang-CUDA (it requires __CUDA__
++// and/or __CUDA_ARCH__). Under HIP, clang defines neither, so the CCCL logic
++// falls back to "host only" and NV_IF_TARGET(NV_IS_HOST, ...) always selects
++// the host branch -- even in the device pass. That instantiates host-only
++// calls (throw, hipMalloc, hipGetLastError, ...) in device code and breaks
++// compilation.
++//
++// Re-assert the dispatch values using __HIP_DEVICE_COMPILE__, which the HIP
++// compiler defines in the device pass (and only there). Placed after the
++// <cuda/std/version> include above so it overrides the CCCL defaults. No-op
++// when the system CCCL is absent (rocthrust then uses its own, HIP-aware,
++// nv/target.h).
++// ---------------------------------------------------------------------------
++#if defined(__HIP__)
++#  undef _NV_TARGET_BOOL___NV_IS_HOST
++#  undef _NV_TARGET_BOOL___NV_IS_DEVICE
++#  if defined(__HIP_DEVICE_COMPILE__)
++#    define _NV_TARGET_BOOL___NV_IS_HOST   0
++#    define _NV_TARGET_BOOL___NV_IS_DEVICE 1
++#  else
++#    define _NV_TARGET_BOOL___NV_IS_HOST   1
++#    define _NV_TARGET_BOOL___NV_IS_DEVICE 0
++#  endif
++#endif

@@ -111,7 +111,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: deps/gunrock
-          key: smokebuild-v1-gunrock-${{ steps.key.outputs.gunrock }}-${{ hashFiles('patches/gunrock*') }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
+          key: smokebuild-v1-gunrock-${{ steps.key.outputs.gunrock }}-${{ hashFiles('patches/gunrock*', 'patches/rocm-libraries*') }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
 
       - name: Restore graphblas build
         uses: actions/cache@v6.1.0

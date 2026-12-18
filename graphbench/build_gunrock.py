@@ -34,6 +34,10 @@ _ATOMIC_FIX_MARKER = "defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__)"
 GUNROCK_ROCM_REF_PATCH = config.ROOT / "patches" / "gunrock-rocm-libraries-ref.patch"
 # Marker indicating the ref-pinning patch is already present in the CMake.
 _ROCM_REF_MARKER = 'REF "${ROCM_LIBRARIES_REF}"'
+# Fixes rocthrust's NV_IF_TARGET host/device dispatch under clang-based HIP (AMD).
+GUNROCK_ROCM_NVIF_TARGET_PATCH = config.ROOT / "patches" / "rocm-libraries-hip-nv-if-target.patch"
+# Marker indicating the dispatch fix is already present in rocthrust's libcxx.h.
+_ROCM_NVIF_TARGET_MARKER = "HIP host/device dispatch fix."
 
 
 def _run_cmd(cmd):
@@ -187,6 +191,70 @@ def _apply_rocm_ref_patch():
         print(result.stderr)
         return 1
     print("rocm-libraries ref patch applied")
+    return 0
+
+
+def _apply_rocm_nv_if_target_patch():
+    """Fix rocthrust's NV_IF_TARGET host/device dispatch under clang-based HIP.
+
+    rocthrust's ``thrust/detail/config/libcxx.h`` includes ``<cuda/std/version>``
+    before its own HIP-aware ``nv/target.h``, so the system-installed CCCL wins
+    the shared ``_NV__TARGET_MACROS`` include guard. That CCCL detection only
+    recognizes NVCC / NVC++ / clang-CUDA (it requires ``__CUDA__`` and/or
+    ``__CUDA_ARCH__``); under clang-based HIP neither is defined, so it falls
+    back to host-only and ``NV_IF_TARGET(NV_IS_HOST, ...)`` always selects the
+    host branch -- even in the device pass -- instantiating host-only calls
+    (``throw``, ``hipMalloc``, ``hipGetLastError``, ...) in device code and
+    breaking the build. (``__CUDA_ARCH__`` is intentionally absent from the HIP
+    device pass by design; the CCCL simply does not know about
+    ``__HIP_DEVICE_COMPILE__``.)
+
+    The patch re-asserts the ``_NV_TARGET_BOOL___NV_IS_HOST/_DEVICE`` dispatch
+    values from ``__HIP_DEVICE_COMPILE__`` (defined only in the device pass).
+    It targets a file in the rocm-libraries sparse checkout, which exists only
+    after CMake configure, so this runs post-configure / pre-build. Idempotent;
+    a no-op when the sparse checkout is absent (the find_package path).
+    """
+    libcxx = (
+        GUNROCK_PATH
+        / "externals"
+        / "rocm_libraries-src"
+        / "projects"
+        / "rocthrust"
+        / "thrust"
+        / "detail"
+        / "config"
+        / "libcxx.h"
+    )
+    if not libcxx.is_file():
+        print("rocm-libraries sparse checkout not present; skipping NV_IF_TARGET patch")
+        return 0
+    if _ROCM_NVIF_TARGET_MARKER in libcxx.read_text(errors="replace"):
+        print("rocthrust NV_IF_TARGET dispatch fix already applied; skipping")
+        return 0
+    if not GUNROCK_ROCM_NVIF_TARGET_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_ROCM_NVIF_TARGET_PATCH}")
+        return 1
+    # The patch paths are relative to the rocm-libraries clone root (the
+    # directory containing 'projects/').
+    src_root = next((p for p in libcxx.parents if (p / "projects").is_dir()), None)
+    if src_root is None:
+        print("WARNING: could not locate rocm-libraries clone root; skipping NV_IF_TARGET patch")
+        return 0
+    print(f"Applying {GUNROCK_ROCM_NVIF_TARGET_PATCH.name} to rocm-libraries...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_ROCM_NVIF_TARGET_PATCH)],
+        cwd=str(src_root),
+        capture_output=True,
+        text=True,
+    )
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply rocthrust NV_IF_TARGET patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("rocthrust NV_IF_TARGET dispatch fix applied")
     return 0
 
 
@@ -466,6 +534,8 @@ def build(args):
         )
         if args.backend == "amd":
             _ensure_rocm_version_headers()
+            if _apply_rocm_nv_if_target_patch() != 0:
+                return 1
         subprocess.check_call(
             ["cmake", "--build", str(bdir)]
             + list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS]))
