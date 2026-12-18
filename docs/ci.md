@@ -139,22 +139,26 @@ itself for the same scarce capacity.
 
 **`build-matrix.yml` (Windows):**
 - **Matrix:** spla, gunrock-nvidia, lagraph. Excluded: gunrock-amd (ROCm is
-  Linux-only).
+  Linux-only). Runners: spla + lagraph on `windows-latest`; gunrock-nvidia on
+  `windows-2022` (see below).
 - **spla:** `-DSPLA_BUILD_TESTS=OFF` skips spla's unit tests, whose `POST_BUILD`
   step copies the spla DLL into `build/tests` assuming a flat output dir — which
   the multi-config VS generator breaks (it builds into `build/<config>/`). The
   six benchmark targets are unaffected.
-- **gunrock-nvidia:** installs the CUDA toolkit
-  ([`Jimver/cuda-toolkit`](https://github.com/Jimver/cuda-toolkit), CUDA 13.2.0)
-  via `method: local` (the full installer) because the VS generator needs the
-  CUDA Visual Studio integration that a sub-package-only install omits. CUDA
-  13.2.0 is the **first release with Visual Studio 2026 (v18) integration** —
-  `windows-latest` now ships VS 2026 (MSVC 19.5x), and CUDA 12.x only
-  integrates with VS ≤ 2022, so a 12.x install fails with "No CUDA Toolkit
-  integration found in Visual Studio". CUDA 13.x dropped `sm_70` (Volta), the
-  arch `build_gunrock` falls back to on a GPU-less runner, so the build passes
-  `--arch 80` (Ampere); it's a compile-only test, so the arch just needs to be
-  a valid target. The host compiler is set via `--cudacxx cl` (sets
+- **gunrock-nvidia:** pinned to **`windows-2022`** (VS 2022, stable) — unlike
+  the other cells, which use `windows-latest`. `windows-latest` now ships
+  **VS 2026 (MSVC 14.52)**, and CUDA's `cudafe++` **crashes** (`0xC0000005`) on
+  it: a recurring issue, since each VS 2026 point release breaks older CUDA
+  (18.6.0/MSVC 14.51 broke CUDA 12.6; 18.11.4+ broke CUDA 13.2), and the
+  [`Jimver/cuda-toolkit`](https://github.com/Jimver/cuda-toolkit) action's
+  newest CUDA (13.3.1) still predates MSVC 14.52 support (the fix needs 13.4+,
+  which the action doesn't offer). VS 2022 is a stable, CUDA-12.x-supported
+  target, so this one cell is pinned to it. Installs the CUDA toolkit
+  (CUDA **12.9.2**, the latest 12.x) via `method: local` (the full installer)
+  because the VS generator needs the CUDA Visual Studio integration that a
+  sub-package-only install omits. 12.9.2 also still supports `sm_70` (Volta),
+  the arch `build_gunrock` falls back to on a GPU-less runner, so no `--arch`
+  override is needed. The host compiler is set via `--cudacxx cl` (sets
   `CUDAHOSTCXX=cl`): the VS generator ignores it (it uses `cl` from VS), but it
   makes `build_gunrock`'s host-compat preflight skip the GCC check (the
   runner's MinGW g++ would otherwise be detected); leaving `CXX` unset lets the
