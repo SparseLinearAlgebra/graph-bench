@@ -40,6 +40,7 @@ def main(argv=None):
     ap.add_argument(
         "--j",
         default=config.default_jobs(),
+        type=int,
         help="Number of threads used to build (default: nproc)",
     )
     ap.add_argument(

@@ -611,7 +611,12 @@ def build(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="graphbench build gunrock", description=__doc__)
-    parser.add_argument("--j", default=4, help="Number of threads used to build")
+    parser.add_argument(
+        "--j",
+        default=config.default_jobs(),
+        type=int,
+        help="Number of threads used to build (default: nproc)",
+    )
     parser.add_argument(
         "--backend",
         default="nvidia",

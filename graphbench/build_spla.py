@@ -41,6 +41,8 @@ def build(args):
                 str(SPLA_PATH),
                 "-B",
                 str(SPLA_BUILD),
+                "-G",
+                "Unix Makefiles",
                 "-DCMAKE_BUILD_TYPE=Release",
             ]
         )
@@ -62,6 +64,7 @@ def main(argv=None):
     parser.add_argument(
         "--j",
         default=config.default_jobs(),
+        type=int,
         help="Number of threads used to build (default: nproc)",
     )
     args = parser.parse_args(argv)
