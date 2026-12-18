@@ -1,12 +1,13 @@
 # CI
 
-Three tracks, in three workflows:
+Four tracks, in four workflows:
 
 | Workflow | Where | When | What |
 |:---------|:------|:-----|:-----|
 | [`ci.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/ci.yml) | GitHub-hosted | every PR + push | unit tests (Python 3.10 + 3.15 matrix), lint (ruff check, ruff format, mypy), docs build (`mkdocs build --strict`) |
 | [`dashboard.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/dashboard.yml) | GitHub-hosted | PR: validate · push to `main` / manual: deploy | validate `results/`; build the combined site (dashboard at `/`, docs at `/docs/`) and deploy to GitHub Pages |
 | [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + `dev` + PRs (no path filter) / manual | build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
+| [`build-matrix.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/build-matrix.yml) | GitHub-hosted (Windows + macOS) | push to `main` + `dev` / manual | compile every buildable tool on the OSes the self-hosted runner can't reach (Windows: spla, gunrock-nvidia, lagraph; macOS: spla, lagraph) |
 
 All steps run through `uv` with `--locked`, so a stale `uv.lock` fails the
 build (complements Dependabot's `uv.lock` tracking).
@@ -105,3 +106,41 @@ guess on ambiguity), and persists them to the local `hosts.json`. The CI
 working copy is discarded, so the committed registry is only updated when
 someone commits the post-bootstrap file. Until then, the spla cells are
 simply unavailable on that host (and the floor would fail — bootstrap first).
+
+## Track 4 — cross-platform build matrix
+
+The self-hosted smoke runner covers **Linux** comprehensively (all tools, both
+gunrock backends, real GPUs). This workflow adds the OSes it cannot reach —
+**Windows** and **macOS** — by *compiling* every buildable tool on hosted
+runners. Hosted runners have **no GPUs**, so this is a compile test (toolkits
+present, no device): it proves the build scripts work cross-platform, not that
+the algorithms run.
+
+- **Matrix** (`fail-fast: false`): Windows → spla, gunrock-nvidia, lagraph;
+  macOS → spla, lagraph. Excluded: gunrock-amd (ROCm is Linux-only) and
+  gunrock on macOS (no CUDA/ROCm).
+- **Triggers:** push to `main` + `dev` and manual dispatch — **not** every PR
+  (building CUDA/OpenCL/GraphBLAS on three OSes is slow and expensive; the
+  integrated state is what matters).
+- **Uniform build step:** `uv run --locked python -m graphbench build
+  <tool>`; the toolchain setup is the OS/tool-specific part, in `if:`-gated
+  `Set up ...` steps.
+- **Windows / gunrock-nvidia:** installs the CUDA toolkit
+  ([`Jimver/cuda-toolkit`](https://github.com/Jimver/cuda-toolkit), CUDA 12.9.2
+  — the latest 12.x that still supports `sm_70`, the arch `build_gunrock`
+  falls back to on a GPU-less runner). The host compiler is pinned to MSVC `cl`
+  via `--cxx cl`: the runner's MinGW g++ (15) exceeds CUDA 12.9's max supported
+  host GCC (14), which would trip `build_gunrock`'s host-compat preflight.
+- **Windows / lagraph:** `make` is preinstalled (MinGW-w64); the build forces
+  `CMAKE_GENERATOR=MinGW Makefiles` because `build_lagraph.py` drives both the
+  GraphBLAS and LAGraph builds with `make` (not `cmake --build`), and MinGW gcc
+  emits the `lib`-prefixed `libgraphblas.dll` the script expects. GraphBLAS is
+  built from source (the `--gb_download` conda-forge tarball is a `.conda` zip
+  the script's bz2-only extractor can't read).
+- **macOS / spla:** links the **system OpenCL framework**
+  (`find_package(OpenCL REQUIRED)`). Apple deprecated OpenCL in macOS 12 but
+  the SDK still ships it; the toolchain step reports whether the framework is
+  present so a missing-framework failure is unambiguous. If it proves
+  unavailable, the macOS spla cell is dropped (a data change in the matrix).
+- **macOS / lagraph:** builds with `make` from the preinstalled Xcode Command
+  Line Tools.
