@@ -57,13 +57,15 @@ so build + smoke verification happen there; dev machines stay lean.
   build logic is idempotent (graphblas/lagraph skip when their outputs
   exist; spla/gunrock's cmake+ninja is a no-op on a consistent tree; both
   patches apply idempotently), so re-runs stay cheap.
-- **Toolchain preflight:** the first step checks that `nvcc` and `hipcc`
-  are on the runner service PATH (the smoke floor requires both gunrock
-  backends) and fails fast with an actionable message if not — they come
-  from the runner's systemd drop-in (`/usr/local/cuda/bin` +
-  `/opt/rocm/bin`).
-- Steps: checkout (with submodules) → check GPU toolchain availability →
-  build all tools → **LAGraph verify-capable
+- **Toolchain PATH + preflight:** the runner's *ambient* PATH is not a
+  reliable CI dependency (the runner snapshots PATH into a `.path` file at
+  install, and that snapshot can go stale — see the runner runbook). So the
+  workflow declares its own needs: a step prepends `/usr/local/cuda/bin` +
+  `/opt/rocm/bin` to `GITHUB_PATH` (skipping missing dirs), and a preflight
+  step then checks that `nvcc` and `hipcc` resolve (the smoke floor requires
+  both gunrock backends), failing fast with an actionable message if not.
+- Steps: checkout (with submodules) → set up GPU toolchain PATH → check GPU
+  toolchain availability → build all tools → **LAGraph verify-capable
   rebuild** (apply
   [`patches/lagraph-answer-check.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/lagraph-answer-check.patch),
   drop the stale CMake cache, rebuild the four benchmark demos — the floor
