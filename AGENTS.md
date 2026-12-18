@@ -158,10 +158,12 @@ One JSON object per line:
    with `git checkout` / `git submodule update`; that removes the
    instrumentation and the Gunrock bug fix. To change a tool, write a patch in
    `patches/`.
-2. **Patch application is split.** Two gunrock patches are auto-applied by
-   `build_gunrock.py` (both idempotent): `gunrock-v2.2.0-atomic-fix.patch`
-   (all backends) and `gunrock-rocm-libraries-ref.patch` (AMD only; pins the
-   rocm-libraries sparse-checkout to a ROCm-matching release). The spla
+2. **Patch application is split.** Several gunrock patches are auto-applied by
+   `build_gunrock.py` (all idempotent): `gunrock-v2.2.0-atomic-fix.patch`
+   (all backends), `gunrock-msvc-stdcxxfs.patch` (NVIDIA; guards the
+   `-lstdc++fs` link item for MSVC), and `gunrock-rocm-libraries-ref.patch` +
+   `rocm-libraries-hip-nv-if-target.patch` (AMD only; the latter post-configure).
+   The spla
    `spla-opencl-enum.patch` (adds the `opencl_enum` device-enumeration tool)
    is auto-applied by `build_spla.py`. The three verification patches
    (`spla-answer-dump`, `gunrock-answer-dump`, `lagraph-answer-check`) are

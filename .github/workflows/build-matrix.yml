@@ -27,7 +27,7 @@ jobs:
   build:
     name: build (${{ matrix.os }} / ${{ matrix.tool }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +42,9 @@ jobs:
             # MinGW g++ (15) is newer than CUDA 12.9's max supported host GCC
             # (14), so build_gunrock's host-compat preflight would otherwise
             # fail; cl is also the correct host compiler for the VS generator.
-            build_args: "gunrock --backend nvidia --cxx cl"
+            # --tests off: skip gunrock's googletest FetchContent (the four
+            # example targets don't need it) to avoid a configure-time fetch.
+            build_args: "gunrock --backend nvidia --cxx cl --tests off"
           - os: windows-latest
             tool: lagraph
             build_args: "lagraph"
@@ -74,10 +76,12 @@ jobs:
       #   - CUDA 12.9.2 (latest 12.x) still supports sm_70 (Volta) -- the arch
       #     build_gunrock falls back to on this GPU-less runner; CUDA 13.x
       #     dropped sm_70. Matches the Linux runner's CUDA 12.x era.
-      #   - method: network + the minimal subpackage set (nvcc, cudart, thrust,
-      #     curand, cusparse) cover gunrock's CMake needs and keep the download
-      #     small; the driver API (cuda.lib/cuda.h) ships in the base install,
-      #     and thrust provides the CCCL (CUB) headers.
+      #   - method: network + the minimal subpackage set (nvcc, cudart, curand,
+      #     cusparse) cover gunrock's CMake needs and keep the download small;
+      #     the driver API (cuda.lib/cuda.h) ships in the base install. CCCL
+      #     (CUB/Thrust) headers are NOT taken from the toolkit: gunrock
+      #     FetchContent-clones NVIDIA/cccl, so the toolkit's thrust subpackage
+      #     is omitted (it would only risk shadowing the fetched headers).
       #   - The action adds CUDA_PATH/bin to PATH for the build step. The host
       #     compiler is pinned to cl via --cxx in build_args: the runner's
       #     MinGW g++ (15) exceeds CUDA 12.9's max supported host GCC (14), so
@@ -88,7 +92,20 @@ jobs:
         with:
           cuda: '12.9.2'
           method: network
-          sub-packages: '["nvcc", "cudart", "thrust", "curand", "cusparse"]'
+          sub-packages: '["nvcc", "cudart", "curand", "cusparse"]'
+
+      # Fail fast if the driver API (cuda.lib) is missing from the base CUDA
+      # install: gunrock links `cuda` (-> cuda.lib on MSVC), and a sub-package-
+      # only install that omits it would otherwise surface late as a cryptic
+      # link error. The action exports CUDA_PATH to GITHUB_ENV.
+      - name: Verify CUDA driver API (Windows / gunrock-nvidia)
+        if: matrix.os == 'windows-latest' && matrix.tool == 'gunrock-nvidia'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:CUDA_PATH\lib\x64\cuda.lib")) {
+            throw "cuda.lib (driver API) missing from the base CUDA install at $env:CUDA_PATH"
+          }
+          Write-Host "cuda.lib present at $env:CUDA_PATH\lib\x64\cuda.lib"
 
       # lagraph: provide `make` + GraphBLAS (built from source by default).
       #   - `make` is preinstalled (MinGW-w64) on windows-latest; assert it.
@@ -119,9 +136,9 @@ jobs:
           make --version | head -1
           # spla links the system OpenCL framework (find_package(OpenCL
           # REQUIRED) in deps/spla/CMakeLists.txt). Apple deprecated OpenCL in
-          # macOS 12 but the SDK still ships it; report whether the framework
-          # is present so a missing-framework failure is unambiguous. If it is
-          # absent, drop the macOS spla cell (see the workflow header).
+          # macOS 10.14 (Mojave) but the SDK still ships it; report whether the
+          # framework is present so a missing-framework failure is unambiguous.
+          # If it is absent, drop the macOS spla cell (see the workflow header).
           sdk="$(xcrun --show-sdk-path)"
           if [ -d "$sdk/System/Library/Frameworks/OpenCL.framework" ]; then
             echo "OpenCL framework: present in SDK ($sdk)"
