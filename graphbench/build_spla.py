@@ -62,6 +62,7 @@ def build(args):
                 "-B",
                 str(SPLA_BUILD),
                 "-DCMAKE_BUILD_TYPE=Release",
+                *args.extra_cmake,
             ]
         )
         subprocess.check_call(
@@ -84,6 +85,13 @@ def main(argv=None):
         default=config.default_jobs(),
         type=int,
         help="Number of threads used to build (default: nproc)",
+    )
+    parser.add_argument(
+        "--extra-cmake",
+        nargs="*",
+        default=[],
+        help="Extra cmake -D flags. NOTE: values starting with '-' "
+        "must use the '=' form, e.g. --extra-cmake=-DFOO=bar",
     )
     args = parser.parse_args(argv)
     return build(args)
