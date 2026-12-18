@@ -38,6 +38,10 @@ _ROCM_REF_MARKER = 'REF "${ROCM_LIBRARIES_REF}"'
 GUNROCK_ROCM_NVIF_TARGET_PATCH = config.ROOT / "patches" / "rocm-libraries-hip-nv-if-target.patch"
 # Marker indicating the dispatch fix is already present in rocthrust's libcxx.h.
 _ROCM_NVIF_TARGET_MARKER = "HIP host/device dispatch fix."
+# Guards the NVIDIA branch's -lstdc++fs link item for MSVC (Windows). gunrock
+# v2.2.0 leaves it unguarded on the NVIDIA branch (the AMD branch is guarded),
+# so an MSVC link fails with LNK1181. Mirrors the AMD branch's guard.
+GUNROCK_MSVC_STDCXXFS_PATCH = config.ROOT / "patches" / "gunrock-msvc-stdcxxfs.patch"
 
 
 def _run_cmd(cmd):
@@ -314,6 +318,48 @@ def _apply_rocm_nv_if_target_patch():
     return 0
 
 
+def _apply_msvc_stdcxxfs_patch():
+    """Guard the NVIDIA branch's -lstdc++fs link item for MSVC (idempotent).
+
+    gunrock v2.2.0 links ``-lstdc++fs`` unguarded on the NVIDIA branch of
+    CMakeLists.txt (the AMD branch is already guarded with
+    ``$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:...>``). Under MSVC (Windows) the
+    unguarded item reaches link.exe verbatim and fails with
+    ``LNK1181: Cannot open input file '-lstdc++fs'``. The patch mirrors the
+    AMD guard onto the NVIDIA branch; on GCC/Clang hosts the guard evaluates
+    to ``-lstdc++fs`` (unchanged behavior).
+
+    Idempotency: the unguarded line is the bug signature. Once patched it is
+    gone (both branches carry the guard), so its absence means "already
+    applied" and we skip -- which also avoids patch writing a .rej file.
+    """
+    cmake_file = GUNROCK_PATH / "CMakeLists.txt"
+    if not cmake_file.exists():
+        print(f"WARNING: {cmake_file} not found; skipping MSVC stdc++fs patch")
+        return 0
+    if not re.search(r"^\s*-lstdc\+\+fs\s*$", cmake_file.read_text(), re.MULTILINE):
+        print("gunrock MSVC stdc++fs guard already present; skipping")
+        return 0
+    if not GUNROCK_MSVC_STDCXXFS_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_MSVC_STDCXXFS_PATCH}")
+        return 1
+    print(f"Applying {GUNROCK_MSVC_STDCXXFS_PATCH.name} to gunrock...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_MSVC_STDCXXFS_PATCH)],
+        cwd=str(GUNROCK_PATH),
+        capture_output=True,
+        text=True,
+    )
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply gunrock MSVC stdc++fs patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("gunrock MSVC stdc++fs guard applied")
+    return 0
+
+
 def _purge_stale_build_dir(bdir, backend):
     """Wipe a build dir whose cached compiler no longer exists.
 
@@ -536,6 +582,8 @@ def build(args):
         }
     )
     if apply_patches() != 0:
+        return 1
+    if args.backend == "nvidia" and _apply_msvc_stdcxxfs_patch() != 0:
         return 1
     if args.backend == "amd" and _apply_rocm_ref_patch() != 0:
         return 1

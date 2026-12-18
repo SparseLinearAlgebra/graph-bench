@@ -130,7 +130,10 @@ the algorithms run.
   — the latest 12.x that still supports `sm_70`, the arch `build_gunrock`
   falls back to on a GPU-less runner). The host compiler is pinned to MSVC `cl`
   via `--cxx cl`: the runner's MinGW g++ (15) exceeds CUDA 12.9's max supported
-  host GCC (14), which would trip `build_gunrock`'s host-compat preflight.
+  host GCC (14), which would trip `build_gunrock`'s host-compat preflight. A
+  patch (`gunrock-msvc-stdcxxfs.patch`) guards gunrock's otherwise-unguarded
+  `-lstdc++fs` link item on the NVIDIA branch, which would fail the MSVC link
+  with `LNK1181`; `--tests off` skips gunrock's googletest fetch.
 - **Windows / lagraph:** `make` is preinstalled (MinGW-w64); the build forces
   `CMAKE_GENERATOR=MinGW Makefiles` because `build_lagraph.py` drives both the
   GraphBLAS and LAGraph builds with `make` (not `cmake --build`), and MinGW gcc
@@ -138,9 +141,10 @@ the algorithms run.
   built from source (the `--gb_download` conda-forge tarball is a `.conda` zip
   the script's bz2-only extractor can't read).
 - **macOS / spla:** links the **system OpenCL framework**
-  (`find_package(OpenCL REQUIRED)`). Apple deprecated OpenCL in macOS 12 but
-  the SDK still ships it; the toolchain step reports whether the framework is
-  present so a missing-framework failure is unambiguous. If it proves
-  unavailable, the macOS spla cell is dropped (a data change in the matrix).
+  (`find_package(OpenCL REQUIRED)`). Apple deprecated OpenCL in macOS 10.14
+  (Mojave) but the SDK still ships it; the toolchain step reports whether the
+  framework is present so a missing-framework failure is unambiguous. If it
+  proves unavailable, the macOS spla cell is dropped (a data change in the
+  matrix).
 - **macOS / lagraph:** builds with `make` from the preinstalled Xcode Command
   Line Tools.
