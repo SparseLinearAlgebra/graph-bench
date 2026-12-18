@@ -78,6 +78,23 @@ jobs:
           submodules: true
           fetch-depth: 0
 
+      # The runner *service* environment does not carry the GPU toolchains
+      # (they're only on the login-shell PATH via /etc/environment), so without
+      # this the build step would skip gunrock and the toolchain fingerprint
+      # below would read "none". Prepend the standard toolchain bin dirs to
+      # GITHUB_PATH so every subsequent step sees nvcc/hipcc. Missing dirs are
+      # skipped (a runner without a given toolkit just omits that backend).
+      - name: Set up GPU toolchain PATH
+        run: |
+          for d in /usr/local/cuda/bin /opt/rocm/bin; do
+            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+          done
+          # GITHUB_PATH applies to subsequent steps only, so reconstruct the
+          # resulting PATH for the diagnostic.
+          P="$PATH:/usr/local/cuda/bin:/opt/rocm/bin"
+          echo "nvcc : $(PATH="$P" command -v nvcc 2>/dev/null || echo MISSING)"
+          echo "hipcc: $(PATH="$P" command -v hipcc 2>/dev/null || echo MISSING)"
+
       # Cache key inputs: the four submodule SHAs + a toolchain fingerprint
       # (any compiler/build-tool upgrade must invalidate the cached builds;
       # a missing tool reports "none" so the step can't fail the job).
