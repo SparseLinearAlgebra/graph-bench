@@ -89,30 +89,6 @@ def dataset_entry(name, n, edges):
     }
 
 
-def ensure_probe_graph(name="synth1k"):
-    """Ensure ``dataset/<name>.mtx`` exists, generating it if missing.
-
-    Unlike :func:`main`, this writes ONLY the ``.mtx`` file and does NOT touch
-    ``metafiles/dataset.json`` (so it leaves no reformat/data diff). The OpenCL
-    probe (``opencl_enum``) needs a tiny graph to load in order to enumerate
-    devices as spla sees them; a fresh clone has no ``.mtx`` files, so without
-    this the probe would fail and detection would silently fall back to
-    clinfo's (unreliable) platform ordering.
-    """
-    if name not in GRAPHS:
-        raise KeyError(f"unknown smoke graph: {name}")
-    dataset_dir = config.DATASET
-    dataset_dir.mkdir(parents=True, exist_ok=True)
-    mtx_path = dataset_dir / f"{name}.mtx"
-    if mtx_path.exists():
-        return mtx_path
-    n, m = GRAPHS[name]
-    edges = generate(n, m, SEED)
-    write_mtx(mtx_path, n, edges)
-    print(f"Generated probe graph {mtx_path} ({n} vertices, {len(edges)} edges)")
-    return mtx_path
-
-
 def main(argv=None):
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)

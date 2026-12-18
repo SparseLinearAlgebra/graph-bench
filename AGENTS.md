@@ -161,10 +161,12 @@ One JSON object per line:
 2. **Patch application is split.** Two gunrock patches are auto-applied by
    `build_gunrock.py` (both idempotent): `gunrock-v2.2.0-atomic-fix.patch`
    (all backends) and `gunrock-rocm-libraries-ref.patch` (AMD only; pins the
-   rocm-libraries sparse-checkout to a ROCm-matching release). The three
-   verification patches (`spla-answer-dump`, `gunrock-answer-dump`,
-   `lagraph-answer-check`) are applied **on demand** for verify builds
-   (`lagraph_verify.sh` automates the LAGraph one).
+   rocm-libraries sparse-checkout to a ROCm-matching release). The spla
+   `spla-opencl-enum.patch` (adds the `opencl_enum` device-enumeration tool)
+   is auto-applied by `build_spla.py`. The three verification patches
+   (`spla-answer-dump`, `gunrock-answer-dump`, `lagraph-answer-check`) are
+   applied **on demand** for verify builds (`lagraph_verify.sh` automates the
+   LAGraph one).
 3. **OpenCL platform indices are unstable.** spla statically links its own ICD
    loader, which enumerates vendor `.icd` files in raw `readdir()` order — this
    differs from `clinfo -l` (alphabetical) and can change between runs. A stale

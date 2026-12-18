@@ -1,4 +1,8 @@
-"""Characterization tests for opencl_enum (_parse_env, verify_device)."""
+"""Characterization tests for opencl_enum (_parse_enum_output, verify_device)."""
+
+from pathlib import Path
+
+import pytest
 
 from graphbench import opencl_enum
 
@@ -17,23 +21,128 @@ FAKE_MAPPING = [
 ]
 
 
-def test_parse_env_valid():
-    line = (
-        "env: OpenCL Acc NVIDIA CUDA device: Tesla V100 SXM2 32GB "
-        "vendor:nvidia mcu:32 wave:32 mwgs:256"
+def test_parse_enum_output_valid():
+    text = (
+        "P\t0\tNVIDIA CUDA\n"
+        "D\t0\t0\tTesla V100 SXM2 32GB\tnvidia\n"
+        "P\t1\tPortable Computing Language\n"
+        "D\t1\t0\tIntel(R) Core(TM) i5-8259U\tpocl_cpu\n"
     )
-    assert opencl_enum._parse_env(line) == ("NVIDIA CUDA", "Tesla V100 SXM2 32GB", "nvidia")
+    assert opencl_enum._parse_enum_output(text) == FAKE_MAPPING
 
 
-def test_parse_env_none_and_env_none():
-    assert opencl_enum._parse_env(None) is None
-    assert opencl_enum._parse_env("env: none") is None
+def test_parse_enum_output_empty():
+    assert opencl_enum._parse_enum_output("") == []
+    assert opencl_enum._parse_enum_output("\n\n") == []
 
 
-def test_parse_env_malformed():
-    missing_fields = "env: OpenCL Acc NVIDIA CUDA device: Tesla V100 vendor:nvidia"
-    assert opencl_enum._parse_env(missing_fields) is None
-    assert opencl_enum._parse_env("garbage line") is None
+def test_parse_enum_output_platform_without_devices_dropped():
+    # A P line with no following D lines (a platform with no usable device)
+    # is dropped, matching the old probe's "no device" behaviour.
+    text = "P\t0\tEmpty Platform\nP\t1\tNVIDIA CUDA\nD\t1\t0\tTesla V100\tnvidia\n"
+    mapping = opencl_enum._parse_enum_output(text)
+    assert [p["platform"] for p in mapping] == [1]
+
+
+def test_parse_enum_output_preserves_order_and_multiple_devices():
+    text = (
+        "P\t0\tAMD GPU\n"
+        "D\t0\t0\tAMD Radeon RX 6750 XT\tamd\n"
+        "D\t0\t1\tAMD Radeon RX 580\tamd\n"
+        "P\t1\tNVIDIA CUDA\n"
+        "D\t1\t0\tGeForce GT 1030\tnvidia\n"
+    )
+    mapping = opencl_enum._parse_enum_output(text)
+    assert [p["platform"] for p in mapping] == [0, 1]
+    assert [d["device"] for d in mapping[0]["devices"]] == [0, 1]
+    assert mapping[0]["devices"][1]["name"] == "AMD Radeon RX 580"
+
+
+def test_parse_enum_output_ignores_malformed_lines():
+    text = (
+        "garbage line\n"
+        "P\t0\tNVIDIA CUDA\n"
+        "D\t0\t0\tTesla V100\tnvidia\n"
+        "D\t0\t0\ttoo-few-fields\n"  # only 4 fields -> ignored
+        "P\t1\n"  # only 2 fields -> ignored
+    )
+    mapping = opencl_enum._parse_enum_output(text)
+    assert mapping == [
+        {
+            "platform": 0,
+            "name": "NVIDIA CUDA",
+            "devices": [{"device": 0, "name": "Tesla V100", "vendor": "nvidia"}],
+        }
+    ]
+
+
+# --- find_enum_bin / _run_enum ------------------------------------------------
+
+
+def test_find_enum_bin_uses_bench_driver_spla(tmp_path, monkeypatch):
+    exe = tmp_path / "opencl_enum"
+    exe.write_text("x")
+    monkeypatch.setenv("BENCH_DRIVER_SPLA", str(tmp_path))
+    assert opencl_enum.find_enum_bin(Path("/nonexistent")) == exe
+
+
+def test_find_enum_bin_missing_raises(tmp_path, monkeypatch):
+    monkeypatch.setenv("BENCH_DRIVER_SPLA", str(tmp_path))  # empty dir
+    with pytest.raises(opencl_enum.OpenCLEnumError):
+        opencl_enum.find_enum_bin(Path("/nonexistent"))
+
+
+def _fake_proc(returncode=0, stdout="", stderr=""):
+    class Proc:
+        pass
+
+    p = Proc()
+    p.returncode = returncode
+    p.stdout = stdout
+    p.stderr = stderr
+    return p
+
+
+def test_run_enum_returns_stdout(tmp_path, monkeypatch):
+    (tmp_path / "opencl_enum").write_text("x")
+    monkeypatch.setenv("BENCH_DRIVER_SPLA", str(tmp_path))
+    out = "P\t0\tPlat\nD\t0\t0\tDev\tnvidia\n"
+    monkeypatch.setattr(opencl_enum.subprocess, "run", lambda *a, **k: _fake_proc(stdout=out))
+    assert opencl_enum._run_enum(Path("/nonexistent")) == out
+
+
+def test_run_enum_nonzero_exit_raises(tmp_path, monkeypatch):
+    (tmp_path / "opencl_enum").write_text("x")
+    monkeypatch.setenv("BENCH_DRIVER_SPLA", str(tmp_path))
+    monkeypatch.setattr(
+        opencl_enum.subprocess, "run", lambda *a, **k: _fake_proc(returncode=1, stderr="boom")
+    )
+    with pytest.raises(opencl_enum.OpenCLEnumError) as exc:
+        opencl_enum._run_enum(Path("/nonexistent"))
+    assert "boom" in str(exc.value)
+
+
+def test_run_enum_timeout_raises(tmp_path, monkeypatch):
+    (tmp_path / "opencl_enum").write_text("x")
+    monkeypatch.setenv("BENCH_DRIVER_SPLA", str(tmp_path))
+
+    def boom(*a, **k):
+        raise opencl_enum.subprocess.TimeoutExpired(cmd="opencl_enum", timeout=1)
+
+    monkeypatch.setattr(opencl_enum.subprocess, "run", boom)
+    with pytest.raises(opencl_enum.OpenCLEnumError):
+        opencl_enum._run_enum(Path("/nonexistent"))
+
+
+def test_enumerate_parses_run_output(monkeypatch):
+    monkeypatch.setattr(opencl_enum, "_run_enum", lambda root: "P\t0\tPlat\nD\t0\t0\tDev\tnvidia\n")
+    assert opencl_enum.enumerate(Path("/nonexistent")) == [
+        {
+            "platform": 0,
+            "name": "Plat",
+            "devices": [{"device": 0, "name": "Dev", "vendor": "nvidia"}],
+        }
+    ]
 
 
 def test_verify_device_matching_vendor():

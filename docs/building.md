@@ -111,6 +111,7 @@ modified in place**; all local changes live in
 | `gunrock-v2.2.0-atomic-fix.patch` | Bug fix: gunrock v2.2.0 atomic-add loses the CUDA path | automatically by `graphbench build gunrock` |
 | `gunrock-rocm-libraries-ref.patch` | ROCm compat: pins the rocm-libraries sparse-checkout to a release matching the installed ROCm | automatically by `graphbench build gunrock` (AMD backend) |
 | `rocm-libraries-hip-nv-if-target.patch` | ROCm compat: fixes rocthrust's `NV_IF_TARGET` host/device dispatch, which the system CCCL mis-routes to host-only under clang-based HIP (see [Troubleshooting](troubleshooting.md#amdgunrock-rocm-build-failure)) | automatically by `graphbench build gunrock` (AMD backend, post-configure) |
+| `spla-opencl-enum.patch` | Adds the `opencl_enum` device-enumeration tool (links spla's own ICD loader; used by `graphbench opencl`/`bench` to learn spla's authoritative platform/device order) | automatically by `graphbench build spla` |
 | `spla-answer-dump.patch` | Verification: spla examples dump their answers | on demand, for verify builds |
 | `gunrock-answer-dump.patch` | Verification: gunrock BFS dumps its answer | on demand, for verify builds |
 | `lagraph-answer-check.patch` | Verification: enables `LG_CHECK_RESULT=1` + answer dump/check in the LAGraph demos | on demand (e.g. `scripts/lagraph_verify.sh`) |

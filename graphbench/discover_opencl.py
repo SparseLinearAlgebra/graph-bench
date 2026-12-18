@@ -45,7 +45,7 @@ def main(argv=None):
     except opencl_enum.OpenCLEnumError as e:
         sys.exit(f"error: {e}")
 
-    print(f"OpenCL devices as seen by the spla binary ({opencl_enum.find_spla_bin(repo_root)}):")
+    print(f"OpenCL devices as seen by spla's ICD loader ({opencl_enum.find_enum_bin(repo_root)}):")
     print(opencl_enum.format_table(mapping))
 
     if args.audit:
