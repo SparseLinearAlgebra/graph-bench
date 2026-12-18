@@ -225,9 +225,9 @@ def main(argv=None):
 
     parser.add_argument(
         "--j",
-        default=4,
+        default=config.default_jobs(),
         type=int,
-        help="Number of threads used to build (set to 0 to remove this flag)",
+        help="Number of threads used to build (default: nproc; set to 0 to remove this flag)",
         dest="jobs",
     )
     parser.add_argument(
