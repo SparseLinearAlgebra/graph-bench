@@ -38,7 +38,11 @@ jobs:
             build_args: "spla"
           - os: windows-latest
             tool: gunrock-nvidia
-            build_args: "gunrock --backend nvidia"
+            # --cxx cl: pin the CUDA host compiler to MSVC cl. The runner's
+            # MinGW g++ (15) is newer than CUDA 12.9's max supported host GCC
+            # (14), so build_gunrock's host-compat preflight would otherwise
+            # fail; cl is also the correct host compiler for the VS generator.
+            build_args: "gunrock --backend nvidia --cxx cl"
           - os: windows-latest
             tool: lagraph
             build_args: "lagraph"
@@ -66,20 +70,44 @@ jobs:
       # gunrock-nvidia: needs nvcc (the CUDA toolkit).
       # lagraph: needs `make` + GraphBLAS (built from source by default).
 
+      # gunrock-nvidia: install the CUDA toolkit so nvcc is on PATH.
+      #   - CUDA 12.9.2 (latest 12.x) still supports sm_70 (Volta) -- the arch
+      #     build_gunrock falls back to on this GPU-less runner; CUDA 13.x
+      #     dropped sm_70. Matches the Linux runner's CUDA 12.x era.
+      #   - method: network + the minimal subpackage set (nvcc, cudart, thrust,
+      #     curand, cusparse) cover gunrock's CMake needs and keep the download
+      #     small; the driver API (cuda.lib/cuda.h) ships in the base install,
+      #     and thrust provides the CCCL (CUB) headers.
+      #   - The action adds CUDA_PATH/bin to PATH for the build step. The host
+      #     compiler is pinned to cl via --cxx in build_args: the runner's
+      #     MinGW g++ (15) exceeds CUDA 12.9's max supported host GCC (14), so
+      #     build_gunrock's host-compat preflight would otherwise fail.
       - name: Set up CUDA toolkit (Windows / gunrock-nvidia)
         if: matrix.os == 'windows-latest' && matrix.tool == 'gunrock-nvidia'
-        run: |
-          # TODO(S2): install/locate the CUDA toolkit so nvcc is on PATH.
-          echo "::error::CUDA toolchain setup not yet implemented"
-          exit 1
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.9.2'
+          method: network
+          sub-packages: '["nvcc", "cudart", "thrust", "curand", "cusparse"]'
 
+      # lagraph: provide `make` + GraphBLAS (built from source by default).
+      #   - `make` is preinstalled (MinGW-w64) on windows-latest; assert it.
+      #   - Force CMAKE_GENERATOR=MinGW Makefiles: build_lagraph.py drives both
+      #     the GraphBLAS and LAGraph builds with `make` (not `cmake --build`),
+      #     and MinGW gcc emits libgraphblas.dll -- the `lib`-prefixed name the
+      #     script expects -- whereas the default VS/MSVC generator would emit
+      #     graphblas.dll plus a .sln the script cannot drive.
+      #   - GraphBLAS is built from source (the default path). The --gb_download
+      #     conda-forge tarball is not used: its 10.5.3 win-64 build is now a
+      #     .conda (zip) package, which build_lagraph.py's bz2-only extractor
+      #     (tarfile.open(..., "r:bz2")) cannot read.
       - name: Set up make + GraphBLAS (Windows / lagraph)
         if: matrix.os == 'windows-latest' && matrix.tool == 'lagraph'
+        shell: pwsh
         run: |
-          # TODO(S2): provide `make` (MSYS2/choco) and choose the GraphBLAS
-          # source (default clone+build, or --gb-download precompiled).
-          echo "::error::lagraph toolchain setup not yet implemented"
-          exit 1
+          make --version
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=MinGW Makefiles"
+          Write-Host "lagraph toolchain: MinGW make + CMAKE_GENERATOR=MinGW Makefiles"
 
       - name: Set up macOS toolchain (spla / lagraph)
         if: matrix.os == 'macos-latest'
