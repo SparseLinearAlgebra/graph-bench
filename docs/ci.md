@@ -6,7 +6,7 @@ Three tracks, in three workflows:
 |:---------|:------|:-----|:-----|
 | [`ci.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/ci.yml) | GitHub-hosted | every PR + push | unit tests (Python 3.10 + 3.15 matrix), lint (ruff check, ruff format, mypy), docs build (`mkdocs build --strict`) |
 | [`dashboard.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/dashboard.yml) | GitHub-hosted | PR: validate · push to `main` / manual: deploy | validate `results/`; build the combined site (dashboard at `/`, docs at `/docs/`) and deploy to GitHub Pages |
-| [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + PRs (path-filtered) / manual | build all tools (cached per submodule hash) + `graphbench smoke --fresh` against the expected-capability floor |
+| [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + PRs (path-filtered) / manual | build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
 
 All steps run through `uv` with `--locked`, so a stale `uv.lock` fails the
 build (complements Dependabot's `uv.lock` tracking).
@@ -50,32 +50,20 @@ so build + smoke verification happen there; dev machines stay lean.
   `cancel-in-progress: true`): a new push to the same branch cancels the
   superseded run — the runner is a single machine, so stale runs must not
   queue.
-- **Build cache** (`actions/cache`, one entry per tool): each `deps/` tree
-  — sources + applied patches + build dirs — is cached under
-  `smokebuild-v1-<tool>-<submodule SHA>[-<patch hash>]-<build-code
-  hash>-<toolchain hash>`:
-  - spla: SHA + build code + toolchain
-  - gunrock: SHA + `patches/gunrock*` + build code + toolchain
-  - graphblas: SHA + build code + toolchain
-  - lagraph: SHA + `patches/lagraph*` + **graphblas SHA** (LAGraph links
-    against it) + build code + toolchain
-
-  "Build code" = `graphbench/build_*.py` + `graphbench/config.py` + the
-  workflow itself; "toolchain" = a hash of the `nvcc`/`hipcc`/`cmake`/
-  `ninja`/`gcc`/`g++` versions on the runner. A hit restores the exact tree
-  state the previous run ended in (patched + built), so `graphbench build`
-  is a no-op: graphblas/lagraph skip explicitly when their outputs exist,
-  spla/gunrock's cmake+ninja is incremental (the cache preserves mtimes),
-  and both patches are applied idempotently. A PR that doesn't touch the
-  tools therefore skips the ~hour-long build. Force a cold build by bumping
-  the `smokebuild-v1` prefix or clearing the repo's caches (Actions →
-  *Caches* page). CMake caches encode absolute paths, so the runner's
-  workspace path must stay stable — a path change fails loudly; fix by
-  bumping the prefix. GitHub's cache limit is 10 GB per entry / 10 GB total
-  (soft) per repo; the gunrock entry (both GPU backends) is the biggest —
-  eviction degrades to a cold build, no correctness impact.
-- Steps: checkout (with submodules) → compute cache key inputs → restore
-  the four build caches → build all tools → **LAGraph verify-capable
+- **No build cache:** the runner's workspace is persistent across runs, so
+  `graphbench build` is incremental in the steady state (a few minutes). A
+  cold build (~30 min) only happens on a fresh/wiped workspace or after a
+  submodule bump — acceptable for a single-machine self-hosted runner. The
+  build logic is idempotent (graphblas/lagraph skip when their outputs
+  exist; spla/gunrock's cmake+ninja is a no-op on a consistent tree; both
+  patches apply idempotently), so re-runs stay cheap.
+- **Toolchain preflight:** the first step checks that `nvcc` and `hipcc`
+  are on the runner service PATH (the smoke floor requires both gunrock
+  backends) and fails fast with an actionable message if not — they come
+  from the runner's systemd drop-in (`/usr/local/cuda/bin` +
+  `/opt/rocm/bin`).
+- Steps: checkout (with submodules) → check GPU toolchain availability →
+  build all tools → **LAGraph verify-capable
   rebuild** (apply
   [`patches/lagraph-answer-check.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/lagraph-answer-check.patch),
   drop the stale CMake cache, rebuild the four benchmark demos — the floor

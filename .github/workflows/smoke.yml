@@ -12,33 +12,13 @@
 # PRs: fork PRs cannot run on self-hosted runners (GitHub restriction), but
 # this repo's workflow pushes branches directly, so every PR is eligible.
 #
-# Build cache (actions/cache, per tool): each deps/ tree -- sources +
-# applied patches + build dirs -- is cached under
-#   smokebuild-v1-<tool>-<submodule SHA>[-<patch hash>]-<build-code
-#   hash>-<toolchain hash>
-# (see the four restore steps below). A hit restores the exact tree state
-# the previous run ended in (patched + built), which is why the existing
-# build logic turns into a no-op:
-#   * graphblas/lagraph skip explicitly when their outputs exist
-#     (build_lagraph.py checks Include/ + libgraphblas and the 4 demo
-#     targets);
-#   * spla/gunrock re-run cmake + ninja, which is a no-op on a consistent
-#     tree (actions/cache archives with GNU tar, which preserves mtimes, so
-#     restored sources stay older than the restored objects);
-#   * the gunrock atomic-fix patch is applied idempotently by
-#     build_gunrock.py (marker check) and the LAGraph answer-check patch
-#     below is grep-guarded -- both are no-ops on a restored, already
-#     patched tree.
-# A PR that doesn't touch the tools therefore skips the ~hour-long build.
-#
-# CMake caveat: CMake caches encode absolute paths. The self-hosted
-# runner's workspace path is stable across runs, so restored build dirs are
-# valid. If the workspace path ever changes, CMake fails LOUDLY -- fix by
-# bumping the cache key prefix (smokebuild-v1 -> v2).
-#
-# Cache-size caveat: GitHub's cache limit is 10 GB per entry / 10 GB total
-# (soft) per repo. The gunrock entry (both GPU backends) is the biggest.
-# Eviction degrades to a cold build -- no correctness impact.
+# No build cache: the runner's workspace is persistent across runs, so
+# `graphbench build` is incremental in the steady state (a few minutes).
+# A cold build (~30 min) only happens on a fresh/wiped workspace or after
+# a submodule bump -- acceptable for a single-machine self-hosted runner.
+# The build logic is still idempotent (graphblas/lagraph skip when their
+# outputs exist; spla/gunrock's cmake+ninja is a no-op on a consistent
+# tree; both patches apply idempotently), so re-runs stay cheap.
 
 name: smoke
 
@@ -78,69 +58,27 @@ jobs:
           submodules: true
           fetch-depth: 0
 
-      # The runner *service* environment does not carry the GPU toolchains
-      # (they're only on the login-shell PATH via /etc/environment), so without
-      # this the build step would skip gunrock and the toolchain fingerprint
-      # below would read "none". Prepend the standard toolchain bin dirs to
-      # GITHUB_PATH so every subsequent step sees nvcc/hipcc. Missing dirs are
-      # skipped (a runner without a given toolkit just omits that backend).
-      - name: Set up GPU toolchain PATH
+      # The runner *service* environment must expose both GPU toolchains
+      # (nvcc for the CUDA backend, hipcc for the AMD backend) -- the smoke
+      # floor requires both gunrock backends. They come from the runner's
+      # systemd drop-in (/usr/local/cuda/bin + /opt/rocm/bin on the service
+      # PATH); fail fast with an actionable message instead of building for
+      # minutes and failing at the floor.
+      - name: Check GPU toolchain availability
         run: |
-          for d in /usr/local/cuda/bin /opt/rocm/bin; do
-            [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+          missing=""
+          for t in nvcc hipcc; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
           done
-          # GITHUB_PATH applies to subsequent steps only, so reconstruct the
-          # resulting PATH for the diagnostic.
-          P="$PATH:/usr/local/cuda/bin:/opt/rocm/bin"
-          echo "nvcc : $(PATH="$P" command -v nvcc 2>/dev/null || echo MISSING)"
-          echo "hipcc: $(PATH="$P" command -v hipcc 2>/dev/null || echo MISSING)"
-
-      # Cache key inputs: the four submodule SHAs + a toolchain fingerprint
-      # (any compiler/build-tool upgrade must invalidate the cached builds;
-      # a missing tool reports "none" so the step can't fail the job).
-      - name: Compute cache key inputs
-        id: key
-        run: |
-          {
-            echo "spla=$(git -C deps/spla rev-parse HEAD)"
-            echo "gunrock=$(git -C deps/gunrock rev-parse HEAD)"
-            echo "graphblas=$(git -C deps/graphblas rev-parse HEAD)"
-            echo "lagraph=$(git -C deps/lagraph rev-parse HEAD)"
-            for t in nvcc hipcc cmake ninja gcc g++; do
-              if command -v "$t" >/dev/null 2>&1; then
-                "$t" --version 2>&1 | head -n 5
-              else
-                echo "$t: none"
-              fi
-            done | sha256sum | cut -c1-16 | { read -r h; echo "toolchain=$h"; }
-          } >> "$GITHUB_OUTPUT"
-
-      # Per-tool build caches (sources + patches + build dirs). Exact
-      # content keys: a miss is a cold build of that tool, which is
-      # correct. No restore-keys.
-      - name: Restore spla build
-        uses: actions/cache@v6.1.0
-        with:
-          path: deps/spla
-          key: smokebuild-v1-spla-${{ steps.key.outputs.spla }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
-
-      - name: Restore gunrock build
-        uses: actions/cache@v6.1.0
-        with:
-          path: deps/gunrock
-          key: smokebuild-v1-gunrock-${{ steps.key.outputs.gunrock }}-${{ hashFiles('patches/gunrock*', 'patches/rocm-libraries*') }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
-
-      - name: Restore graphblas build
-        uses: actions/cache@v6.1.0
-        with:
-          path: deps/graphblas
-          key: smokebuild-v1-graphblas-${{ steps.key.outputs.graphblas }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
-
-      - name: Restore lagraph build
-        uses: actions/cache@v6.1.0
-        with:
-          path: deps/lagraph
-          key: smokebuild-v1-lagraph-${{ steps.key.outputs.lagraph }}-${{ hashFiles('patches/lagraph*') }}-${{ steps.key.outputs.graphblas }}-${{ hashFiles('graphbench/build_*.py', 'graphbench/config.py', '.github/workflows/smoke.yml') }}-${{ steps.key.outputs.toolchain }}
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GPU toolchain(s) on PATH:$missing"
+            echo "The runner service PATH must include /usr/local/cuda/bin"
+            echo "(nvcc) and /opt/rocm/bin (hipcc) -- check the runner's"
+            echo "systemd drop-in (override.conf) and restart the runner."
+            exit 1
+          fi
+          echo "nvcc : $(command -v nvcc)"
+          echo "hipcc: $(command -v hipcc)"
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -153,9 +91,10 @@ jobs:
       # The floor requires lagraph verify-PASS, which needs the answer-check
       # instrumentation (LG_CHECK_RESULT=1 + ANSWER_DUMP). Apply the patch and
       # rebuild the 4 benchmark demos (mirrors scripts/lagraph_verify.sh).
-      # Grep-guarded: a cache hit restores an already-patched tree, so the
-      # patch is skipped then; the CMake reconfigure is cheap (seconds) and
-      # the restored object files make the demo rebuild incremental.
+      # Grep-guarded: the persistent workspace keeps the tree patched across
+      # runs, so the patch is skipped then; the CMake reconfigure is cheap
+      # (seconds) and the existing object files make the demo rebuild
+      # incremental.
       - name: LAGraph verify-capable build (answer-check patch)
         run: |
           cd deps/lagraph
