@@ -6,7 +6,7 @@ Four tracks, in four workflows:
 |:---------|:------|:-----|:-----|
 | [`ci.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/ci.yml) | GitHub-hosted | every PR + push | unit tests (Python 3.10 + 3.15 matrix), lint (ruff check, ruff format, mypy), docs build (`mkdocs build --strict`) |
 | [`dashboard.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/dashboard.yml) | GitHub-hosted | PR: validate · push to `main` / manual: deploy | validate `results/`; build the combined site (dashboard at `/`, docs at `/docs/`) and deploy to GitHub Pages |
-| [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + `dev` + PRs (no path filter) / manual | build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
+| [`self-hosted-pipeline.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/self-hosted-pipeline.yml) | **self-hosted** runner (real GPUs) | push to `main` + `dev` + PRs (no path filter) / manual | full-pipeline regression: build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
 | [`cross-platform-build.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/cross-platform-build.yml) | GitHub-hosted (Windows + macOS) | push to `main` + `dev` / manual | compile every buildable tool the self-hosted runner can't reach: Windows (spla, gunrock-nvidia, lagraph) + macOS (spla, lagraph) |
 
 All steps run through `uv` with `--locked`, so a stale `uv.lock` fails the
@@ -34,15 +34,16 @@ GitHub Pages is configured with *Build and deployment → Source: GitHub
 Actions*; the workflow carries the `pages: write` + `id-token: write`
 permissions and a `github-pages` environment.
 
-## Track 3 — self-hosted smoke bench
+## Track 3 — self-hosted pipeline
 
 The runner is the only machine with the full GPU stack (NVIDIA *and* AMD),
-so build + smoke verification happen there; dev machines stay lean.
+so build + end-to-end pipeline verification happen there; dev machines stay
+lean.
 
 - `runs-on: self-hosted` — the runner advertises the generic `self-hosted`
   **label**, not its hostname; matching anything else queues forever.
 - Triggers: push to `main` and `dev`, **pull requests**, and manual dispatch
-  — **no path filter**, so every push/PR runs the smoke and the merged /
+  — **no path filter**, so every push/PR runs the pipeline and the merged /
   integrated state is always validated (not just pushes that happen to touch
   pipeline files). Feature branches are covered by the `pull_request`
   trigger, so they don't double-run on the `push` trigger. Fork PRs can't
@@ -64,7 +65,7 @@ so build + smoke verification happen there; dev machines stay lean.
   install, and that snapshot can go stale — see the runner runbook). So the
   workflow declares its own needs: a step prepends `/usr/local/cuda/bin` +
   `/opt/rocm/bin` to `GITHUB_PATH` (skipping missing dirs), and a preflight
-  step then checks that `nvcc` and `hipcc` resolve (the smoke floor requires
+  step then checks that `nvcc` and `hipcc` resolve (the capability floor requires
   both gunrock backends), failing fast with an actionable message if not.
 - Steps: checkout (with submodules) → set up GPU toolchain PATH → check GPU
   toolchain availability → build all tools → **LAGraph verify-capable
@@ -93,7 +94,7 @@ to the `floor` list in `metafiles/smoke_expectations.json` and commit.
 ### The runner's registry entry + OpenCL bootstrap
 
 The runner is a curated host in the registry:
-`i7-4790-gt1030-rx6750xt` in `results/hosts.json`, so the smoke run resolves
+`i7-4790-gt1030-rx6750xt` in `results/hosts.json`, so the pipeline run resolves
 to it by fingerprint instead of auto-registering a throwaway entry.
 
 Its `opencl` platform/device indices are **deliberately absent** from the
@@ -109,8 +110,8 @@ simply unavailable on that host (and the floor would fail — bootstrap first).
 
 ## Track 4 — cross-platform build matrix
 
-The self-hosted smoke runner covers **Linux** comprehensively (all tools, both
-gunrock backends, real GPUs). These workflows add the OSes it cannot reach —
+The self-hosted runner covers **Linux** comprehensively (all tools, both
+gunrock backends, real GPUs). This workflow adds the OSes it cannot reach —
 **Windows** and **macOS** — by *compiling* every buildable tool on hosted
 runners. Hosted runners have **no GPUs**, so this is a compile test (toolkits
 present, no device): it proves the build scripts work cross-platform, not that

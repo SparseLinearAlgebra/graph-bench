@@ -46,10 +46,10 @@ hardware needs **no code changes** — just new records.
 | `site/` | Combined Pages site build dir: dashboard at `/`, docs at `/docs/` (**gitignored**). |
 | `.github/workflows/ci.yml` | CI: unit tests (3.10/3.15 matrix) + lint (ruff, mypy) + `mkdocs build --strict` on PRs. |
 | `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (dashboard at `/`, docs at `/docs/`) to Pages on push-main. |
-| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push to main/dev + PRs (`graphbench smoke --fresh`; incremental builds via the persistent workspace, no cache). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
+| `.github/workflows/self-hosted-pipeline.yml` | CI: full-pipeline regression on the **self-hosted** runner (real GPUs) — push to main/dev + PRs (`graphbench smoke --fresh`; incremental builds via the persistent workspace, no cache). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
 | `.github/workflows/cross-platform-build.yml` | CI: compile every buildable tool on **hosted** runners — Windows (spla, gunrock-nvidia, lagraph) + macOS (spla, lagraph) — on push to main/dev + manual. Compile test only (hosted runners have no GPUs). macOS cells can be cancelled by GitHub runner capacity (arm64 scarcity); re-run when it frees up. |
 | `.github/dependabot.yml` | Dependabot (weekly): gitsubmodule (`deps/`), `uv` (`uv.lock`), github-actions. |
-| `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
+| `metafiles/smoke_expectations.json` | Expected-capability floor for the self-hosted runner (data, not code). |
 
 ## The pipeline (golden path)
 
@@ -202,7 +202,7 @@ One JSON object per line:
    without understanding the `pocl_cpu` vendor token used by
    `opencl_enum.py`/`collect.py`/`benchmark.py` (it depends on spla >=
    b7d2159).
-9. **The smoke runner's opencl indices are bootstrapped, not curated.**
+9. **The self-hosted runner's opencl indices are bootstrapped, not curated.**
     The committed `i7-4790-gt1030-rx6750xt` entry in `results/hosts.json`
     has no `opencl` mappings: spla's ICD-loader ordering (gotcha #3) can only
     be learned by running spla on the runner. The first `graphbench smoke`
