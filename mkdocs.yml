@@ -40,6 +40,7 @@ nav:
   - Verifying correctness: verifying.md
   - CI: ci.md
   - Contributing: contributing.md
+  - New hardware: new-hardware.md
   - Troubleshooting: troubleshooting.md
 
 markdown_extensions:
