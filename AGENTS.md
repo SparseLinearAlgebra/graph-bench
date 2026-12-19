@@ -47,8 +47,7 @@ hardware needs **no code changes** — just new records.
 | `.github/workflows/ci.yml` | CI: unit tests (3.10/3.15 matrix) + lint (ruff, mypy) + `mkdocs build --strict` on PRs. |
 | `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (dashboard at `/`, docs at `/docs/`) to Pages on push-main. |
 | `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push to main/dev + PRs (`graphbench smoke --fresh`; incremental builds via the persistent workspace, no cache). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
-| `.github/workflows/build-matrix.yml` | CI: compile every buildable **Windows** tool (spla, gunrock-nvidia, lagraph) on push to main/dev + manual. Compile test only (hosted runners have no GPUs). |
-| `.github/workflows/build-macos.yml` | CI: compile the buildable **macOS** tools (spla, lagraph) on push to main/dev + manual. Isolated from `build-matrix` because GitHub's arm64 macOS runners are capacity-constrained (jobs can be cancelled before starting). |
+| `.github/workflows/cross-platform-build.yml` | CI: compile every buildable tool on **hosted** runners — Windows (spla, gunrock-nvidia, lagraph) + macOS (spla, lagraph) — on push to main/dev + manual. Compile test only (hosted runners have no GPUs). macOS cells can be cancelled by GitHub runner capacity (arm64 scarcity); re-run when it frees up. |
 | `.github/dependabot.yml` | Dependabot (weekly): gitsubmodule (`deps/`), `uv` (`uv.lock`), github-actions. |
 | `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
 

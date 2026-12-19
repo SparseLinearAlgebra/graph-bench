@@ -1,14 +1,13 @@
 # CI
 
-Five tracks, in five workflows:
+Four tracks, in four workflows:
 
 | Workflow | Where | When | What |
 |:---------|:------|:-----|:-----|
 | [`ci.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/ci.yml) | GitHub-hosted | every PR + push | unit tests (Python 3.10 + 3.15 matrix), lint (ruff check, ruff format, mypy), docs build (`mkdocs build --strict`) |
 | [`dashboard.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/dashboard.yml) | GitHub-hosted | PR: validate · push to `main` / manual: deploy | validate `results/`; build the combined site (dashboard at `/`, docs at `/docs/`) and deploy to GitHub Pages |
 | [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + `dev` + PRs (no path filter) / manual | build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
-| [`build-matrix.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/build-matrix.yml) | GitHub-hosted (Windows) | push to `main` + `dev` / manual | compile every buildable Windows tool the self-hosted runner can't reach (spla, gunrock-nvidia, lagraph) |
-| [`build-macos.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/build-macos.yml) | GitHub-hosted (macOS) | push to `main` + `dev` / manual | compile the buildable macOS tools (spla, lagraph); isolated from `build-matrix` because GitHub's arm64 macOS runners are capacity-constrained |
+| [`cross-platform-build.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/cross-platform-build.yml) | GitHub-hosted (Windows + macOS) | push to `main` + `dev` / manual | compile every buildable tool the self-hosted runner can't reach: Windows (spla, gunrock-nvidia, lagraph) + macOS (spla, lagraph) |
 
 All steps run through `uv` with `--locked`, so a stale `uv.lock` fails the
 build (complements Dependabot's `uv.lock` tracking).
@@ -117,18 +116,16 @@ runners. Hosted runners have **no GPUs**, so this is a compile test (toolkits
 present, no device): it proves the build scripts work cross-platform, not that
 the algorithms run.
 
-The two OSes live in **separate workflows**: `build-matrix.yml` (Windows) and
-`build-macos.yml` (macOS). macOS is isolated because GitHub's hosted macOS
-runners are Apple Silicon (arm64) and **structurally capacity-constrained** —
-under demand peaks, jobs queue and are *cancelled before any step runs*
-("job was not acquired by Runner of type hosted"), marking the run red for an
-infra reason, not a code failure. Keeping macOS out of `build-matrix` keeps the
-Windows run a clean green/red signal; macOS still runs (and gets validated)
-whenever a runner is available. `build-macos` also sets a `concurrency` group
-with `cancel-in-progress` so a backlog of queued Mac runs doesn't compete with
-itself for the same scarce capacity.
+Both OSes live in a **single workflow** (`cross-platform-build.yml`), one
+matrix cell per (os, tool). macOS runners are Apple Silicon (arm64) and
+**structurally capacity-constrained** — under demand peaks, a job can be
+*cancelled before any step runs* ("job was not acquired by Runner of type
+hosted"), marking the run red for an infra reason, not a code failure. That is
+accepted: a cancelled macOS cell is re-run when capacity frees up, and the
+per-cell signal is read independently (the matrix uses `fail-fast: false`, so
+one cell's failure doesn't mask the others).
 
-**Common to both:**
+**Common to all cells:**
 - **Triggers:** push to `main` + `dev` and manual dispatch — **not** every PR
   (building CUDA/OpenCL/GraphBLAS is slow and expensive; the integrated state
   is what matters).
@@ -137,7 +134,7 @@ itself for the same scarce capacity.
   `Set up ...` steps. `fail-fast: false` so one cell's failure doesn't mask the
   others.
 
-**`build-matrix.yml` (Windows):**
+**Windows cells:**
 - **Matrix:** spla, gunrock-nvidia, lagraph. Excluded: gunrock-amd (ROCm is
   Linux-only). Runners: spla + lagraph on `windows-latest`; gunrock-nvidia on
   `windows-2022` (see below).
@@ -178,7 +175,7 @@ itself for the same scarce capacity.
   built from source (the `--gb_download` conda-forge tarball is a `.conda` zip
   the script's bz2-only extractor can't read).
 
-**`build-macos.yml` (macOS):**
+**macOS cells:**
 - **Matrix:** spla, lagraph. Excluded: gunrock (no CUDA/ROCm on macOS).
 - **spla:** links the **system OpenCL framework**
   (`find_package(OpenCL REQUIRED)`). Apple deprecated OpenCL in macOS 10.14
