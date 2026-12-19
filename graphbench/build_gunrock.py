@@ -1,7 +1,8 @@
 """Build Gunrock for one GPU backend (nvidia=CUDA, amd=HIP).
 
 Applies the v2.2.0 atomic fix (idempotent), auto-detects the target arch
-(nvidia-smi / rocminfo, with a warned built-in fallback), and builds the
+(nvidia-smi / rocminfo; failing clearly when detection is impossible and no
+--arch is given), and builds the
 four algorithm targets into deps/gunrock/build-<backend>/ -- the directory
 the drivers and verify already look in. Gunrock v2.x builds exactly one
 backend at a time; a host with both toolkits gets one build per backend.
@@ -170,21 +171,38 @@ def resolve_rocm_ref(args):
     return ref
 
 
+class ArchDetectionError(Exception):
+    """No explicit --arch was given and auto-detection failed.
+
+    A guessed arch (e.g. sm_70) compiles but cannot RUN on a newer GPU (no
+    forward compatibility), so the failure would surface later as a confusing
+    'no kernel image is available for execution on the device' runtime error.
+    Failing at build time with an actionable message is strictly better.
+    """
+
+
 def resolve_arch(backend: str, arch):
-    """Auto-detect the gunrock target arch; fall back to the built-in default
-    with a warning when detection is impossible (pass --arch to override)."""
+    """Resolve the gunrock target arch. An explicit *arch* always wins;
+    otherwise auto-detect (nvidia-smi / rocminfo). When detection fails and
+    no explicit arch was given, raise ArchDetectionError: a guessed arch
+    (e.g. sm_70) compiles but cannot run on a newer GPU (no forward
+    compatibility), so the user would later hit a confusing 'no kernel image
+    is available for execution on the device' runtime error instead of a
+    clear build-time failure."""
     if arch:
         return arch
     detected = detect_cuda_arch() if backend == "nvidia" else detect_hip_arch()
     if detected:
         print(f"Auto-detected {backend} arch: {detected}")
         return detected
-    fallback = "70" if backend == "nvidia" else "gfx90a"
-    print(
-        f"warning: could not auto-detect the {backend} arch; falling back to "
-        f"'{fallback}' (pass --arch to override)"
+    raise ArchDetectionError(
+        f"could not auto-detect the {backend} target arch (nvidia-smi / "
+        f"rocminfo unavailable or no GPU found). Pass --arch explicitly, e.g. "
+        f"'--arch 121' for NVIDIA Blackwell (sm_121) or '--arch gfx90a' for "
+        f"AMD: a guessed arch compiles but cannot run on a newer GPU (no "
+        f"forward compatibility), surfacing later as 'no kernel image is "
+        f"available for execution on the device'."
     )
-    return fallback
 
 
 def apply_patches():
@@ -638,7 +656,11 @@ def build(args):
         return 1
     if args.backend == "amd" and _apply_rocm_ref_patch() != 0:
         return 1
-    arch = resolve_arch(args.backend, args.arch)
+    try:
+        arch = resolve_arch(args.backend, args.arch)
+    except ArchDetectionError as error:
+        print(f"error: {error}")
+        return 1
     bdir = build_dir(args.backend)
     _purge_stale_build_dir(bdir, args.backend)
     try:
@@ -725,9 +747,10 @@ def main(argv=None):
     parser.add_argument(
         "--arch",
         default=None,
-        help="Target architecture. NVIDIA: compute cap e.g. 70 (V100), 80 (A100). "
-        "AMD: gfx target e.g. gfx90a, gfx90c, gfx942. "
-        "Default: auto-detect (nvidia-smi / rocminfo), with a warning on fallback",
+        help="Target architecture. NVIDIA: compute cap e.g. 70 (V100), 80 (A100), "
+        "121 (Blackwell). AMD: gfx target e.g. gfx90a, gfx90c, gfx942. "
+        "Default: auto-detect (nvidia-smi / rocminfo); the build fails with a "
+        "clear error when detection is impossible",
     )
     parser.add_argument(
         "--rocm-ref",

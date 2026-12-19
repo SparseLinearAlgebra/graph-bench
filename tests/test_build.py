@@ -90,12 +90,59 @@ def test_resolve_arch_auto(monkeypatch, capsys):
     assert "Auto-detected" in capsys.readouterr().out
 
 
-def test_resolve_arch_fallback_warns(monkeypatch, capsys):
+def test_resolve_arch_fails_when_detection_fails(monkeypatch):
+    # No explicit --arch and detection impossible -> fail with an actionable
+    # error (a guessed arch compiles but cannot run on a newer GPU, e.g.
+    # Blackwell sm_121, so the old silent fallback was a trap).
     monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
-    assert build_gunrock.resolve_arch("nvidia", None) == "70"
+    with pytest.raises(build_gunrock.ArchDetectionError) as exc:
+        build_gunrock.resolve_arch("nvidia", None)
+    msg = str(exc.value)
+    assert "--arch" in msg
+    assert "121" in msg  # concrete Blackwell example
+    assert "gfx90a" in msg  # concrete AMD example
     monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: None)
-    assert build_gunrock.resolve_arch("amd", None) == "gfx90a"
-    assert "warning" in capsys.readouterr().out
+    with pytest.raises(build_gunrock.ArchDetectionError):
+        build_gunrock.resolve_arch("amd", None)
+
+
+def test_resolve_arch_explicit_wins_when_detection_fails(monkeypatch):
+    # An explicit --arch always wins, even when auto-detection is impossible.
+    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
+    assert build_gunrock.resolve_arch("nvidia", "121") == "121"
+    monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: None)
+    assert build_gunrock.resolve_arch("amd", "gfx90a") == "gfx90a"
+
+
+def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys):
+    # build() converts the detection failure into a clean error BEFORE
+    # invoking CMake (no guessed-arch build that later fails at runtime).
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_gunrock, "apply_patches", lambda: 0)
+    monkeypatch.setattr(build_gunrock, "_apply_msvc_stdcxxfs_patch", lambda: 0)
+    monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
+
+    def no_cmake(*args, **kwargs):
+        raise AssertionError("cmake must not be invoked when the arch is undetected")
+
+    monkeypatch.setattr(build_gunrock.subprocess, "check_call", no_cmake)
+    args = SimpleNamespace(
+        backend="nvidia",
+        arch=None,
+        cc=None,
+        cxx=None,
+        cudacxx=None,
+        tests=None,
+        extra_cmake=[],
+        j=4,
+    )
+    assert build_gunrock.build(args) == 1
+    out = capsys.readouterr().out
+    assert "error" in out
+    assert "--arch" in out
 
 
 # --- build dir naming (A2 fix) ----------------------------------------------
@@ -753,3 +800,26 @@ def test_build_graphblas_configures_compact(monkeypatch, tmp_path):
     build_lagraph.build_graphblas(str(out), {}, 4, False)
     cmake_calls = [c for c in calls if c[0] == "cmake"]
     assert cmake_calls == [["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"]]
+
+
+# --- prebuilt GraphBLAS download guard (x86-64 only) --------------------------
+
+
+def test_gb_download_warns_on_arm(monkeypatch, capsys):
+    # The prebuilt conda-forge tarball is x86-64-only; on ARM (aarch64/arm64)
+    # the --gb_download path must warn loudly (but still let the user proceed).
+    for machine in ("aarch64", "arm64"):
+        monkeypatch.setattr(build_lagraph.platform, "machine", lambda m=machine: m)
+        assert build_lagraph.warn_if_prebuilt_unsupported() is True
+        out = capsys.readouterr().out
+        assert "WARNING" in out
+        assert machine in out
+        assert "--gb_build" in out
+
+
+def test_gb_download_no_warning_on_x86_64(monkeypatch, capsys):
+    # The x86-64 --gb_download path works exactly as before: no warning.
+    for machine in ("x86_64", "AMD64"):
+        monkeypatch.setattr(build_lagraph.platform, "machine", lambda m=machine: m)
+        assert build_lagraph.warn_if_prebuilt_unsupported() is False
+        assert capsys.readouterr().out == ""

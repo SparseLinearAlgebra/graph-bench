@@ -5,13 +5,14 @@ By default GraphBLAS is cloned into deps/graphblas and built there with
 FactoryKernels units -- safe for the standard semirings the benchmarks
 use, and roughly halves the compile phase on small hosts). The four
 benchmark demos land in deps/lagraph/build_git/src/benchmark/. Alternative
-GraphBLAS sources: --gb_download (precompiled conda-forge tarball) or
---gb_include/--gb_library (a local install); exactly one of the three may
-be given.
+GraphBLAS sources: --gb_download (precompiled conda-forge tarball,
+x86-64 only) or --gb_include/--gb_library (a local install); exactly one of
+the three may be given.
 """
 
 import argparse
 import os
+import platform
 import subprocess
 import tarfile
 import urllib.request
@@ -220,6 +221,28 @@ def clear_empty_vals(d: dict) -> dict:
     return dict(filter(lambda i: i[1] is not None, d.items()))
 
 
+def warn_if_prebuilt_unsupported() -> bool:
+    """Loudly warn when --gb_download is used on a non-x86-64 machine.
+
+    The prebuilt conda-forge GraphBLAS tarball is x86-64-only
+    (CONDA_PLATFORM), so on e.g. aarch64/arm64 it fails to link or run. The
+    warning is impossible to miss but does not stop the build: an informed
+    user can still proceed. The default source build (--gb_build) works on
+    any architecture. Returns True when the warning was emitted.
+    """
+    machine = platform.machine()
+    if machine.lower() in ("x86_64", "amd64"):
+        return False
+    print(
+        f"WARNING: --gb_download fetches a prebuilt conda-forge GraphBLAS "
+        f"tarball for x86-64 ({CONDA_PLATFORM}), which cannot link or run on "
+        f"this {machine} machine. Use the default source build (--gb_build) "
+        f"instead. Continuing anyway because --gb_download was explicitly "
+        f"requested."
+    )
+    return True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="graphbench build lagraph", description=__doc__)
 
@@ -248,7 +271,9 @@ def main(argv=None):
     parser.add_argument(
         "--gb_download",
         default=None,
-        help="GraphBLAS.SuiteSparse download dir. Set if you want to use precompiled version. Or set `gb_include` `gb_library`",
+        help="GraphBLAS.SuiteSparse download dir. Set if you want to use precompiled "
+        "version (x86-64-only tarball; a loud warning is emitted on other "
+        "architectures). Or set `gb_include` `gb_library`",
     )
     parser.add_argument("--gb_include", default=None, help="Path to the GraphBLAS headers")
     parser.add_argument(
@@ -294,6 +319,7 @@ def main(argv=None):
     env_vars = clear_empty_vals({"CC": args.cc, "CXX": args.cxx})
 
     if gb_download:
+        warn_if_prebuilt_unsupported()
         gb_method = "conda"
         gb_include_path, gb_library_path = install_graphblas(
             args.grb_url, args.gb_download, args.ignore_cached_grb
