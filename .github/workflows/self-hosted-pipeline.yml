@@ -120,5 +120,11 @@ jobs:
       - name: Clean stale smoke results
         run: rm -f results/smoke_*.jsonl
 
+      # --enforce-floor: this workflow only ever runs on the runner, so the
+      # capability floor must ALWAYS be enforced. Without it, a driver update
+      # that drifts the runner's GPU/CPU name string would zero-match the
+      # fingerprint, auto-register a NEW host id, fail the runner-match check,
+      # and silently SKIP the floor -- CI would go green with the capability
+      # gate OFF. Enforcing it here is always correct (the job is the runner).
       - name: Smoke bench
-        run: uv run --locked python -m graphbench smoke --fresh
+        run: uv run --locked python -m graphbench smoke --fresh --enforce-floor

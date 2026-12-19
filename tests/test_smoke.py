@@ -247,6 +247,11 @@ def smoke_env(tmp_path, monkeypatch):
         "id": "testhost",
         "devices": [{"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"}],
     }
+    # A registry that already knows "testhost": the fingerprint-drift guard
+    # must not fire for a host that was NOT newly auto-registered this run.
+    hosts_file = tmp_path / "results" / "hosts.json"
+    hosts_file.write_text(json.dumps({"hosts": [dict(host)]}))
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
     monkeypatch.setattr(run, "resolve_or_register", lambda args: host)
     monkeypatch.setattr(smoke, "_ensure_smoke_data", lambda graphs: None)
     out_file = tmp_path / "results" / "smoke_testhost.jsonl"
@@ -390,3 +395,42 @@ def test_floor_flags_are_mutually_exclusive(smoke_env):
     captured, exp = smoke_env
     with pytest.raises(SystemExit):
         smoke.main(["--no-floor", "--enforce-floor", "--expectations", exp])
+
+
+# --- fingerprint-drift guard (new host id on a run that names a runner) ------
+
+
+def test_new_host_id_on_named_runner_fails_drift(smoke_env, monkeypatch, capsys):
+    # A brand-new auto-registered host id on a run that names a specific runner
+    # is treated as fingerprint drift: the floor FAILS (not skips), so CI cannot
+    # go green with the capability gate silently off.
+    captured, exp = smoke_env
+    # Point the registry at a file that does NOT contain the resolved host id:
+    # the run therefore auto-registered a brand-new host this time.
+    hosts_file = Path(exp).parent / "hosts_new.json"
+    hosts_file.write_text(json.dumps({"hosts": [{"id": "otherhost", "devices": []}]}))
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    _rewrite_exp(exp, [{"tool": "spla", "device": "gt1030"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "contributor-laptop")
+    rc = smoke.main(["--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "suspected fingerprint drift" in out
+    assert "SMOKE FAILED" in out
+    # Failed fast: the probe/bench stages never ran.
+    assert captured == {}
+
+
+def test_known_foreign_host_does_not_trigger_drift(smoke_env, monkeypatch, capsys):
+    # Control: a foreign host that is ALREADY in the registry (not newly
+    # auto-registered) keeps the old behavior -- the floor is skipped, not
+    # failed, even though the hostname does not match the runner.
+    captured, exp = smoke_env
+    _rewrite_exp(exp, [{"tool": "spla", "device": "gt1030"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "contributor-laptop")
+    rc = smoke.main(["--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "skipping floor on this host" in out
+    assert "SMOKE PASSED" in out
+    assert "fingerprint drift" not in out

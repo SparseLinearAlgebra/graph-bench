@@ -79,13 +79,19 @@ def dataset_entry(name, n, edges):
         "meta-info": "synthetic undirected graph (mock data for smoke bench)",
         "link": "synthetic",
         "source-file": f"{name}.mtx",
-        "type": "unordered",
+        # The MTX stores ONE entry per undirected edge (directed storage, upper
+        # triangle), so the true nnz is len(edges) -- NOT 2*len(edges) as the
+        # real "unordered" (both-directions) graphs use. Declaring the honest
+        # nnz keeps throughput normalization (nnz/s/core) from overcounting the
+        # synth graphs 2x, and "directed" (matching the MTX banner) stops the
+        # dashboard from halving nnz to derive the edge count.
+        "type": "directed",
         "deg-avg": round(avg, 5),
         "deg-sd": round(sd, 5),
         "deg-min": min(deg),
         "deg-max": max(deg),
         "deg-distribution": deg_distribution(deg),
-        "size": f"{n} {n} {2 * len(edges)}",
+        "size": f"{n} {n} {len(edges)}",
     }
 
 
@@ -108,7 +114,9 @@ def main(argv=None):
         graphs.append(entry)
         print(f"Generated {mtx_path} ({n} vertices, {len(edges)} edges)")
 
-    meta_path.write_text(json.dumps(meta, indent=1) + "\n")
+    # indent=2 matches the committed file's style: a different indent would
+    # reformat the ENTIRE dataset.json on every regeneration (a huge diff).
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n")
     print(f"Updated {meta_path}")
     print("Next: run graphbench convert (needs built spla) to produce .conv files")
 
