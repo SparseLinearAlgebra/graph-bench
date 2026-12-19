@@ -195,6 +195,18 @@ def verify_device(mapping, device_entry) -> str | None:
             f"to vendor '{actual['vendor']}' ({actual['name']}), expected "
             f"'{expected_vendor}'"
         )
+    # Vendor match is necessary but not sufficient: on a same-vendor multi-GPU
+    # host a stale or swapped index resolves to the OTHER card, which shares
+    # the vendor. Require an identity-grade name match too (mirrors
+    # match_device) so a same-vendor swap is caught instead of silently
+    # benchmarking the wrong GPU. Skipped when the entry has no name to check.
+    name = device_entry.get("name", "")
+    if name and not hostmatch._identity_match(name, actual["name"]):
+        return (
+            f"opencl platform {oc['platform']}/device {oc['device']} resolves "
+            f"to '{actual['name']}' but the registry entry is '{name}' "
+            f"(same-vendor index swap?)"
+        )
     return None
 
 
