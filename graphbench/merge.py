@@ -48,8 +48,10 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from typing import cast
 
 from . import collect, config, hostmatch, stats, validate
+from .types import HostsDoc, RunRecord
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -64,23 +66,23 @@ NUMERIC_FIELDS = ("warmup_ms", "avg_ms", "sd_ms", "min_ms", "max_ms")
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
-def record_key(r):
+def record_key(r: RunRecord) -> tuple[str, str, str, str, str]:
     """Dedupe key: (host, device, tool, algo, graph)."""
     return (r["host"], r["device"], r["tool"], r["algo"], r["graph"])
 
 
-def _rank(r):
+def _rank(r: RunRecord) -> tuple[bool, str]:
     """Dedupe rank: status ok first, then latest ts (higher wins)."""
     return (r["status"] == "ok", r["ts"])
 
 
-def dedupe(records):
+def dedupe(records: list[RunRecord]) -> tuple[list[RunRecord], int]:
     """One record per (host, device, tool, algo, graph): prefer status ok,
     then latest ts. Re-runs (e.g. a host resume re-running partial graphs)
     supersede earlier records; an ok record is never discarded in favor of a
     later error record (transient hardware failure).
     Returns (kept, n_dropped)."""
-    best: dict = {}
+    best: dict[tuple[str, str, str, str, str], RunRecord] = {}
     for r in records:
         key = record_key(r)
         cur = best.get(key)
@@ -89,14 +91,16 @@ def dedupe(records):
     return list(best.values()), len(records) - len(best)
 
 
-def merge_records(canonical, incoming):
+def merge_records(
+    canonical: list[RunRecord], incoming: list[RunRecord]
+) -> tuple[list[RunRecord], int]:
     """Union canonical + incoming records, deduped per record_key with the
     same rule as dedupe(). Canonical record order is preserved (a superseded
     record is replaced in place); keys only in incoming are appended in
     incoming order. Returns (merged, n_dropped). Idempotent: merging the same
     incoming file twice leaves the result unchanged."""
-    order: list = []
-    best: dict = {}
+    order: list[tuple[str, str, str, str, str]] = []
+    best: dict[tuple[str, str, str, str, str], RunRecord] = {}
     for r in [*canonical, *incoming]:
         key = record_key(r)
         cur = best.get(key)
@@ -108,13 +112,13 @@ def merge_records(canonical, incoming):
     return [best[k] for k in order], len(canonical) + len(incoming) - len(order)
 
 
-def check_working_file(path):
+def check_working_file(path: Path) -> tuple[list[RunRecord], list[str]]:
     """Sanity-check a per-host working file. Returns (records, problems):
     every line must be a JSON object with the required fields, all records
     must share one host id, and ok records must carry numeric timings."""
-    problems = []
-    records = []
-    host = None
+    problems: list[str] = []
+    records: list[RunRecord] = []
+    host: str | None = None
     for i, line in enumerate(Path(path).read_text().splitlines(), 1):
         if not line.strip():
             continue
@@ -144,18 +148,18 @@ def check_working_file(path):
     return records, problems
 
 
-def _is_interactive():
+def _is_interactive() -> bool:
     try:
         return sys.stdin is not None and sys.stdin.isatty()
     except (AttributeError, ValueError, OSError):
         return False
 
 
-def _slug_ok(s):
+def _slug_ok(s: str) -> bool:
     return bool(SLUG_RE.match(s))
 
 
-def _confirm(prompt):
+def _confirm(prompt: str) -> bool:
     try:
         ans = input(prompt).strip().lower()
     except EOFError:
@@ -163,7 +167,12 @@ def _confirm(prompt):
     return ans in ("y", "yes")
 
 
-def resolve_host_id(working_host, registered, rename, yes):
+def resolve_host_id(
+    working_host: str,
+    registered: set[str],
+    rename: tuple[str, str] | None,
+    yes: bool,
+) -> str:
     """Resolve the publish-safe host id for the working file's records.
 
     Registered -> use as-is. Unregistered -> the --rename pair (confirmed
@@ -216,7 +225,7 @@ def resolve_host_id(working_host, registered, rename, yes):
     return target
 
 
-def merge_hosts_entry(hosts_doc, target_id):
+def merge_hosts_entry(hosts_doc: HostsDoc, target_id: str) -> HostsDoc:
     """Refresh target_id's registry entry using collect's merge rules
     (curated fields preserved; os/cpu/devices/tools refreshed from detection;
     hostname dropped). Registers the host if absent. Returns the updated doc.
@@ -247,7 +256,7 @@ def merge_hosts_entry(hosts_doc, target_id):
     return hosts_doc
 
 
-def write_atomic(path, text):
+def write_atomic(path: Path, text: str) -> None:
     """Write text to path via a unique same-directory temp file
     (tempfile.mkstemp) + os.replace, so a crash or a concurrent merge never
     leaves a torn or half-written canonical file. The temp file is removed if
@@ -266,7 +275,7 @@ def write_atomic(path, text):
         raise
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="graphbench merge", description=__doc__)
     parser.add_argument(
         "working_file",
@@ -362,7 +371,12 @@ def main(argv=None):
     target = resolve_host_id(working_host, registered, rename, args.yes)
 
     # 4. Union + dedupe (rename the incoming records' host if needed).
-    incoming = [dict(r, host=target) for r in records] if target != working_host else records
+    # dict(r, host=...) yields a plain dict, not a RunRecord, hence the cast.
+    incoming: list[RunRecord] = (
+        [cast(RunRecord, dict(r, host=target)) for r in records]
+        if target != working_host
+        else records
+    )
     canonical = stats.load_runs(args.runs)
     merged, dropped = merge_records(canonical, incoming)
 
