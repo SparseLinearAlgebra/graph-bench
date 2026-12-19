@@ -177,8 +177,10 @@ One JSON object per line:
    differs from `clinfo -l` (alphabetical) and can change between runs. A stale
    `opencl.platform/device` in `hosts.json` silently runs on the wrong device.
    **Never trust `clinfo` for spla** — use `python3 -m graphbench opencl
-   --audit` and fix `hosts.json`. `benchmark.py` hard-exits on a verified
-   mismatch.
+   --audit` to inspect and `--fix` to repair (it re-resolves each device by
+   identity, never guessing, and rewrites `hosts.json`). `benchmark.py`
+   auto-repairs a stale mapping in memory and continues; it hard-exits only
+   when a device cannot be resolved unambiguously.
 4. **Gunrock build dir is per-backend.** `build_gunrock.py` builds directly
    into `deps/gunrock/build-<backend>` (matching where
    `driver_gunrock.py`/`verify.py` look). A host with both `nvcc` and `hipcc`
@@ -238,7 +240,7 @@ files), any `*.csv` or `*.pdf`, `__pycache__/`, `.venv/`,
 | `graphbench convert` | `.mtx` → `.conv` (via spla) | `--statsonly` |
 | `graphbench build` | Build every tool this host can build | `--tool`, `--j`, `--backend`, `--arch`, `--rocm-ref` |
 | `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build one tool | see each `-h` |
-| `graphbench opencl` | Audit the OpenCL mapping | `--audit`, `--host` |
+| `graphbench opencl` | Audit/repair the OpenCL mapping | `--audit`, `--fix`, `--host` |
 | `graphbench synth` | Generate the small synthetic smoke graphs (synth1k/10k/100k) | (none) |
 | `graphbench reference` | Pure-Python reference answers + dump comparison | `bfs\|sssp\|pr\|tc <conv> [src]`, `compare <kind> <conv> <dump> [src]` |
 | `graphbench summarize` | Markdown summary of `runs.jsonl` (coverage, errors, comparisons) | (none) |
