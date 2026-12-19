@@ -167,7 +167,7 @@ def test_nvidia_gpus_parses_nvidia_smi(monkeypatch):
     monkeypatch.setattr(
         doctor.collect,
         "run_cmd",
-        lambda cmd: (
+        lambda cmd, **kw: (
             "NVIDIA GB10, 12.1\nNVIDIA GeForce GT 1030, 6.1\n" if cmd[0] == "nvidia-smi" else None
         ),
     )
@@ -177,7 +177,7 @@ def test_nvidia_gpus_parses_nvidia_smi(monkeypatch):
 
 
 def test_nvidia_gpus_empty_when_no_smi(monkeypatch):
-    monkeypatch.setattr(doctor.collect, "run_cmd", lambda cmd: None)
+    monkeypatch.setattr(doctor.collect, "run_cmd", lambda cmd, **kw: None)
     assert doctor._nvidia_gpus() == []
 
 
@@ -187,7 +187,7 @@ def test_amd_gpus_parses_rocminfo(monkeypatch):
         "  Agent 1: <gfx1031> *\n    Name: AMD Radeon RX 6750 XT\n"
     )
     monkeypatch.setattr(
-        doctor.collect, "run_cmd", lambda cmd: rocminfo if cmd[0] == "rocminfo" else None
+        doctor.collect, "run_cmd", lambda cmd, **kw: rocminfo if cmd[0] == "rocminfo" else None
     )
     gpus = doctor._amd_gpus()
     assert [g["name"] for g in gpus] == ["AMD Radeon RX 6750 XT"]  # CPU agent excluded
@@ -259,6 +259,90 @@ def test_detect_devices_no_opencl_keeps_gpu_without_mapping(monkeypatch):
     devices = doctor._detect_devices()
     gpu = next(d for d in devices if d["id"] == "gb10")
     assert "opencl" not in gpu  # no ICD -> no mapping, but the GPU is still listed
+
+
+# --- _clinfo_gpu_rows (bare gfx dedup) --------------------------------------
+
+
+def test_clinfo_gpu_rows_drops_bare_gfx():
+    # AMD GPU listed twice: rusticl marketing name + native APP bare target.
+    # The bare "gfx1031" is dropped; the marketing name and the NVIDIA GPU stay.
+    rows = [
+        {"platform": 0, "device": 0, "name": "NVIDIA GeForce GT 1030", "type": "gpu"},
+        {
+            "platform": 1,
+            "device": 0,
+            "name": "AMD Radeon RX 6750 XT (radeonsi, navi22)",
+            "type": "gpu",
+        },
+        {"platform": 2, "device": 0, "name": "gfx1031", "type": "gpu"},
+    ]
+    assert [d["name"] for d in doctor._clinfo_gpu_rows(rows)] == [
+        "NVIDIA GeForce GT 1030",
+        "AMD Radeon RX 6750 XT (radeonsi, navi22)",
+    ]
+
+
+def test_clinfo_gpu_rows_keeps_bare_gfx_without_rich_sibling():
+    # Only a bare gfx target (no rusticl marketing name): keep it.
+    rows = [{"platform": 0, "device": 0, "name": "gfx1031", "type": "gpu"}]
+    assert [d["name"] for d in doctor._clinfo_gpu_rows(rows)] == ["gfx1031"]
+
+
+def test_detect_devices_runner_scenario(monkeypatch):
+    # The self-hosted runner: NVIDIA GT 1030 (nvidia-smi), AMD RX 6750 XT
+    # visible only via clinfo (rusticl + bare gfx1031), and a PoCL CPU.
+    # Expect exactly gt1030, rx6750xt, pocl-cpu, host-cpu (no phantom gfx1031).
+    monkeypatch.setattr(
+        doctor,
+        "_nvidia_gpus",
+        lambda: [
+            {"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GeForce GT 1030"}
+        ],
+    )
+    monkeypatch.setattr(doctor, "_amd_gpus", lambda: [])  # rocminfo failed
+    monkeypatch.setattr(
+        doctor.collect,
+        "detect_opencl_clinfo",
+        lambda: [
+            {"platform": 0, "device": 0, "name": "NVIDIA GeForce GT 1030", "type": "gpu"},
+            {
+                "platform": 1,
+                "device": 0,
+                "name": "AMD Radeon RX 6750 XT (radeonsi, navi22)",
+                "type": "gpu",
+            },
+            {"platform": 2, "device": 0, "name": "gfx1031", "type": "gpu"},
+            {
+                "platform": 3,
+                "device": 0,
+                "name": "cpu-haswell-Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz",
+                "type": "cpu",
+            },
+        ],
+    )
+    devices = doctor._detect_devices()
+    assert {d["id"] for d in devices} == {"gt1030", "rx6750xt", "pocl-cpu", "host-cpu"}
+    # The AMD GPU gained its OpenCL mapping from clinfo (rusticl platform).
+    amd = next(d for d in devices if d["id"] == "rx6750xt")
+    assert amd["opencl"] == {"platform": 1, "device": 0}
+    # The PoCL CPU carries the canonical id and a CPU OpenCL mapping.
+    pocl = next(d for d in devices if d["id"] == "pocl-cpu")
+    assert pocl["type"] == "cpu" and pocl["opencl"] == {"platform": 3, "device": 0}
+    # The GPU ids resolve to the runner's registry slug.
+    gpu_ids = [d["id"] for d in devices if d.get("type") == "gpu"]
+    slug = doctor.hostmatch.derive_host_slug("Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz", gpu_ids)
+    assert slug == "i7-4790-gt1030-rx6750xt"
+
+
+# --- run_cmd non-zero-exit tolerance -----------------------------------------
+
+
+def test_run_cmd_tolerates_nonzero_exit():
+    # clinfo/rocminfo can print healthy devices then exit non-zero (one broken
+    # ICD). raise_on_error=False must keep the stdout; the default must not.
+    assert doctor.collect.run_cmd(["sh", "-c", "echo hi; exit 3"], raise_on_error=False) == "hi\n"
+    assert doctor.collect.run_cmd(["sh", "-c", "echo hi; exit 3"]) is None
 
 
 # --- build_report / render / main (DGX Spark scenario) ----------------------

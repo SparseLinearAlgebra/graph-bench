@@ -30,6 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import build_gunrock, collect, config, hostmatch
+from .types import ClinfoRow
 
 # Best-effort minimum CUDA toolkit for recent GPU arches, as (major, minor).
 # Only the arches that commonly bite (too-new GPU, too-old CUDA) are listed;
@@ -57,7 +58,10 @@ def _nvidia_gpus() -> list[dict]:
     still detected and planned for gunrock. compute_cap is the 'NN' form
     (e.g. '121' for sm_121).
     """
-    out = collect.run_cmd(["nvidia-smi", "--query-gpu=name,compute_cap", "--format=csv,noheader"])
+    out = collect.run_cmd(
+        ["nvidia-smi", "--query-gpu=name,compute_cap", "--format=csv,noheader"],
+        raise_on_error=False,
+    )
     if not out:
         return []
     gpus: list[dict] = []
@@ -88,7 +92,7 @@ def _amd_gpus() -> list[dict]:
     target; the following 'Name:' line is the marketing name. Independent of
     OpenCL (rarely needed - AMD GPUs usually ship an OpenCL ICD).
     """
-    out = collect.run_cmd(["rocminfo"])
+    out = collect.run_cmd(["rocminfo"], raise_on_error=False)
     if not out:
         return []
     gpus: list[dict] = []
@@ -182,18 +186,47 @@ def _lagraph_built(root: Path) -> bool:
     ).exists()
 
 
+# A bare AMD GPU target (e.g. "gfx1031") as listed by the native APP platform.
+_BARE_GFX = re.compile(r"gfx[0-9a-f]+", re.I)
+
+
+def _clinfo_gpu_rows(rows: list[ClinfoRow]) -> list[ClinfoRow]:
+    """clinfo GPU rows, dropping bare gfx-target duplicates.
+
+    AMD exposes the same GPU under several platforms: rusticl's marketing name
+    ("AMD Radeon RX 6750 XT (...)") and the native APP platform's bare target
+    ("gfx1031"). Keep the marketing name; drop the bare target when a richer
+    AMD listing is present, otherwise it would show up as a phantom GPU.
+    """
+    gpus = [d for d in rows if d["type"] == "gpu"]
+
+    def bare(d: ClinfoRow) -> bool:
+        return bool(_BARE_GFX.fullmatch(d["name"].strip()))
+
+    def amd(d: ClinfoRow) -> bool:
+        return collect.vendor_of(d["name"], "gpu") == "amd" or "radeon" in d["name"].lower()
+
+    if not any(bare(d) for d in gpus):
+        return gpus
+    if not any((not bare(d)) and amd(d) for d in gpus):
+        return gpus  # no richer AMD listing; keep the bare target
+    return [d for d in gpus if not (bare(d) and not amd(d))]
+
+
 def _detect_devices() -> list[dict]:
     """Full physical device inventory (GPUs + CPUs), independent of OpenCL.
 
-    Union of NVIDIA GPUs (nvidia-smi), AMD GPUs (rocminfo), OpenCL devices
-    (clinfo), and the native host CPU. Deduped by (vendor, name); an OpenCL
-    mapping from a later source enriches an earlier entry.
+    GPUs come from the vendor tools (nvidia-smi / rocminfo) for clean names;
+    clinfo contributes OpenCL mappings for those GPUs plus any CPU devices
+    (PoCL). Entries are deduped by (vendor, device-id) so the same GPU seen by
+    two sources merges into one (keeping the vendor tool's id/name and gaining
+    the OpenCL mapping).
     """
     by_key: dict[tuple[str, str], dict] = {}
     order: list[tuple[str, str]] = []
 
     def add(dev: dict) -> None:
-        key = (dev.get("vendor", ""), dev.get("name", "").lower())
+        key = (dev.get("vendor", ""), collect.derive_id(dev.get("name", "")))
         if key in by_key:
             if "opencl" in dev and "opencl" not in by_key[key]:
                 by_key[key]["opencl"] = dev["opencl"]
@@ -201,16 +234,29 @@ def _detect_devices() -> list[dict]:
         by_key[key] = dict(dev)
         order.append(key)
 
+    clinfo_rows = collect.detect_opencl_clinfo()
     for g in _nvidia_gpus():
         add(g)
     for g in _amd_gpus():
         add(g)
-    for d in collect.detect_opencl_clinfo():
+    for d in _clinfo_gpu_rows(clinfo_rows):
         add(
             {
                 "id": collect.derive_id(d["name"]),
-                "vendor": collect.vendor_of(d["name"], d["type"]),
-                "type": d["type"],
+                "vendor": collect.vendor_of(d["name"], "gpu"),
+                "type": "gpu",
+                "name": d["name"],
+                "opencl": {"platform": d["platform"], "device": d["device"]},
+            }
+        )
+    for d in clinfo_rows:
+        if d["type"] != "cpu":
+            continue
+        add(
+            {
+                "id": collect.POCL_CPU_ID,
+                "vendor": collect.vendor_of(d["name"], "cpu"),
+                "type": "cpu",
                 "name": d["name"],
                 "opencl": {"platform": d["platform"], "device": d["device"]},
             }
@@ -378,7 +424,9 @@ def build_report(root: Path | None = None) -> dict:
                 f"suggested id '{slug}' (pass --host explicitly to `run`)"
             )
         else:
-            note = f"no registry match; suggested id '{slug}' (run `graphbench register`)"
+            note = (
+                f"no registry match; suggested id '{slug}' (new machine -- `run` auto-registers it)"
+            )
         registry = {"matched": False, "id": slug, "note": note}
 
     has_nvidia = any(d.get("type") == "gpu" and d.get("vendor") == "nvidia" for d in devices)

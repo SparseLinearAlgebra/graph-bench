@@ -33,9 +33,20 @@ HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 TOOLS = ("spla", "gunrock", "lagraph")
 
 
-def run_cmd(cmd: list[str]) -> str | None:
+def run_cmd(cmd: list[str], *, raise_on_error: bool = True) -> str | None:
+    """Run a command, returning decoded stdout, or None if it cannot run.
+
+    With raise_on_error=True (default) a non-zero exit counts as failure.
+    Pass raise_on_error=False for "list" commands (clinfo, rocminfo) that can
+    partially succeed -- e.g. one broken ICD among several -- and still print
+    the healthy devices to stdout before exiting non-zero.
+    """
     try:
-        return subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8", "replace")
+        if raise_on_error:
+            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
+        else:
+            out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        return out.decode("utf-8", "replace")
     except Exception:
         return None
 
@@ -125,7 +136,10 @@ def detect_opencl_clinfo() -> list[ClinfoRow]:
     CPU-only devices (which no tool can target) and as a fallback when the
     spla binary is not built.
     """
-    out = run_cmd(["clinfo", "-l"])
+    # clinfo exits non-zero when ANY platform's ICD fails to load (e.g. a
+    # broken NVIDIA driver) even though it still lists the healthy platforms;
+    # tolerate that so a single dead ICD does not hide the rest.
+    out = run_cmd(["clinfo", "-l"], raise_on_error=False)
     if not out:
         return []
     devices: list[ClinfoRow] = []
