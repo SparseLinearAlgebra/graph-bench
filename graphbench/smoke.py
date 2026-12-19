@@ -10,20 +10,27 @@ Stages:
                available cell, appending to results/smoke_<host>.jsonl
   5. floor   - every (tool, device) in expectations["floor"] must have
                ok-timings AND verify-PASS (no FAIL, at least one PASS);
-               non-floor cells are informational (warn-skip)
+               non-floor cells are informational (warn-skip). Enforced only
+               on the runner the expectations were authored for (the
+               "runner" field); on any other host the floor is skipped and
+               the tiny-graph run is a sanity check only. --no-floor /
+               --enforce-floor override the auto decision.
 
 Fails only on wrong answers (verify FAIL), crashes/timeouts/parse failures
 (bench error records on floor cells), a floor cell that is not available, or
 an OpenCL mapping mismatch (inherited from benchmark.run_bench, which
-hard-exits).
+hard-exits) — and only when the floor is enforced (see stage 5).
 
 Usage:
   python3 -m graphbench smoke
   python3 -m graphbench smoke --expectations metafiles/smoke_expectations.json
+  python3 -m graphbench smoke --no-floor        # sanity check only, anywhere
+  python3 -m graphbench smoke --enforce-floor   # enforce the floor on a foreign host
 """
 
 import argparse
 import json
+import socket
 import sys
 from pathlib import Path
 
@@ -47,6 +54,21 @@ def load_expectations(path=EXPECTATIONS) -> dict:
 def floor_cells(expectations: dict) -> set:
     """The (tool, device) pairs the runner is expected to support."""
     return {(e["tool"], e["device"]) for e in expectations.get("floor", [])}
+
+
+def runner_matches(hostname: str, host_id: str, runner: str | None) -> bool:
+    """True if this machine is the runner the expectations were authored for.
+
+    The expectations' ``runner`` field holds the registry host id (hardware
+    slug) the floor was authored for; the machine's hostname is accepted as
+    well, so the field may alternatively hold a hostname. Comparison is
+    case-insensitive. A missing/empty ``runner`` never matches: the floor
+    cannot be attributed to a specific host.
+    """
+    if not runner:
+        return False
+    r = runner.casefold()
+    return hostname.casefold() == r or host_id.casefold() == r
 
 
 def bench_status(records) -> dict:
@@ -206,6 +228,18 @@ def main(argv=None):
         "gitignored but persists on the self-hosted runner, so CI passes this "
         "to keep exercising the bench stage on every run.",
     )
+    grp = ap.add_mutually_exclusive_group()
+    grp.add_argument(
+        "--no-floor",
+        action="store_true",
+        help="Skip the capability floor even on the expectations' runner "
+        "(tiny-graph sanity check only)",
+    )
+    grp.add_argument(
+        "--enforce-floor",
+        action="store_true",
+        help="Enforce the capability floor even on a host that is not the expectations' runner",
+    )
     args = ap.parse_args(argv)
 
     expectations = load_expectations(args.expectations)
@@ -221,6 +255,15 @@ def main(argv=None):
     # 2. Host resolution (auto-registers a brand-new machine).
     host = run.resolve_or_register(args)
     devices = host["devices"]
+    # Floor enforcement: auto-decided by whether this machine is the runner
+    # the expectations were authored for; the flags override either way.
+    runner = expectations.get("runner")
+    if args.no_floor:
+        enforce_floor = False
+    elif args.enforce_floor:
+        enforce_floor = True
+    else:
+        enforce_floor = runner_matches(socket.gethostname(), host["id"], runner)
     out = str(config.ROOT / "results" / f"smoke_{host['id']}.jsonl")
     if args.fresh and Path(out).exists():
         Path(out).unlink()
@@ -284,6 +327,23 @@ def main(argv=None):
     print("== Floor check ==")
     records = stats.load_runs(out)
     bench_st = bench_status(records)
+    if not enforce_floor:
+        if args.no_floor:
+            print("  floor check disabled (--no-floor) — running tiny-graph sanity check only")
+        elif runner:
+            print(
+                f"  capability floor is for runner '{runner}'; skipping floor on this host — "
+                "running tiny-graph sanity check only"
+            )
+        else:
+            print(
+                "  expectations have no 'runner' field; skipping floor — "
+                "running tiny-graph sanity check only"
+            )
+        for (tool, device_id), st in sorted(bench_st.items()):
+            print(f"  bench {st}: {tool}/{device_id}")
+        print("\nSMOKE PASSED")
+        return 0
     cells = {key: {"bench": st, "verify": None} for key, st in bench_st.items()}
     by_id = {d["id"]: d for d in devices}
     for tool, device_id in sorted(floor_cells(expectations)):

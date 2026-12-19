@@ -4,6 +4,8 @@ Pure functions only: no hardware, no network, no subprocesses.
 """
 
 import json
+import socket
+from pathlib import Path
 
 import pytest
 
@@ -69,7 +71,7 @@ def test_bootstrap_opencl_noop_when_complete(tmp_path, monkeypatch):
 
 def test_load_committed_expectations():
     exp = smoke.load_expectations()
-    assert exp["runner"] == "jbLabSelfHostedCI"
+    assert exp["runner"] == "i7-4790-gt1030-rx6750xt"
     assert exp["graphs"] == ["synth1k", "synth10k"]
     floor = smoke.floor_cells(exp)
     assert ("spla", "gt1030") in floor
@@ -278,3 +280,113 @@ def test_without_fresh_stale_records_resume(smoke_env):
     rc = smoke.main(["--expectations", exp])
     assert rc == 0
     assert captured["completed"][0] == {("testhost", "host-cpu", "lagraph", "bfs", "synth1k")}
+
+
+# --- runner-scoped floor (foreign host vs the expectations' runner) ----------
+
+
+def _rewrite_exp(exp, floor, runner="t"):
+    """Point the smoke_env expectations file at a non-empty floor."""
+    Path(exp).write_text(json.dumps({"runner": runner, "graphs": ["synth1k"], "floor": floor}))
+
+
+def test_runner_matches_hostname_case_insensitive():
+    assert smoke.runner_matches("JBLabSelfHostedCI", "i7-4790-gt1030-rx6750xt", "jbLabSelfHostedCI")
+    assert not smoke.runner_matches("other-box", "i7-4790-gt1030-rx6750xt", "jbLabSelfHostedCI")
+
+
+def test_runner_matches_host_id():
+    # The runner field may alternatively hold the registry host id (slug).
+    assert smoke.runner_matches("anybox", "i7-4790-gt1030-rx6750xt", "i7-4790-gt1030-rx6750xt")
+    assert not smoke.runner_matches("anybox", "ryzen-v100", "i7-4790-gt1030-rx6750xt")
+
+
+def test_runner_matches_missing_runner_field():
+    # No runner field: the floor cannot be attributed to a host, so it never
+    # matches (the floor is skipped, not enforced, everywhere).
+    assert not smoke.runner_matches("anything", "anything", None)
+    assert not smoke.runner_matches("anything", "anything", "")
+
+
+def test_foreign_host_skips_floor_still_benches(smoke_env, monkeypatch, capsys):
+    # A host that is not the expectations' runner: the floor devices are
+    # absent, but the run must succeed and the tiny graphs must still run.
+    captured, exp = smoke_env
+    _rewrite_exp(exp, [{"tool": "spla", "device": "gt1030"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "contributor-laptop")
+    rc = smoke.main(["--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 0
+    # Tiny graphs still ran: both the probe and the bench stage executed.
+    assert len(captured["completed"]) == 2
+    # Floor skipped with an informational message, not failed.
+    assert "capability floor is for runner 't'; skipping floor on this host" in out
+    # Per-cell bench status is still reported.
+    assert "bench ok: lagraph/host-cpu" in out
+    assert "SMOKE PASSED" in out
+    assert "SMOKE FAILED" not in out
+
+
+def test_matching_runner_enforces_floor_missing(smoke_env, monkeypatch, capsys):
+    # On the runner itself the floor is enforced: an absent floor device
+    # fails the run (the self-hosted CI relies on this).
+    captured, exp = smoke_env
+    _rewrite_exp(exp, [{"tool": "spla", "device": "gt1030"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "t")
+    rc = smoke.main(["--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "floor spla/gt1030: bench missing (need ok)" in out
+    assert "SMOKE FAILED" in out
+
+
+def test_matching_runner_floor_met_passes(smoke_env, monkeypatch, capsys):
+    # On the runner with the floor met (ok-timings + verify-PASS) the run
+    # passes, and verify is actually exercised on the floor cell.
+    captured, exp = smoke_env
+    _rewrite_exp(exp, [{"tool": "lagraph", "device": "host-cpu"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "t")
+    calls = []
+
+    def fake_verify(*a, **k):
+        calls.append(1)
+        return "PASS"
+
+    monkeypatch.setattr(smoke, "_verify_cell", fake_verify)
+    rc = smoke.main(["--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert calls == [1]  # verify ran on the floor cell
+    assert "SMOKE PASSED" in out
+    assert "SMOKE FAILED" not in out
+
+
+def test_no_floor_override_on_matching_runner(smoke_env, monkeypatch, capsys):
+    # --no-floor skips the floor even on the matching runner.
+    captured, exp = smoke_env
+    _rewrite_exp(exp, [{"tool": "spla", "device": "gt1030"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "t")
+    rc = smoke.main(["--no-floor", "--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "floor check disabled (--no-floor)" in out
+    assert "SMOKE PASSED" in out
+    assert "SMOKE FAILED" not in out
+
+
+def test_enforce_floor_override_on_foreign_host(smoke_env, monkeypatch, capsys):
+    # --enforce-floor enforces the floor even on a foreign host.
+    captured, exp = smoke_env
+    _rewrite_exp(exp, [{"tool": "spla", "device": "gt1030"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "contributor-laptop")
+    rc = smoke.main(["--enforce-floor", "--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "floor spla/gt1030: bench missing (need ok)" in out
+    assert "SMOKE FAILED" in out
+
+
+def test_floor_flags_are_mutually_exclusive(smoke_env):
+    captured, exp = smoke_env
+    with pytest.raises(SystemExit):
+        smoke.main(["--no-floor", "--enforce-floor", "--expectations", exp])
