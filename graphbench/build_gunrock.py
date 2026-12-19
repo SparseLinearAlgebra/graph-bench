@@ -90,11 +90,15 @@ def detect_cuda_arch():
 
 
 def detect_hip_arch():
-    """First AMD gfx target reported by rocminfo (e.g. 'gfx1031'), or None."""
+    """First AMD gfx target reported by rocminfo (e.g. 'gfx1031'), or None.
+
+    Gfx targets are hex and may end in a letter (gfx90a on MI100/MI200,
+    gfx90c on MI250), so the pattern accepts [0-9a-f], not just digits.
+    """
     out = _run_cmd(["rocminfo"])
     if not out:
         return None
-    m = re.search(r"\bgfx\d+\b", out)
+    m = re.search(r"\bgfx[0-9a-f]+\b", out)
     return m.group(0) if m else None
 
 
@@ -502,10 +506,30 @@ def _check_cuda_host_compat(env):
     """Fail fast when nvcc cannot compile with the effective host C++ compiler.
 
     An incompatible pair (e.g. CUDA 12.0 + GCC 13) otherwise surfaces as ~100
-    cryptic `__half`/avx512fp16intrin.h errors deep into the build. Returns 0
-    on OK or when a version can't be determined (skip), 1 on incompatible.
+    cryptic `__half`/avx512fp16intrin.h errors deep into the build. The GCC
+    support table is Linux x86_64-only, so the check is skipped (returns 0)
+    on other platforms (e.g. Windows, ARM) or when the effective host
+    compiler is MSVC (cl). Returns 0 on OK or when a version can't be
+    determined (skip), 1 on incompatible.
     """
+    # The GCC support table below is for Linux x86_64 only. On other platforms
+    # nvcc's host-compiler support differs, so applying the table produces
+    # false positives (e.g. a MinGW g++ on a Windows PATH, or a
+    # vendor-supported GCC on aarch64). Skip the check there.
+    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
+        print(
+            f"note: skipping the CUDA host-compiler check on "
+            f"{platform.system()}/{platform.machine()} (the GCC table is Linux x86_64-only)"
+        )
+        return 0
     host_cc = env.get("CUDAHOSTCXX") or env.get("CXX") or "g++"
+    # MSVC (cl) as the effective host compiler: the GCC table is irrelevant.
+    if os.path.basename(host_cc) in ("cl", "cl.exe"):
+        print(
+            f"note: skipping the CUDA host-compiler check (effective host "
+            f"compiler is MSVC: {host_cc})"
+        )
+        return 0
     cuda = _nvcc_version()
     if cuda is None:
         return 0
