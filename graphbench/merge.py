@@ -9,10 +9,11 @@ hosts' records are never disturbed, and re-merging the same working file is
 idempotent. (The retired one-off merge_final replaced runs.jsonl wholesale.)
 
 NOTE: the registry refresh surveys the LOCAL machine (like collect --merge),
-so run merge on the host that produced the working file. To fold in records
-only (e.g. when consolidating another host's file on a different machine),
-pass --no-refresh: hosts.json is left untouched and the host must already be
-registered.
+so it verifies the local machine's fingerprint matches the target host and
+refuses otherwise (re-run on the matching machine, or pass --no-refresh).
+To fold in records only (e.g. when consolidating another host's file on a
+different machine), pass --no-refresh: hosts.json is left untouched and the
+host must already be registered.
 
 Steps:
   1. sanity-check the working file (JSON, required fields, one host, numeric
@@ -48,7 +49,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import collect, config, stats, validate
+from . import collect, config, hostmatch, stats, validate
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -218,9 +219,28 @@ def resolve_host_id(working_host, registered, rename, yes):
 def merge_hosts_entry(hosts_doc, target_id):
     """Refresh target_id's registry entry using collect's merge rules
     (curated fields preserved; os/cpu/devices/tools refreshed from detection;
-    hostname dropped). Registers the host if absent. Returns the updated doc."""
+    hostname dropped). Registers the host if absent. Returns the updated doc.
+
+    The refresh surveys the LOCAL machine, so it first verifies (via the
+    fingerprint matcher) that this machine actually IS the target host; a
+    mismatch is refused (it would clobber the target's os/cpu/devices with
+    this machine's). A not-yet-registered target is exempt: registering a
+    new host from the local machine is the intended flow."""
     existing = next((h for h in hosts_doc["hosts"] if h.get("id") == target_id), None)
-    entry = collect.build_entry(target_id, {}, existing=existing)
+    cpu = collect.detect_cpu()
+    devices = collect.detect_opencl()
+    gpu_names = [d["name"] for d in devices if d.get("type") == "gpu"]
+    if existing is not None:
+        matches = hostmatch.match_hosts(hosts_doc["hosts"], cpu, gpu_names)
+        if existing not in matches:
+            where = f" (it matches {[h.get('id') for h in matches]})" if matches else ""
+            sys.exit(
+                f"this machine's fingerprint does not match host '{target_id}' in the "
+                f"registry{where}; refusing to refresh its entry from this machine. "
+                f"Re-run on the matching machine, or re-run with --no-refresh to fold "
+                f"in records only."
+            )
+    entry = collect.build_entry(target_id, {}, existing=existing, detected=devices)
     hosts_doc["hosts"] = [h for h in hosts_doc["hosts"] if h.get("id") != target_id]
     hosts_doc["hosts"].append(entry)
     hosts_doc["hosts"].sort(key=lambda h: h["id"])
