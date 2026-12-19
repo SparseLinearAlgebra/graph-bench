@@ -75,6 +75,11 @@ def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return "FAIL", f"timeout after {timeout}s"
+    # A non-zero exit (crash, even after the success marker was printed) is a
+    # failure, not a pass: GPU memory corruption can segfault in finalize()
+    # after "CHECK acc" is already on stdout.
+    if p.returncode != 0:
+        return "FAIL", f"exit {p.returncode}"
     out = p.stdout + "\n" + p.stderr
     n_verify = sum(1 for line in out.splitlines() if "VERIFY:" in line)
     if n_verify:
@@ -111,6 +116,8 @@ def check_gunrock(graph, algo, backend, niters, source, timeout):
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return "FAIL", f"timeout after {timeout}s"  # finally: unlinks tmp
+        if p.returncode != 0:  # finally: unlinks tmp
+            return "FAIL", f"exit {p.returncode}"
         m = re.search(r"Number of errors\s*:\s*(\d+)", p.stdout)
         if not m:
             return "WARN", "no 'Number of errors' in output"
@@ -148,6 +155,8 @@ def check_lagraph(graph, algo, niters, source, timeout):
             p = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
         except subprocess.TimeoutExpired:
             return "FAIL", f"timeout after {timeout}s"  # finally: unlinks temps
+        if p.returncode != 0:  # finally: unlinks temps
+            return "FAIL", f"exit {p.returncode}"
         out = p.stdout + "\n" + p.stderr
         if "error:" in out:
             line = next(ln for ln in out.splitlines() if "error:" in ln)
@@ -166,16 +175,24 @@ def check_lagraph(graph, algo, niters, source, timeout):
                 return "WARN", "no slow-tri line (LG_CHECK_RESULT=1 build?)"
             # The demo's own count: the warmup line prints it as an exact
             # integer on its own line (trial lines use scientific notation).
+            # Both counts must be present to compare; a missing demo line means
+            # the check could not run, so report WARN (not a silent PASS).
             m_demo = re.search(r"^# of triangles: (\d+)\s*$", out, re.M)
-            if m_demo and int(m_slow.group(1)) != int(m_demo.group(1)):
+            if not m_demo:
+                return "WARN", "no demo count line (cannot compare)"
+            if int(m_slow.group(1)) != int(m_demo.group(1)):
                 return "FAIL", f"slow={m_slow.group(1)} demo={m_demo.group(1)}"
             return "PASS", f"tri={m_slow.group(1)}"
         # pr: sanity-check the dumped ranks (no built-in check exists).
         # LAGr_PageRankGAP IGNORES sinks (documented in LAGr_PageRankGAP.c):
-        # mass leaks at vertices with no outgoing edges. Each sink holds
-        # (1-d)/n in steady state, so the expected total is
-        #   S = 1 - d*N/n   (d = 0.85, N = nsinks printed by the demo).
-        # E.g. hollywood-2009 has 32662 sinks -> S = 0.9756, not 1.0.
+        # mass leaks at vertices with no outgoing edges, so the total rank sum
+        # S is < 1. Exactly how much leaks depends on how much rank reaches the
+        # sinks, so a point estimate is unreliable -- the old "1 - d*N/n"
+        # assumed sinks receive no inflow and false-FAILED sink-heavy graphs.
+        # Instead check the tight bound: S = 1 - (d/(1-d))*T where T is the
+        # steady-state rank on sinks, hence 1 - d <= S <= 1 (d = 0.85 ->
+        # 0.15 <= S <= 1). This catches gross errors (negative ranks, mass
+        # leaking away entirely) without rejecting correct answers.
         m_nsink = re.search(r"nsinks: (\d+)", out)
         n_sinks = int(m_nsink.group(1)) if m_nsink else 0
         vals: list[float] = []
@@ -186,10 +203,10 @@ def check_lagraph(graph, algo, niters, source, timeout):
         if not vals:
             return "WARN", "empty ANSWER_DUMP"
         s = sum(vals)
-        expected = 1.0 - 0.85 * n_sinks / len(vals)
-        if abs(s - expected) > 0.01 or min(vals) < 0:
+        lo, hi = 1.0 - 0.85, 1.0
+        if s < lo or s > hi or min(vals) < 0:
             return "FAIL", (
-                f"sum={s:.6f} expected={expected:.6f} (nsinks={n_sinks}) min={min(vals):.3g}"
+                f"sum={s:.6f} outside [{lo:.2f}, {hi:.2f}] (nsinks={n_sinks}) min={min(vals):.3g}"
             )
         return "PASS", f"n={len(vals)} sum={s:.6f} nsinks={n_sinks}"
     finally:
@@ -243,9 +260,9 @@ def main(argv=None):
     devices = (
         host["devices"]
         if args.device == "all"
-        else [d for d in host["devices"] if d["id"] in args.device.split(",")]
+        else [d for d in host["devices"] if d["id"] in [x.strip() for x in args.device.split(",")]]
     )
-    algos = dataset.ALGORITHMS if args.algo == "all" else args.algo.split(",")
+    algos = dataset.ALGORITHMS if args.algo == "all" else [a.strip() for a in args.algo.split(",")]
     tool_filter = None if args.tool == "all" else set(args.tool.split(","))
 
     if args.graph:
