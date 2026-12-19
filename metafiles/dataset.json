@@ -472,7 +472,7 @@
       "meta-info": "synthetic undirected graph (mock data for smoke bench)",
       "link": "synthetic",
       "source-file": "synth1k.mtx",
-      "type": "unordered",
+      "type": "directed",
       "deg-avg": 4.0,
       "deg-sd": 1.95448,
       "deg-min": 0,
@@ -492,13 +492,13 @@
         "11 12 0.0040000",
         "13 14 0.0020000"
       ],
-      "size": "500 500 2000"
+      "size": "500 500 1000"
     },
     {
       "meta-info": "synthetic undirected graph (mock data for smoke bench)",
       "link": "synthetic",
       "source-file": "synth10k.mtx",
-      "type": "unordered",
+      "type": "directed",
       "deg-avg": 20.0,
       "deg-sd": 4.26989,
       "deg-min": 4,
@@ -516,13 +516,13 @@
         "30 33 0.0160000",
         "33 35 0.0030000"
       ],
-      "size": "1000 1000 20000"
+      "size": "1000 1000 10000"
     },
     {
       "meta-info": "synthetic undirected graph (mock data for smoke bench)",
       "link": "synthetic",
       "source-file": "synth100k.mtx",
-      "type": "unordered",
+      "type": "directed",
       "deg-avg": 100.0,
       "deg-sd": 9.73668,
       "deg-min": 67,
@@ -535,7 +535,7 @@
         "117 130 0.0485000",
         "130 135 0.0020000"
       ],
-      "size": "2000 2000 200000"
+      "size": "2000 2000 100000"
     },
     {
       "meta-info": "<none>",

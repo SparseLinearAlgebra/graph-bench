@@ -14,7 +14,9 @@ Stages:
                on the runner the expectations were authored for (the
                "runner" field); on any other host the floor is skipped and
                the tiny-graph run is a sanity check only. --no-floor /
-               --enforce-floor override the auto decision.
+               --enforce-floor override the auto decision. A brand-new
+               auto-registered host id on a run that names a runner is
+               treated as fingerprint drift and FAILS (not skips) the floor.
 
 Fails only on wrong answers (verify FAIL), crashes/timeouts/parse failures
 (bench error records on floor cells), a floor cell that is not available, or
@@ -252,8 +254,15 @@ def main(argv=None):
     # 1. Data: synthetic smoke graphs only (never downloads).
     _ensure_smoke_data(smoke_graphs)
 
-    # 2. Host resolution (auto-registers a brand-new machine).
+    # 2. Host resolution (auto-registers a brand-new machine). Snapshot the
+    # registry's host ids first so we can tell a brand-new auto-registered host
+    # apart from one that was already known (the fingerprint-drift guard below).
+    try:
+        known_ids = {h.get("id") for h in json.loads(collect.HOSTS_FILE.read_text())["hosts"]}
+    except (OSError, ValueError):
+        known_ids = None  # no readable registry: "newly registered" is undecidable
     host = run.resolve_or_register(args)
+    newly_registered = known_ids is not None and host["id"] not in known_ids
     devices = host["devices"]
     # Floor enforcement: auto-decided by whether this machine is the runner
     # the expectations were authored for; the flags override either way.
@@ -264,6 +273,23 @@ def main(argv=None):
         enforce_floor = True
     else:
         enforce_floor = runner_matches(socket.gethostname(), host["id"], runner)
+    # Fingerprint-drift guard: a brand-new host id on a run that names a
+    # specific runner almost certainly means the runner's fingerprint drifted
+    # (e.g. a driver update changed the GPU/CPU name string), so the runner
+    # zero-matched and a NEW slug was auto-registered. Silently skipping the
+    # floor here would let CI go green with the capability gate OFF, so fail
+    # loudly instead. Only in the auto-decision path: --no-floor /
+    # --enforce-floor are explicit user choices and are respected as-is.
+    if not args.no_floor and not args.enforce_floor and newly_registered and runner:
+        print(
+            f"ERROR: auto-registered a NEW host id '{host['id']}', but the "
+            f"expectations name runner '{runner}'. A brand-new host id on a run "
+            "that expects a specific runner almost certainly means fingerprint "
+            "drift (e.g. a driver update changed the GPU/CPU name string). "
+            "Refusing to silently skip the capability floor."
+        )
+        print("\nSMOKE FAILED: suspected fingerprint drift (new host id on a named runner)")
+        return 1
     out = str(config.ROOT / "results" / f"smoke_{host['id']}.jsonl")
     if args.fresh and Path(out).exists():
         Path(out).unlink()
