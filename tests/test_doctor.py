@@ -127,6 +127,15 @@ def test_spla_icd_files_uncertain():
     assert ok is None  # presence known, GPU exposure unknown
 
 
+def test_spla_cpu_icd_files_uncertain():
+    # A PoCL CPU with only ICD files (no clinfo): we can't confirm a CPU
+    # device is exposed, so the verdict is uncertain, not a hard "unavailable".
+    dev = {"id": "pocl-cpu", "vendor": "intel", "type": "cpu", "name": "PoCL (host CPU)"}
+    ctx = {"opencl": {"source": "icd-files", "available": True, "devices": [], "note": "x"}}
+    ok, _ = doctor._eval_spla(dev, ctx)
+    assert ok is None
+
+
 # --- _eval_lagraph -----------------------------------------------------------
 
 
@@ -311,6 +320,21 @@ def test_report_dgx_spark(monkeypatch):
     assert any(u.startswith("spla(gb10)") for u in plan["unavailable"])
     assert report["host"]["ram_gib"] == 121
     assert report["host"]["registry"]["matched"] is False
+
+
+def test_registry_ambiguous(monkeypatch):
+    # Two registry hosts share the fingerprint: the note must say "ambiguous",
+    # not "no registry match".
+    _spark(monkeypatch)
+    monkeypatch.setattr(
+        doctor.hostmatch,
+        "match_hosts",
+        lambda hosts, cpu, gpu_names: [{"id": "host-a"}, {"id": "host-b"}],
+    )
+    reg = doctor.build_report()["host"]["registry"]
+    assert reg["matched"] is False
+    assert "ambiguous" in reg["note"]
+    assert "host-a" in reg["note"] and "host-b" in reg["note"]
 
 
 def test_render_dgx_spark(monkeypatch, capsys):

@@ -267,12 +267,14 @@ def _eval_spla(device: dict, ctx: dict) -> tuple[bool | None, str]:
     oc = ctx["opencl"]
     if not oc["available"]:
         return False, "no OpenCL ICD found"
+    if oc["source"] != "clinfo":
+        # Only ICD vendor files, no clinfo: we know OpenCL is present but not
+        # which devices it exposes, so the verdict is uncertain for any device.
+        return None, "OpenCL ICD present (clinfo not installed; device exposure unknown)"
     if device.get("type") == "cpu":
         if any(d["type"] == "cpu" for d in oc["devices"]):
             return True, "OpenCL CPU device present (clinfo)"
         return False, "OpenCL present but no CPU device (clinfo)"
-    if oc["source"] != "clinfo":
-        return None, "OpenCL ICD present (clinfo not installed; GPU exposure unknown)"
     name = device.get("name", "")
     vendor = device.get("vendor")
     for d in oc["devices"]:
@@ -361,6 +363,7 @@ def build_report(root: Path | None = None) -> dict:
 
     doc = collect.load_hosts_doc()
     matches = hostmatch.match_hosts(doc["hosts"], cpu, gpu_names)
+    gpu_ids = [d["id"] for d in devices if d.get("type") == "gpu"]
     if len(matches) == 1:
         registry = {
             "matched": True,
@@ -368,13 +371,15 @@ def build_report(root: Path | None = None) -> dict:
             "note": f"matches registry host '{matches[0]['id']}'",
         }
     else:
-        gpu_ids = [d["id"] for d in devices if d.get("type") == "gpu"]
         slug = hostmatch.derive_host_slug(cpu, gpu_ids)
-        registry = {
-            "matched": False,
-            "id": slug,
-            "note": f"no registry match; suggested id '{slug}' (run `graphbench register`)",
-        }
+        if len(matches) > 1:
+            note = (
+                f"ambiguous fingerprint: {[h['id'] for h in matches]}; "
+                f"suggested id '{slug}' (pass --host explicitly to `run`)"
+            )
+        else:
+            note = f"no registry match; suggested id '{slug}' (run `graphbench register`)"
+        registry = {"matched": False, "id": slug, "note": note}
 
     has_nvidia = any(d.get("type") == "gpu" and d.get("vendor") == "nvidia" for d in devices)
     has_amd = any(d.get("type") == "gpu" and d.get("vendor") == "amd" for d in devices)
