@@ -392,10 +392,17 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
         detected = detect_opencl()
 
     if existing is not None:
+        # Lazy import: hostmatch imports collect at module level, so a
+        # module-level import here would be circular.
+        from . import hostmatch
+
         # Idempotent merge: keep curated device ids AND names, refresh the
         # opencl mapping (it can drift - the spla probe is authoritative),
         # add newly detected devices with slug ids, keep curated devices the
         # probe does not see (e.g. GPUs invisible to spla's ICD loader).
+        # GPU devices match by identity-grade name (hostmatch._identity_match,
+        # not the fuzzier collect._names_match) so a same-vendor sibling model
+        # (e.g. RX 580 vs RX 6750 XT) cannot absorb another entry's opencl index.
         devices = [dict(d) for d in existing.get("devices", [])]
         for d in detected:
             match = None
@@ -412,7 +419,8 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
                     (
                         m
                         for m in devices
-                        if m.get("type") == "gpu" and _names_match(m.get("name", ""), d["name"])
+                        if m.get("type") == "gpu"
+                        and hostmatch._identity_match(m.get("name", ""), d["name"])
                     ),
                     None,
                 )
@@ -427,7 +435,7 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
                         for m in devices
                         if "opencl" not in m
                         and m.get("type") == "gpu"
-                        and _names_match(m.get("name", ""), d["name"])
+                        and hostmatch._identity_match(m.get("name", ""), d["name"])
                     ),
                     None,
                 )
@@ -540,7 +548,30 @@ def main(argv=None):
 
     doc = load_hosts_doc()
     existing = next((h for h in doc["hosts"] if h.get("id") == host_id), None)
-    entry = build_entry(host_id, tool_versions, existing=existing)
+
+    # Survey the local machine once and reuse it for both the fingerprint guard
+    # and the entry build (avoids a double survey and keeps them consistent).
+    from . import hostmatch  # lazy: hostmatch imports collect (circular at module level)
+
+    cpu = detect_cpu()
+    devices = detect_opencl()
+
+    # Refuse to refresh an EXISTING entry from a machine whose fingerprint does
+    # not match it (mirrors register.py): surveying the local machine and
+    # merging it into another host's record would clobber that host's devices.
+    if args.merge and existing is not None:
+        gpu_names = [d["name"] for d in devices if d.get("type") == "gpu"]
+        matches = hostmatch.match_hosts(doc["hosts"], cpu, gpu_names)
+        if existing not in matches:
+            where = f" (it matches {[h['id'] for h in matches]})" if matches else ""
+            sys.exit(
+                f"error: this machine's fingerprint does not match host '{host_id}' "
+                f"in {HOSTS_FILE}{where}. Refusing to overwrite another machine's "
+                "record; re-run on the matching machine, or use --host=<new-slug> "
+                "to register this machine separately."
+            )
+
+    entry = build_entry(host_id, tool_versions, existing=existing, detected=devices)
 
     if args.merge:
         doc["hosts"] = [h for h in doc["hosts"] if h.get("id") != host_id]
