@@ -20,6 +20,8 @@ import hashlib
 import json
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -33,6 +35,13 @@ CACHE_DIR = config.DATASET / "cache"
 # copies in memory at peak (~2x the decompressed size).
 GZIP_RATIO = 6.0
 RAM_FACTOR = 2.0
+
+# Network robustness: a stalled CDN connection must raise (not hang the
+# pipeline forever), and transient failures (DNS blip, mid-stream drop,
+# HTTP 5xx/429) are retried with a short backoff.
+FETCH_TIMEOUT = 60  # seconds per connection
+FETCH_ATTEMPTS = 3
+RETRY_BACKOFF_S = 2.0  # base; attempt N waits RETRY_BACKOFF_S * N seconds
 
 
 def load_manifest(path=MANIFEST) -> dict:
@@ -58,12 +67,64 @@ def md5_of(path) -> str:
     return h.hexdigest()
 
 
-def fetch(url: str, dest: Path, opener=urllib.request.urlopen) -> None:
-    """Stream ``url`` to ``dest`` atomically (.part file + rename)."""
+def _is_transient(err: Exception) -> bool:
+    """Worth retrying: connection-level failures, timeouts, and HTTP 5xx/429.
+    Definitive HTTP 4xx (except 429) and non-network errors are not."""
+    if isinstance(err, urllib.error.HTTPError):
+        return err.code == 429 or err.code >= 500
+    return isinstance(err, (urllib.error.URLError, OSError, TimeoutError, ConnectionError))
+
+
+def _check_content_length(resp, expected_size, url):
+    """Fail fast when the advertised Content-Length contradicts the manifest
+    size: a wrong-length body would only be caught by the MD5 check after
+    streaming the whole file (worst case: the 6.5 GB twitter7)."""
+    if expected_size is None:
+        return
+    headers = getattr(resp, "headers", None)
+    if headers is None:
+        return
+    cl = headers.get("Content-Length")
+    if cl is None:
+        return
+    try:
+        advertised = int(cl)
+    except ValueError:
+        return
+    if advertised != expected_size:
+        raise RuntimeError(
+            f"Content-Length mismatch for {url}: server advertises {advertised} bytes, "
+            f"manifest expects {expected_size} bytes"
+        )
+
+
+def fetch(
+    url: str, dest: Path, expected_size: int | None = None, opener=urllib.request.urlopen
+) -> None:
+    """Stream ``url`` to ``dest`` atomically (.part file + rename).
+
+    A stalled connection raises after FETCH_TIMEOUT seconds instead of
+    hanging. Transient network failures (connection errors, timeouts,
+    HTTP 5xx/429) are retried up to FETCH_ATTEMPTS times with a short
+    backoff; definitive HTTP 4xx (except 429) fails fast. When
+    ``expected_size`` is given and the response advertises a Content-Length,
+    a mismatch fails fast (before the body is hashed by the caller). On
+    permanent failure the .part file is removed and the error re-raised;
+    ``dest`` is only ever written via the atomic rename.
+    """
     tmp = dest.with_name(dest.name + ".part")
-    with opener(url) as resp:
-        with open(tmp, "wb") as f:
-            shutil.copyfileobj(resp, f)
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        try:
+            with opener(url, timeout=FETCH_TIMEOUT) as resp:
+                _check_content_length(resp, expected_size, url)
+                with open(tmp, "wb") as f:
+                    shutil.copyfileobj(resp, f)
+            break
+        except Exception as err:
+            if not _is_transient(err) or attempt == FETCH_ATTEMPTS:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(RETRY_BACKOFF_S * attempt)
     tmp.replace(dest)
 
 
@@ -91,10 +152,10 @@ def download_graph(
     did_work = False
     cache_ok = gz.exists() and md5_of(gz) == entry["md5"]
     if not cache_ok:
-        fetch(entry["url"], gz, opener)
+        fetch(entry["url"], gz, entry.get("size"), opener)
         if md5_of(gz) != entry["md5"]:
             # One re-fetch on mismatch, then fail.
-            fetch(entry["url"], gz, opener)
+            fetch(entry["url"], gz, entry.get("size"), opener)
             if md5_of(gz) != entry["md5"]:
                 raise RuntimeError(
                     f"MD5 mismatch for {entry['file']}: expected {entry['md5']}, "

@@ -6,6 +6,8 @@ Covers:
 - union+dedupe semantics: ok beats later error, latest ts wins, multi-host
   non-interference, idempotent re-merge
 - hosts.json entry merge: curated fields preserved, devices refreshed
+- registry refresh guard: refused when the local fingerprint does not match
+  the target host (canonical files untouched), proceeds when it matches
 - failure safety: invalid incoming -> canonical files untouched
 """
 
@@ -481,14 +483,18 @@ def test_merge_idempotent(results, monkeypatch):
 
 
 def test_hosts_entry_curated_fields_preserved_devices_refreshed(results, monkeypatch):
+    # The stubbed local machine matches host-a's fingerprint (same CPU, same
+    # GPU set); the newly detected device is a PoCL CPU (CPU devices do not
+    # affect the GPU fingerprint).
     _stub_detection(
         monkeypatch,
         [
             _dev("v100", name="NVIDIA Tesla V100", opencl={"platform": 3, "device": 1}),
             _dev(
-                "nvidia-geforce-rtx-4090",
-                name="NVIDIA GeForce RTX 4090",
-                opencl={"platform": 3, "device": 2},
+                "pocl-cpu",
+                "cpu",
+                name="AMD Ryzen 7 PRO 5755G (PoCL)",
+                opencl={"platform": 0, "device": 0},
             ),
         ],
     )
@@ -511,7 +517,7 @@ def test_hosts_entry_curated_fields_preserved_devices_refreshed(results, monkeyp
     assert v100["form_factor"] == "discrete"
     assert v100["mobile"] is False
     # Newly detected device added.
-    assert "nvidia-geforce-rtx-4090" in [d["id"] for d in a["devices"]]
+    assert "pocl-cpu" in [d["id"] for d in a["devices"]]
 
 
 def test_hosts_entry_registers_new_host(results, monkeypatch):
@@ -534,6 +540,67 @@ def test_hosts_entry_registers_new_host(results, monkeypatch):
     # The merged result validates.
     assert validate.validate_hosts(hosts) == []
     assert validate.validate_runs(_read_jsonl(results / "runs.jsonl"), hosts["hosts"]) == []
+
+
+# ---------------------------------------------------------------------------
+# Registry refresh guard: the local machine must match the target host
+# ---------------------------------------------------------------------------
+
+
+def test_refresh_refused_when_local_machine_does_not_match(results, monkeypatch):
+    # The local machine (stubbed) is a different machine than host-a: merging
+    # host-a's working file here must refuse the refresh and leave both
+    # canonical files untouched.
+    _stub_detection(
+        monkeypatch,
+        [_dev("rx6750xt", name="AMD Radeon RX 6750 XT", opencl={"platform": 0, "device": 0})],
+    )
+    monkeypatch.setattr(collect, "detect_cpu", lambda: "Laptop CPU")
+    wf = results / "runs_host-a.jsonl"
+    _write_jsonl(wf, [_rec("2026-01-02T00:00:00Z", "host-a", "v100", algo="pr")])
+    runs_before = (results / "runs.jsonl").read_text()
+    hosts_before = (results / "hosts.json").read_text()
+    with pytest.raises(SystemExit) as exc:
+        merge.main(_args(results, str(wf)))
+    assert exc.value.code != 0
+    msg = str(exc.value.code)
+    assert "host-a" in msg
+    assert "--no-refresh" in msg
+    assert (results / "runs.jsonl").read_text() == runs_before
+    assert (results / "hosts.json").read_text() == hosts_before
+
+
+def test_refresh_refused_when_local_machine_matches_another_host(results, monkeypatch):
+    # The local machine IS host-b, but the working file is host-a's: the
+    # error must name the host the fingerprint actually matches.
+    _stub_detection(
+        monkeypatch,
+        [_dev("vega8", name="AMD Radeon gfx90c (iGPU)", opencl={"platform": 1, "device": 0})],
+    )
+    wf = results / "runs_host-a.jsonl"
+    _write_jsonl(wf, [_rec("2026-01-02T00:00:00Z", "host-a", "v100", algo="pr")])
+    runs_before = (results / "runs.jsonl").read_text()
+    hosts_before = (results / "hosts.json").read_text()
+    with pytest.raises(SystemExit) as exc:
+        merge.main(_args(results, str(wf)))
+    assert exc.value.code != 0
+    assert "host-b" in str(exc.value.code)
+    assert (results / "runs.jsonl").read_text() == runs_before
+    assert (results / "hosts.json").read_text() == hosts_before
+
+
+def test_refresh_proceeds_when_local_machine_matches_target(results, monkeypatch):
+    _stub_detection(
+        monkeypatch, [_dev("v100", name="NVIDIA Tesla V100", opencl={"platform": 0, "device": 0})]
+    )
+    wf = results / "runs_host-a.jsonl"
+    _write_jsonl(wf, [_rec("2026-01-02T00:00:00Z", "host-a", "v100", algo="pr")])
+    assert merge.main(_args(results, str(wf))) == 0
+    hosts = json.loads((results / "hosts.json").read_text())
+    a = next(h for h in hosts["hosts"] if h["id"] == "host-a")
+    # The local survey was used: the opencl mapping was refreshed.
+    v100 = next(d for d in a["devices"] if d["id"] == "v100")
+    assert v100["opencl"] == {"platform": 0, "device": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -736,7 +803,27 @@ def test_spot_check_merge_into_copy_of_canonical(tmp_path, monkeypatch):
     src = config.ROOT / "results"
     dst = tmp_path / "results"
     shutil.copytree(src, dst)
-    _stub_detection(monkeypatch, [])  # keep the curated devices as-is
+    # Stub the survey to match i5-irisxe's real fingerprint (the refresh
+    # refuses to run from a non-matching machine); the detected GPU matches
+    # the curated one, so the curated devices stay as-is.
+    entry = next(
+        h for h in json.loads((dst / "hosts.json").read_text())["hosts"] if h["id"] == "i5-irisxe"
+    )
+    _stub_detection(
+        monkeypatch,
+        [
+            {
+                "id": d["id"],
+                "vendor": d.get("vendor", "unknown"),
+                "type": "gpu",
+                "name": d["name"],
+                **({"opencl": d["opencl"]} if "opencl" in d else {}),
+            }
+            for d in entry["devices"]
+            if d.get("type") == "gpu"
+        ],
+    )
+    monkeypatch.setattr(collect, "detect_cpu", lambda: entry["cpu"])
     canon = _read_jsonl(dst / "runs.jsonl")
     base = next(r for r in canon if r["host"] == "i5-irisxe" and r["status"] == "ok")
     wf = dst / "runs_i5-irisxe.jsonl"
