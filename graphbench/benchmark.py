@@ -77,10 +77,18 @@ def verify_opencl_mapping(
     available_tools: set[str] | None = None,
 ) -> None:
     """Verify the OpenCL platform/device mapping in hosts.json against what the
-    spla binary actually sees, before running spla. Hard-exits on a verified
-    mismatch, or when the mapping cannot be verified (spla would otherwise run
-    on an unverified device - possibly the wrong one, or a silent CPU fallback
-    - and record mislabeled "ok" timings).
+    spla binary actually sees, before running spla. Hard-exits when the mapping
+    cannot be verified (spla would otherwise run on an unverified device -
+    possibly the wrong one, or a silent CPU fallback - and record mislabeled
+    "ok" timings).
+
+    A *stale* mapping is first attempted to be repaired by identity
+    (``opencl_enum.sync_opencl`` -> ``match_device``, which never guesses): if
+    that clears every problem, the device entries are corrected in place and
+    the run continues on the right device (the caller's ``devices`` list is
+    mutated, so the bench loop that follows uses the fix). The correction is
+    in-memory only - ``results/hosts.json`` is left for ``graphbench opencl
+    --fix`` to persist. Anything still unresolvable hard-exits as before.
 
     Skipped when spla will not run: no OpenCL devices, spla filtered out, or
     spla not in ``available_tools`` (best-effort build). A *missing* spla
@@ -108,15 +116,36 @@ def verify_opencl_mapping(
             "spla would run on an unverified device (possibly the wrong one).\n"
             "Build spla and ensure the OpenCL ICD is installed, then re-run."
         )
-    problems = [err for d in spla_devices for err in [opencl_enum.verify_device(mapping, d)] if err]
+
+    def _problems() -> dict[str, str]:
+        return {
+            d["id"]: err for d in spla_devices if (err := opencl_enum.verify_device(mapping, d))
+        }
+
+    problems = _problems()
     if problems:
+        # A stale mapping is recoverable: re-resolve the affected devices by
+        # identity (match_device never guesses) and, if that clears every
+        # problem, continue with the corrected in-memory indices. add_missing=
+        # False so the check never newly enables a spla cell mid-run.
+        _added, repaired, _unresolved = opencl_enum.sync_opencl(mapping, devices, add_missing=False)
+        problems = _problems()
+        if not problems:
+            for dev_id in repaired:
+                print(f"repaired stale opencl mapping for '{dev_id}' (in memory)")
+            print(
+                "note: results/hosts.json is now out of date; run "
+                "`graphbench opencl --fix` to persist the corrected mapping."
+            )
+            return
         print("ERROR: hosts.json OpenCL mapping does not match what spla sees:")
-        for p in problems:
+        for p in problems.values():
             print(f"  - {p}")
         print("\nActual mapping (spla binary):")
         print(opencl_enum.format_table(mapping))
         sys.exit(
-            "Fix opencl.platform/device in results/hosts.json (see graphbench opencl) and re-run."
+            "Fix opencl.platform/device in results/hosts.json "
+            "(see `graphbench opencl --fix`) and re-run."
         )
 
 

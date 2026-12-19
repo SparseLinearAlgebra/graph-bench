@@ -25,11 +25,16 @@ Fix:
 
 ```shell
 python3 -m graphbench opencl --audit    # shows the table spla sees + mismatches
+python3 -m graphbench opencl --fix      # rewrites the stale indices in hosts.json
 ```
 
-Update the `opencl.platform`/`opencl.device` values in `results/hosts.json`
-to match the table (or re-run the audit after changing the ICD
-configuration). Never take the indices from `clinfo`. See [Verifying
+`--fix` re-resolves each device by identity (vendor + name, never guessing) and
+updates the `opencl.platform`/`opencl.device` values in `results/hosts.json` to
+match the table. A device it cannot resolve unambiguously is left untouched and
+reported — fix that one by hand. Note that `bench`/`run` already *auto-repair*
+a stale mapping in memory and continue (so a one-off drift no longer blocks a
+run); `--fix` is what makes the correction permanent in the committed registry.
+Never take the indices from `clinfo`. See [Verifying
 correctness](verifying.md#opencl-index-stability).
 
 ## OpenCL on NVIDIA (spla)
