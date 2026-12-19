@@ -1,6 +1,7 @@
 """Unit + integration tests for the read-only `graphbench doctor` preflight."""
 
 import json
+from unittest import mock
 
 import pytest
 
@@ -221,6 +222,18 @@ def test_opencl_info_clinfo(on_path, monkeypatch):
     info = doctor._opencl_info()
     assert info["available"] is True and info["source"] == "clinfo"
     assert info["devices"] == [{"name": "NVIDIA GB10", "type": "gpu"}]
+
+
+def test_opencl_info_clinfo_empty_has_diagnostic(on_path, monkeypatch):
+    # clinfo present but lists no platforms (e.g. a broken ICD): the note
+    # carries the exit code + first line instead of a bare "no platforms".
+    on_path("clinfo")
+    monkeypatch.setattr(doctor.collect, "detect_opencl_clinfo", lambda: [])
+    fake = mock.Mock(returncode=1, stdout=b"pci id for fd 9: 10de:1d01, driver (null)\n")
+    monkeypatch.setattr(doctor.subprocess, "run", lambda *a, **kw: fake)
+    info = doctor._opencl_info()
+    assert info["available"] is False and info["source"] == "clinfo"
+    assert "exit 1" in info["note"] and "driver (null)" in info["note"]
 
 
 # --- _detect_devices dedup/merge --------------------------------------------
