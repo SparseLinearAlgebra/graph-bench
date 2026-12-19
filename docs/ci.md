@@ -166,7 +166,11 @@ itself for the same scarce capacity.
   compiler-ID detection, since `cl` is not on the default PATH). A patch
   (`gunrock-msvc-stdcxxfs.patch`) guards gunrock's otherwise-unguarded
   `-lstdc++fs` link item on the NVIDIA branch, which would fail the MSVC link
-  with `LNK1181`; `--tests off` skips gunrock's googletest fetch.
+  with `LNK1181`). A second patch, `gunrock-win32-lean-and-mean.patch`,
+  defines `WIN32_LEAN_AND_MEAN` so `windows.h` omits the legacy `winsock.h` —
+  which otherwise conflicts with the `WinSock2.h` that gunrock's `sysinfo.hxx`
+  includes (a `winsock.h`/`WinSock2.h` redeclaration error, ~94 errors in
+  `bfs.cu`). `--tests off` skips gunrock's googletest fetch.
 - **lagraph:** `make` is preinstalled (MinGW-w64); the build forces
   `CMAKE_GENERATOR=MinGW Makefiles` because `build_lagraph.py` drives both the
   GraphBLAS and LAGraph builds with `make` (not `cmake --build`), and MinGW gcc

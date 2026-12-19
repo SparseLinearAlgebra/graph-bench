@@ -72,7 +72,9 @@ The build automatically applies
 [`patches/gunrock-v2.2.0-atomic-fix.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-v2.2.0-atomic-fix.patch)
 (both backends),
 [`patches/gunrock-msvc-stdcxxfs.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-msvc-stdcxxfs.patch)
-(NVIDIA backend), and, for the AMD backend,
+(NVIDIA backend),
+[`patches/gunrock-win32-lean-and-mean.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-win32-lean-and-mean.patch)
+(Windows), and, for the AMD backend,
 [`patches/gunrock-rocm-libraries-ref.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-rocm-libraries-ref.patch)
 and
 [`patches/rocm-libraries-hip-nv-if-target.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/rocm-libraries-hip-nv-if-target.patch)
@@ -111,6 +113,7 @@ modified in place**; all local changes live in
 |:------|:--------|:--------|
 | `gunrock-v2.2.0-atomic-fix.patch` | Bug fix: gunrock v2.2.0 atomic-add loses the CUDA path | automatically by `graphbench build gunrock` |
 | `gunrock-msvc-stdcxxfs.patch` | MSVC compat: guards the NVIDIA branch's `-lstdc++fs` link item (unguarded in v2.2.0), which fails the MSVC link with `LNK1181` | automatically by `graphbench build gunrock` (NVIDIA backend) |
+| `gunrock-win32-lean-and-mean.patch` | MSVC compat: defines `WIN32_LEAN_AND_MEAN` so `windows.h` omits the legacy `winsock.h`, which otherwise conflicts with the `WinSock2.h` that `sysinfo.hxx` includes (a `winsock.h`/`WinSock2.h` redeclaration error) | automatically by `graphbench build gunrock` (Windows) |
 | `gunrock-rocm-libraries-ref.patch` | ROCm compat: pins the rocm-libraries sparse-checkout to a release matching the installed ROCm | automatically by `graphbench build gunrock` (AMD backend) |
 | `rocm-libraries-hip-nv-if-target.patch` | ROCm compat: fixes rocthrust's `NV_IF_TARGET` host/device dispatch, which the system CCCL mis-routes to host-only under clang-based HIP (see [Troubleshooting](troubleshooting.md#amdgunrock-rocm-build-failure)) | automatically by `graphbench build gunrock` (AMD backend, post-configure) |
 | `spla-opencl-enum.patch` | Adds the `opencl_enum` device-enumeration tool (links spla's own ICD loader; used by `graphbench opencl`/`bench` to learn spla's authoritative platform/device order) | automatically by `graphbench build spla` |

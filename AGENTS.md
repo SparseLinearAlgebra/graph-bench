@@ -163,7 +163,9 @@ One JSON object per line:
 2. **Patch application is split.** Several gunrock patches are auto-applied by
    `build_gunrock.py` (all idempotent): `gunrock-v2.2.0-atomic-fix.patch`
    (all backends), `gunrock-msvc-stdcxxfs.patch` (NVIDIA; guards the
-   `-lstdc++fs` link item for MSVC), and `gunrock-rocm-libraries-ref.patch` +
+   `-lstdc++fs` link item for MSVC), `gunrock-win32-lean-and-mean.patch`
+    (Windows; defines `WIN32_LEAN_AND_MEAN` to avoid a `winsock.h`/`WinSock2.h`
+    conflict), and `gunrock-rocm-libraries-ref.patch` +
    `rocm-libraries-hip-nv-if-target.patch` (AMD only; the latter post-configure).
    The spla
    `spla-opencl-enum.patch` (adds the `opencl_enum` device-enumeration tool)
