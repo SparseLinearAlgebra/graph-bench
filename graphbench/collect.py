@@ -33,19 +33,24 @@ HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 TOOLS = ("spla", "gunrock", "lagraph")
 
 
-def run_cmd(cmd: list[str], *, raise_on_error: bool = True) -> str | None:
+def run_cmd(
+    cmd: list[str], *, raise_on_error: bool = True, merge_stderr: bool = False
+) -> str | None:
     """Run a command, returning decoded stdout, or None if it cannot run.
 
     With raise_on_error=True (default) a non-zero exit counts as failure.
     Pass raise_on_error=False for "list" commands (clinfo, rocminfo) that can
     partially succeed -- e.g. one broken ICD among several -- and still print
-    the healthy devices to stdout before exiting non-zero.
+    the healthy devices before exiting non-zero. Pass merge_stderr=True to fold
+    stderr into the captured output: clinfo, when an ICD is broken, can emit
+    its platform list (or an error) to stderr rather than stdout.
     """
+    err = subprocess.STDOUT if merge_stderr else subprocess.DEVNULL
     try:
         if raise_on_error:
-            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
+            out = subprocess.check_output(cmd, stderr=err)
         else:
-            out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+            out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=err).stdout
         return out.decode("utf-8", "replace")
     except Exception:
         return None
@@ -138,8 +143,10 @@ def detect_opencl_clinfo() -> list[ClinfoRow]:
     """
     # clinfo exits non-zero when ANY platform's ICD fails to load (e.g. a
     # broken NVIDIA driver) even though it still lists the healthy platforms;
-    # tolerate that so a single dead ICD does not hide the rest.
-    out = run_cmd(["clinfo", "-l"], raise_on_error=False)
+    # tolerate that. With a broken ICD it can also emit the list to stderr, so
+    # merge stderr into the captured output (the parser ignores non-matching
+    # lines, so driver noise is harmless).
+    out = run_cmd(["clinfo", "-l"], raise_on_error=False, merge_stderr=True)
     if not out:
         return []
     devices: list[ClinfoRow] = []

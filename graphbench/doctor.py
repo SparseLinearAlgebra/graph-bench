@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -124,6 +125,24 @@ def _find_icd_files() -> list[str]:
     return files
 
 
+def _clinfo_diagnostic() -> str:
+    """Short reason string when clinfo is present but lists no platforms.
+
+    Runs clinfo once more (merging stderr) and reports the exit code plus the
+    first non-empty line, so a broken ICD shows its actual error instead of a
+    bare "no platforms".
+    """
+    try:
+        proc = subprocess.run(["clinfo", "-l"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        lines = [
+            ln.strip() for ln in proc.stdout.decode("utf-8", "replace").splitlines() if ln.strip()
+        ]
+        first = lines[0][:70] if lines else "(no output)"
+        return f"exit {proc.returncode}; first line: {first}"
+    except Exception as e:  # noqa: BLE001 - diagnostic must never crash doctor
+        return f"failed to run: {e}"
+
+
 def _opencl_info() -> dict:
     """Predict OpenCL availability from the installed ICDs (read-only, no spla).
 
@@ -145,7 +164,7 @@ def _opencl_info() -> dict:
             "source": "clinfo",
             "available": False,
             "devices": [],
-            "note": "clinfo reports no platforms",
+            "note": f"clinfo listed no platforms ({_clinfo_diagnostic()})",
         }
     icd = _find_icd_files()
     if icd:
