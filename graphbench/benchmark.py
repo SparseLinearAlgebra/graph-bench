@@ -188,6 +188,13 @@ def run_bench(
                     print(f"  Run: {device['id']} {tool} {algorithm} {g.id}")
                     try:
                         res = drv.run(g, algorithm, run_params)
+                        if not res.times:
+                            # A "successful" run with zero timed iterations
+                            # (tool output-format drift, --num-iterations 0)
+                            # would crash make_record (statistics.mean([]))
+                            # and kill the whole loop; treat it as a failed
+                            # run instead.
+                            raise ValueError("no timed iterations in output")
                     except Exception as e:
                         # Execution failed (tool error, timeout, unparseable
                         # output): record it and move on.

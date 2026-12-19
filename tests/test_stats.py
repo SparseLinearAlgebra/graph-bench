@@ -1,5 +1,6 @@
 """Characterization tests for stats (record building + jsonl roundtrip)."""
 
+import json
 import re
 import statistics
 
@@ -67,3 +68,17 @@ def test_load_runs_append_run_roundtrip(tmp_path):
 
 def test_load_runs_missing_file_is_empty(tmp_path):
     assert stats.load_runs(tmp_path / "absent.jsonl") == []
+
+
+def test_load_runs_skips_torn_final_line(tmp_path, capsys):
+    # A torn final line (e.g. a kill -9 mid-append) must not crash readers;
+    # the valid record is kept and the bad line is skipped with a warning.
+    path = tmp_path / "runs.jsonl"
+    rec = stats.make_record(
+        "h1", "d1", "spla", "v1", "bfs", "bcsstk08", result=driver.ExecutionResult(1.0, [2.0, 3.0])
+    )
+    path.write_text(json.dumps(rec) + "\n" + '{"ts": "2026-01-01T00:00:00Z", "host": "h1"' + "\n")
+    assert stats.load_runs(path) == [rec]
+    err = capsys.readouterr().err
+    assert "line 2" in err
+    assert "malformed" in err
