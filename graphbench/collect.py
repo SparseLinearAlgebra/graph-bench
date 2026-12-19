@@ -48,18 +48,59 @@ def detect_os():
     return platform.platform()
 
 
+def _cpuinfo_lines(path="/proc/cpuinfo"):
+    """Lines of /proc/cpuinfo, or [] when unreadable."""
+    try:
+        return Path(path).read_text().splitlines()
+    except Exception:
+        return []
+
+
+def _arm_cpu_name(lines):
+    """Stable, descriptive CPU name for ARM cores from /proc/cpuinfo lines.
+
+    ARM cpuinfo has no 'model name' line; assemble one from the board
+    'Hardware' line (when present) and the core's implementer/part ids,
+    prefixed with the machine architecture, e.g.
+    'aarch64 (Hardware: nvidia, implementer 0x41, part 0xd0c)' or
+    'aarch64 (implementer 0x41, part 0xd82)'. None when nothing usable is
+    found (the caller falls back to platform.processor()).
+    """
+    fields = {}
+    for line in lines:
+        key, sep, value = line.partition(":")
+        if sep:
+            fields[key.strip().lower()] = value.strip()
+    bits = []
+    if fields.get("hardware"):
+        bits.append(f"Hardware: {fields['hardware']}")
+    if fields.get("cpu implementer") and fields.get("cpu part"):
+        bits.append(f"implementer {fields['cpu implementer']}, part {fields['cpu part']}")
+    if not bits:
+        return None
+    return f"{platform.machine()} ({', '.join(bits)})"
+
+
 def detect_cpu():
+    """CPU model string for the registry.
+
+    x86: lscpu's 'Model name', then /proc/cpuinfo's 'model name' (behavior
+    unchanged). ARM: neither source has a model name, so assemble a stable
+    name from /proc/cpuinfo's ARM fields (_arm_cpu_name). Last resort:
+    platform.processor().
+    """
     out = run_cmd(["lscpu"])
     if out:
         for line in out.splitlines():
             if line.lower().startswith("model name"):
                 return line.split(":", 1)[1].strip()
-    try:
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
-            if line.lower().startswith("model name"):
-                return line.split(":", 1)[1].strip()
-    except Exception:
-        pass
+    lines = _cpuinfo_lines()
+    for line in lines:
+        if line.lower().startswith("model name"):
+            return line.split(":", 1)[1].strip()
+    arm = _arm_cpu_name(lines)
+    if arm:
+        return arm
     return platform.processor() or "unknown"
 
 
@@ -137,6 +178,7 @@ def detect_opencl():
                 "name": d["name"],
                 "opencl": {"platform": d["platform"], "device": d["device"]},
                 **device_attrs(d["name"], d["type"]),
+                **gpu_spec_attrs(d["name"], d["type"]),
             }
             for d in clinfo_devices
         ]
@@ -155,6 +197,7 @@ def detect_opencl():
                     "name": d["name"],
                     "opencl": {"platform": p["platform"], "device": d["device"]},
                     **device_attrs(d["name"], dev_type),
+                    **gpu_spec_attrs(d["name"], dev_type),
                 }
             )
             if is_pocl_cpu:
@@ -199,6 +242,13 @@ DEVICE_ALIAS = (
 )
 POCL_CPU_ID = "pocl-cpu"
 
+# Curated per-GPU specs (cores / memory_gb / form_factor), keyed by lowercase
+# device-name substring (same idea as DEVICE_ALIAS; the first matching key
+# wins, so put more specific keys first). Lives in metafiles/gpu_specs.json;
+# a missing or malformed table degrades to "no specs", never a crash.
+GPU_SPECS_FILE = config.METAFILES / "gpu_specs.json"
+SPEC_FIELDS = ("cores", "memory_gb", "form_factor")
+
 
 def derive_id(name, is_pocl_cpu=False):
     """Deterministic device id: canonical PoCL id, alias-table match, or slug."""
@@ -237,6 +287,15 @@ INTEGRATED_MARKERS = (
     "mali",
     "apple m",
     "apple a",
+    # SoC / embedded: the GPU is part of a system-on-chip (known SoCs also
+    # carry form_factor in the spec table; this catches unknown ones by name)
+    "gb10",
+    "spark",
+    "jetson",
+    "orin",
+    "xavier",
+    "tegra",
+    "dgx",
 )
 DISCRETE_MARKERS = (
     "geforce",
@@ -251,6 +310,45 @@ DISCRETE_MARKERS = (
     "gt ",
 )
 MOBILE_MARKERS = ("laptop", "mobile", "max-q", "max q")
+
+
+def load_gpu_specs(path=None):
+    """Load the GPU spec table (metafiles/gpu_specs.json): a mapping of
+    lowercase device-name substrings to spec dicts (cores / memory_gb /
+    form_factor, plus free-form notes). Returns {} when the file is missing
+    or malformed - a broken table must never break detection."""
+    if path is None:
+        path = GPU_SPECS_FILE
+    try:
+        table = json.loads(Path(path).read_text())
+    except Exception:
+        print(
+            f"warning: GPU spec table {path} missing or unreadable; continuing without it",
+            file=sys.stderr,
+        )
+        return {}
+    if not isinstance(table, dict):
+        print(
+            f"warning: GPU spec table {path} is not a JSON object; continuing without it",
+            file=sys.stderr,
+        )
+        return {}
+    return table
+
+
+def gpu_spec_attrs(name, dev_type, path=None):
+    """Spec-table attributes (cores / memory_gb / form_factor) for a GPU name:
+    the first table key that appears in the lowercased name, or {} for CPUs
+    and unknown names. The table is curated data: it overrides the
+    name-marker heuristics (device_attrs) but never curated values in
+    hosts.json (build_entry keeps those on merge)."""
+    if dev_type != "gpu":
+        return {}
+    nl = name.lower()
+    for key, spec in load_gpu_specs(path).items():
+        if key in nl and isinstance(spec, dict):
+            return {k: v for k, v in spec.items() if k in SPEC_FIELDS}
+    return {}
 
 
 def device_attrs(name, dev_type):
@@ -353,8 +451,8 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
                 # curated name is kept; only fill in when missing
                 if not match.get("name"):
                     match["name"] = d["name"]
-                # curated form_factor/mobile win; fill in from detection
-                for attr in ("form_factor", "mobile"):
+                # curated values win; fill in the rest from detection
+                for attr in ("form_factor", "mobile", "cores", "memory_gb"):
                     if attr not in match and attr in d:
                         match[attr] = d[attr]
             else:
