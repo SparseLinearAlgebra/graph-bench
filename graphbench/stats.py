@@ -8,6 +8,7 @@ summaries use.
 import datetime
 import json
 import pathlib
+import sys
 
 from . import dataset
 
@@ -77,16 +78,26 @@ def utc_now_iso():
 
 
 def load_runs(path):
-    """Load all records from a runs.jsonl file (missing file -> empty list)."""
+    """Load all records from a runs.jsonl file (missing file -> empty list).
+
+    Malformed lines (e.g. a torn final line from a kill -9 mid-append) are
+    skipped with a warning on stderr; valid lines are always kept.
+    """
     p = pathlib.Path(path)
     if not p.exists():
         return []
     runs = []
     with open(p) as f:
-        for line in f:
+        for lineno, line in enumerate(f, start=1):
             line = line.strip()
             if line:
-                runs.append(json.loads(line))
+                try:
+                    runs.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    print(
+                        f"warning: {p}: line {lineno}: skipping malformed line: {e}",
+                        file=sys.stderr,
+                    )
     return runs
 
 

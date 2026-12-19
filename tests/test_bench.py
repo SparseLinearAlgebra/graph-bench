@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from graphbench import benchmark, config, dataset, hostmatch
+from graphbench import benchmark, config, dataset, driver, hostmatch
 
 I7_4790 = "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz"
 
@@ -225,6 +225,31 @@ def test_run_bench_cells_allowlist(tmp_path, monkeypatch):
     assert (recs[0]["tool"], recs[0]["device"]) == ("lagraph", "host-cpu")
 
 
+def test_run_bench_empty_times_records_error_and_continues(tmp_path, monkeypatch):
+    # A "successful" driver run with zero timed iterations (tool
+    # output-format drift, --num-iterations 0) must yield an error record,
+    # not crash the loop: make_record would raise statistics.mean([]) and
+    # lose every remaining cell (and this one, which did run).
+    class _EmptyTimesDriver:
+        def exceptions(self):
+            return {}
+
+        def run(self, *a, **k):
+            return driver.ExecutionResult(warm_up=1.0, times=[])
+
+    monkeypatch.setattr(benchmark, "drivers_for", lambda: {"lagraph": _EmptyTimesDriver()})
+    out = tmp_path / "runs.jsonl"
+    host = HOSTS[0]
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"], dataset.GRAPHS_DATA["synth10k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    benchmark.run_bench(host, host["devices"], ["bfs"], None, graphs, params, str(out))
+    recs = _read(out)
+    # Both cells ran: the first did not crash the loop, the second was reached.
+    assert len(recs) == 2
+    assert all(r["status"] == "error" for r in recs)
+    assert all("no timed iterations" in r["error"] for r in recs)
+
+
 def test_bench_without_resume_reruns(tmp_path, monkeypatch):
     _bench_env(monkeypatch)
     out = tmp_path / "runs_testhost.jsonl"
@@ -284,6 +309,9 @@ def test_run_bench_skips_opencl_check_when_spla_binary_missing(tmp_path, monkeyp
         raise opencl_enum.OpenCLEnumError("spla binary not found")
 
     monkeypatch.setattr(opencl_enum, "find_spla_bin", no_bin)
+    # Deterministic missing binary: point the driver at an empty dir (does
+    # not depend on spla being built on the machine running the tests).
+    monkeypatch.setenv("BENCH_DRIVER_SPLA", str(tmp_path / "no-spla"))
     out = tmp_path / "runs.jsonl"
     graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
     params = {"num_iterations": 3, "source": 0, "timeout": 5}
