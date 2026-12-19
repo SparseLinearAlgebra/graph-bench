@@ -21,22 +21,22 @@ class ExecutionResult:
     warm_up: float
     times: list[float]
 
-    def avg(self):
+    def avg(self) -> float:
         return statistics.mean(self.times)
 
-    def median(self):
+    def median(self) -> float:
         return statistics.median(self.times)
 
-    def sd(self):
+    def sd(self) -> float:
         return statistics.stdev(self.times)
 
-    def safe_sd(self):
+    def safe_sd(self) -> float:
         return statistics.stdev(self.times) if len(self.times) >= 2 else 0.0
 
-    def maximum(self):
+    def maximum(self) -> float:
         return max(self.times)
 
-    def minimum(self):
+    def minimum(self) -> float:
         return min(self.times)
 
     def brief_str(self) -> str:
@@ -69,9 +69,14 @@ class Driver:
         * [future] cc (connected components)
     """
 
-    def __init__(self):
-        self.params = dict()
-        self.graph_exceptions = dict()
+    def __init__(self) -> None:
+        # Heterogeneous pass-through bag of algorithm parameters (ints, strs,
+        # and a nullable timeout). Kept as a bare dict on purpose: the driver
+        # subclasses read individual keys (e.g. self.params.get("timeout")) and
+        # a precise value type would leak false errors into them.
+        self.params: dict = dict()
+        # algo -> graph ids that raise a known exception on this driver.
+        self.graph_exceptions: dict[str, list[str]] = dict()
 
     @abc.abstractmethod
     def name(self) -> str:
@@ -150,11 +155,11 @@ class Driver:
 
         return result
 
-    def exceptions(self):
+    def exceptions(self) -> dict[str, list[str]]:
         return self.graph_exceptions
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.name()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.name()
