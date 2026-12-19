@@ -73,7 +73,10 @@ jobs:
             # since cl is not on the default PATH).
             # --tests off: skip gunrock's googletest FetchContent (the four
             # example targets don't need it) to avoid a configure-time fetch.
-            build_args: "gunrock --backend nvidia --cudacxx cl --tests off"
+            # --arch 70: this runner has no GPU, so arch auto-detection fails;
+            # build_gunrock now fails fast instead of guessing, so pin the
+            # compile-test target explicitly (sm_70, as before).
+            build_args: "gunrock --backend nvidia --cudacxx cl --tests off --arch 70"
           - tool: lagraph
             runner: windows-latest
             os: windows
@@ -110,8 +113,9 @@ jobs:
       #   - CUDA 12.9.2 (latest 12.x): this cell runs on windows-2022 (VS 2022),
       #     which CUDA 12.x integrates with (VS 2026 on windows-latest is not
       #     supported by any CUDA the action offers -- see the matrix). 12.9.2
-      #     also still supports sm_70 (Volta), the arch build_gunrock falls back
-      #     to on this GPU-less runner, so no --arch override is needed.
+      #     still supports sm_70 (Volta), the arch this GPU-less runner compiles
+      #     for via the explicit --arch 70 in build_args (build_gunrock fails
+      #     fast when it can't auto-detect an arch, so the target is pinned).
       #   - method: local (the FULL installer): the VS generator needs the CUDA
       #     Visual Studio integration (CUDA 12.9.props/targets in the VS
       #     BuildCustomizations folder), which a sub-package-only install omits.

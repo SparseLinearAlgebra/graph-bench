@@ -154,9 +154,10 @@ one cell's failure doesn't mask the others).
   target, so this one cell is pinned to it. Installs the CUDA toolkit
   (CUDA **12.9.2**, the latest 12.x) via `method: local` (the full installer)
   because the VS generator needs the CUDA Visual Studio integration that a
-  sub-package-only install omits. 12.9.2 also still supports `sm_70` (Volta),
-  the arch `build_gunrock` falls back to on a GPU-less runner, so no `--arch`
-  override is needed. The host compiler is set via `--cudacxx cl` (sets
+  sub-package-only install omits. 12.9.2 still supports `sm_70` (Volta), the
+  arch this GPU-less runner compiles for via the explicit `--arch 70` in
+  `build_args` (`build_gunrock` fails fast when it can't auto-detect an arch,
+  so the target is pinned). The host compiler is set via `--cudacxx cl` (sets
   `CUDAHOSTCXX=cl`): the VS generator ignores it (it uses `cl` from VS), but it
   makes `build_gunrock`'s host-compat preflight skip the GCC check (the
   runner's MinGW g++ would otherwise be detected); leaving `CXX` unset lets the
