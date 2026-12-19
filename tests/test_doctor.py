@@ -1,0 +1,359 @@
+"""Unit + integration tests for the read-only `graphbench doctor` preflight."""
+
+import json
+
+import pytest
+
+from graphbench import doctor
+
+
+@pytest.fixture
+def on_path(monkeypatch):
+    """Stub doctor._which so PATH lookups are deterministic."""
+
+    def _set(*names):
+        monkeypatch.setattr(doctor, "_which", lambda n: f"/usr/bin/{n}" if n in names else None)
+
+    return _set
+
+
+# --- _eval_gunrock -----------------------------------------------------------
+
+
+def test_gunrock_nvidia_ok(on_path):
+    on_path("nvcc")
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {"cuda_arch": "121", "cuda_version": (12, 8), "gunrock_built": {"nvidia": False}}
+    ok, reason = doctor._eval_gunrock(dev, ctx)
+    assert ok is True and "sm_121" in reason
+
+
+def test_gunrock_nvidia_missing_nvcc(on_path):
+    on_path()  # nothing on PATH
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {"cuda_arch": "121", "cuda_version": None, "gunrock_built": {}}
+    ok, reason = doctor._eval_gunrock(dev, ctx)
+    assert ok is False and "nvcc" in reason
+
+
+def test_gunrock_nvidia_no_arch(on_path):
+    on_path("nvcc")
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {"cuda_arch": None, "cuda_version": (12, 8), "gunrock_built": {}}
+    ok, reason = doctor._eval_gunrock(dev, ctx)
+    assert ok is False and "arch" in reason
+
+
+def test_gunrock_nvidia_cuda_too_old(on_path):
+    on_path("nvcc")
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {"cuda_arch": "121", "cuda_version": (12, 4), "gunrock_built": {}}
+    ok, reason = doctor._eval_gunrock(dev, ctx)
+    assert ok is False and "too old" in reason
+
+
+def test_gunrock_amd_ok(on_path):
+    on_path("hipcc")
+    dev = {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "AMD Radeon RX 6750 XT"}
+    ctx = {"hip_arch": "gfx1031", "gunrock_built": {"amd": False}}
+    ok, reason = doctor._eval_gunrock(dev, ctx)
+    assert ok is True and "gfx1031" in reason
+
+
+def test_gunrock_amd_missing_hipcc(on_path):
+    on_path()
+    dev = {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "AMD Radeon RX 6750 XT"}
+    ctx = {"hip_arch": "gfx1031", "gunrock_built": {}}
+    ok, reason = doctor._eval_gunrock(dev, ctx)
+    assert ok is False and "hipcc" in reason
+
+
+# --- _eval_spla --------------------------------------------------------------
+
+
+def test_spla_no_opencl():
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {"opencl": {"source": "none", "available": False, "devices": [], "note": "x"}}
+    ok, reason = doctor._eval_spla(dev, ctx)
+    assert ok is False and "no OpenCL" in reason
+
+
+def test_spla_gpu_matched_via_clinfo():
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {
+        "opencl": {
+            "source": "clinfo",
+            "available": True,
+            "devices": [{"name": "NVIDIA GB10", "type": "gpu"}],
+            "note": "x",
+        }
+    }
+    ok, _ = doctor._eval_spla(dev, ctx)
+    assert ok is True
+
+
+def test_spla_gpu_no_matching_clinfo():
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {
+        "opencl": {
+            "source": "clinfo",
+            "available": True,
+            "devices": [{"name": "AMD Radeon RX 6750 XT", "type": "gpu"}],
+            "note": "x",
+        }
+    }
+    ok, reason = doctor._eval_spla(dev, ctx)
+    assert ok is False and "no matching GPU" in reason
+
+
+def test_spla_pocl_cpu():
+    dev = {"id": "pocl-cpu", "vendor": "intel", "type": "cpu", "name": "PoCL (host CPU)"}
+    ctx = {
+        "opencl": {
+            "source": "clinfo",
+            "available": True,
+            "devices": [{"name": "Intel CPU", "type": "cpu"}],
+            "note": "x",
+        }
+    }
+    ok, _ = doctor._eval_spla(dev, ctx)
+    assert ok is True
+
+
+def test_spla_icd_files_uncertain():
+    dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
+    ctx = {"opencl": {"source": "icd-files", "available": True, "devices": [], "note": "x"}}
+    ok, _ = doctor._eval_spla(dev, ctx)
+    assert ok is None  # presence known, GPU exposure unknown
+
+
+# --- _eval_lagraph -----------------------------------------------------------
+
+
+def test_lagraph_ok(on_path):
+    on_path("cmake", "cc")
+    dev = {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"}
+    ok, _ = doctor._eval_lagraph(dev, {"lagraph_built": False})
+    assert ok is True
+
+
+def test_lagraph_no_cmake(on_path):
+    on_path("cc")
+    dev = {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"}
+    ok, reason = doctor._eval_lagraph(dev, {"lagraph_built": False})
+    assert ok is False and "cmake" in reason
+
+
+def test_lagraph_no_cc(on_path):
+    on_path("cmake")
+    dev = {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"}
+    ok, reason = doctor._eval_lagraph(dev, {"lagraph_built": False})
+    assert ok is False and "C compiler" in reason
+
+
+# --- _nvidia_gpus / _amd_gpus parsing ---------------------------------------
+
+
+def test_nvidia_gpus_parses_nvidia_smi(monkeypatch):
+    monkeypatch.setattr(
+        doctor.collect,
+        "run_cmd",
+        lambda cmd: (
+            "NVIDIA GB10, 12.1\nNVIDIA GeForce GT 1030, 6.1\n" if cmd[0] == "nvidia-smi" else None
+        ),
+    )
+    gpus = doctor._nvidia_gpus()
+    assert [g["compute_cap"] for g in gpus] == ["121", "61"]
+    assert gpus[0]["vendor"] == "nvidia" and gpus[0]["type"] == "gpu"
+
+
+def test_nvidia_gpus_empty_when_no_smi(monkeypatch):
+    monkeypatch.setattr(doctor.collect, "run_cmd", lambda cmd: None)
+    assert doctor._nvidia_gpus() == []
+
+
+def test_amd_gpus_parses_rocminfo(monkeypatch):
+    rocminfo = (
+        "  Agent 0: <CPU>\n    Name: AMD Ryzen 7\n"
+        "  Agent 1: <gfx1031> *\n    Name: AMD Radeon RX 6750 XT\n"
+    )
+    monkeypatch.setattr(
+        doctor.collect, "run_cmd", lambda cmd: rocminfo if cmd[0] == "rocminfo" else None
+    )
+    gpus = doctor._amd_gpus()
+    assert [g["name"] for g in gpus] == ["AMD Radeon RX 6750 XT"]  # CPU agent excluded
+    assert gpus[0]["vendor"] == "amd"
+
+
+# --- _opencl_info ------------------------------------------------------------
+
+
+def test_opencl_info_none(on_path, monkeypatch):
+    on_path()  # no clinfo
+    monkeypatch.setattr(doctor, "_find_icd_files", lambda: [])
+    info = doctor._opencl_info()
+    assert info["available"] is False and info["source"] == "none"
+
+
+def test_opencl_info_icd_files(on_path, monkeypatch):
+    on_path()  # no clinfo
+    monkeypatch.setattr(doctor, "_find_icd_files", lambda: ["/etc/OpenCL/vendors/nvidia.icd"])
+    info = doctor._opencl_info()
+    assert info["available"] is True and info["source"] == "icd-files"
+
+
+def test_opencl_info_clinfo(on_path, monkeypatch):
+    on_path("clinfo")
+    monkeypatch.setattr(
+        doctor.collect,
+        "detect_opencl_clinfo",
+        lambda: [{"platform": 0, "device": 0, "name": "NVIDIA GB10", "type": "gpu"}],
+    )
+    info = doctor._opencl_info()
+    assert info["available"] is True and info["source"] == "clinfo"
+    assert info["devices"] == [{"name": "NVIDIA GB10", "type": "gpu"}]
+
+
+# --- _detect_devices dedup/merge --------------------------------------------
+
+
+def test_detect_devices_merges_opencl_into_gpu(monkeypatch):
+    # nvidia-smi sees the GPU (no opencl); clinfo also sees it (with opencl).
+    # The merged entry must carry the opencl mapping.
+    monkeypatch.setattr(
+        doctor,
+        "_nvidia_gpus",
+        lambda: [{"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}],
+    )
+    monkeypatch.setattr(doctor, "_amd_gpus", lambda: [])
+    monkeypatch.setattr(
+        doctor.collect,
+        "detect_opencl_clinfo",
+        lambda: [{"platform": 0, "device": 0, "name": "NVIDIA GB10", "type": "gpu"}],
+    )
+    devices = doctor._detect_devices()
+    gpu = next(d for d in devices if d["id"] == "gb10")
+    assert gpu["opencl"] == {"platform": 0, "device": 0}  # merged in
+    assert sum(1 for d in devices if d["id"] == "gb10") == 1  # deduped
+    assert any(d["id"] == "host-cpu" for d in devices)
+
+
+def test_detect_devices_no_opencl_keeps_gpu_without_mapping(monkeypatch):
+    # DGX Spark case: nvidia-smi sees the GPU, but there is no OpenCL ICD at all.
+    monkeypatch.setattr(
+        doctor,
+        "_nvidia_gpus",
+        lambda: [{"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}],
+    )
+    monkeypatch.setattr(doctor, "_amd_gpus", lambda: [])
+    monkeypatch.setattr(doctor.collect, "detect_opencl_clinfo", lambda: [])
+    devices = doctor._detect_devices()
+    gpu = next(d for d in devices if d["id"] == "gb10")
+    assert "opencl" not in gpu  # no ICD -> no mapping, but the GPU is still listed
+
+
+# --- build_report / render / main (DGX Spark scenario) ----------------------
+
+
+def _spark(monkeypatch):
+    """A DGX Spark: aarch64, GB10 GPU (no OpenCL ICD), nvcc CUDA 12.8, cmake+cc."""
+    monkeypatch.setattr(
+        doctor.collect,
+        "detect_cpu",
+        lambda: "aarch64 (Hardware: nvidia, implementer 0x41, part 0xd0c)",
+    )
+    monkeypatch.setattr(doctor.collect, "detect_os", lambda: "Ubuntu 24.04.2 LTS")
+    monkeypatch.setattr(doctor.collect, "detect_ram_gib", lambda *a, **k: 121)
+    monkeypatch.setattr(doctor.collect, "load_hosts_doc", lambda: {"hosts": []})
+    monkeypatch.setattr(doctor.collect, "detect_opencl_clinfo", lambda: [])
+    monkeypatch.setattr(
+        doctor,
+        "_nvidia_gpus",
+        lambda: [
+            {
+                "id": "gb10",
+                "vendor": "nvidia",
+                "type": "gpu",
+                "name": "NVIDIA GB10",
+                "compute_cap": "121",
+            }
+        ],
+    )
+    monkeypatch.setattr(doctor, "_amd_gpus", lambda: [])
+    monkeypatch.setattr(
+        doctor,
+        "_opencl_info",
+        lambda: {
+            "source": "none",
+            "available": False,
+            "devices": [],
+            "note": "no OpenCL ICD found (clinfo not installed)",
+        },
+    )
+    monkeypatch.setattr(doctor.build_gunrock, "_nvcc_version", lambda: (12, 8))
+    monkeypatch.setattr(doctor.build_gunrock, "detect_cuda_arch", lambda: "121")
+    monkeypatch.setattr(doctor.build_gunrock, "detect_hip_arch", lambda: None)
+    monkeypatch.setattr(
+        doctor, "_which", lambda n: f"/usr/bin/{n}" if n in ("nvcc", "cmake", "cc") else None
+    )
+    monkeypatch.setattr(doctor, "_spla_built", lambda root: False)
+    monkeypatch.setattr(doctor, "_gunrock_built", lambda root, b: False)
+    monkeypatch.setattr(doctor, "_lagraph_built", lambda root: False)
+
+
+def test_report_dgx_spark(monkeypatch):
+    _spark(monkeypatch)
+    report = doctor.build_report()
+    plan = report["plan"]
+    assert "gunrock(gb10)" in plan["will_bench"]
+    assert "lagraph(host-cpu)" in plan["will_bench"]
+    # spla on the GPU is unavailable (no OpenCL ICD)
+    assert any(u.startswith("spla(gb10)") for u in plan["unavailable"])
+    assert report["host"]["ram_gib"] == 121
+    assert report["host"]["registry"]["matched"] is False
+
+
+def test_render_dgx_spark(monkeypatch, capsys):
+    _spark(monkeypatch)
+    rc = doctor.main([])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "gunrock" in out and "sm_121" in out
+    assert "no OpenCL ICD found" in out  # the spla gap is explained
+    assert "will bench:" in out
+
+
+def test_main_strict_exits_one_when_nothing_runnable(monkeypatch, capsys):
+    # A bare CPU box with no cmake/cc/nvcc/hipcc and no OpenCL: nothing runnable.
+    monkeypatch.setattr(doctor.collect, "detect_cpu", lambda: "some cpu")
+    monkeypatch.setattr(doctor.collect, "detect_os", lambda: "Linux")
+    monkeypatch.setattr(doctor.collect, "detect_ram_gib", lambda *a, **k: 8)
+    monkeypatch.setattr(doctor.collect, "load_hosts_doc", lambda: {"hosts": []})
+    monkeypatch.setattr(doctor.collect, "detect_opencl_clinfo", lambda: [])
+    monkeypatch.setattr(doctor, "_nvidia_gpus", lambda: [])
+    monkeypatch.setattr(doctor, "_amd_gpus", lambda: [])
+    monkeypatch.setattr(
+        doctor,
+        "_opencl_info",
+        lambda: {"source": "none", "available": False, "devices": [], "note": "none"},
+    )
+    monkeypatch.setattr(doctor.build_gunrock, "_nvcc_version", lambda: None)
+    monkeypatch.setattr(doctor.build_gunrock, "detect_cuda_arch", lambda: None)
+    monkeypatch.setattr(doctor.build_gunrock, "detect_hip_arch", lambda: None)
+    monkeypatch.setattr(doctor, "_which", lambda n: None)
+    monkeypatch.setattr(doctor, "_spla_built", lambda root: False)
+    monkeypatch.setattr(doctor, "_gunrock_built", lambda root, b: False)
+    monkeypatch.setattr(doctor, "_lagraph_built", lambda root: False)
+
+    assert doctor.main(["--strict"]) == 1
+    assert "no runnable" in capsys.readouterr().err
+    # Without --strict the same report is a success (it is a diagnostic, not a gate).
+    assert doctor.main([]) == 0
+
+
+def test_main_json_emits_valid_report(monkeypatch, capsys):
+    _spark(monkeypatch)
+    assert doctor.main(["--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["plan"]["will_bench"]
+    assert "devices" in report and "prereqs" in report

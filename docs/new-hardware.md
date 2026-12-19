@@ -32,7 +32,30 @@ A tool that fails to build or run is skipped (with a warning), not fatal — a
 partial setup still yields results for the tools that do work, and the
 `status:"error"` / `status:"skipped"` records document the gaps honestly.
 
+## Preflight: see the plan first (recommended)
+
+Before committing to a long build on a new machine, run the read-only
+capability preflight to see exactly what `graphbench run` will do and to catch
+gaps early (a missing GPU toolkit, no OpenCL ICD, a CUDA too old for the
+arch):
+
+```shell
+python3 -m graphbench doctor
+```
+
+It prints a per-device plan (which tools can target each device and why), the
+prerequisites that are missing, and the resulting bench plan. It is strictly
+read-only — it never builds, registers, downloads, or writes anything. GPUs
+are detected via `nvidia-smi` / `rocminfo`, so a GPU with no OpenCL ICD (e.g.
+the DGX Spark) is still reported and planned for gunrock. Flags: `--strict`
+(exit non-zero if nothing is runnable, for CI) and `--json` (machine-readable).
+For the authoritative "what does spla actually see" OpenCL mapping, use
+`graphbench opencl --audit`.
+
 ## The contribution flow
+
+0. **Preflight** (recommended): `python3 -m graphbench doctor` — see the plan
+   and catch capability gaps before the build (above).
 
 1. **Run the pipeline** on your host (see [Getting
    started](getting-started.md)):

@@ -8,6 +8,11 @@ second invocation resumes instead of repeating work.
 python3 -m graphbench run
 ```
 
+> **New machine?** Run `python3 -m graphbench doctor` first — a read-only
+> preflight that shows the per-device tool plan and any missing prerequisites
+> (GPU toolkit, OpenCL ICD, CUDA version) before you commit to a long build.
+> See [New hardware](new-hardware.md#preflight-see-the-plan-first-recommended).
+
 ## Flags
 
 | Flag | Default | Meaning |
