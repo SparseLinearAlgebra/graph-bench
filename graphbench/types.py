@@ -97,7 +97,9 @@ class RunRecord(TypedDict, total=False):
     Conditional fields: the five ``*_ms`` timings are present only when
     ``status == "ok"``; ``error`` is present when ``status`` is ``"error"`` or
     ``"skipped"`` (carrying the reason). ``params`` holds algorithm parameters
-    (observed: ``num_iterations``/``source`` ints, ``device``/``platform`` strs).
+    (observed: ``num_iterations``/``source`` ints, ``device``/``platform`` strs)
+    plus a runtime ``timeout`` that is ``None`` when the run has no timeout
+    (``--timeout 0``), hence the nullable value type.
     """
 
     ts: str
@@ -109,7 +111,7 @@ class RunRecord(TypedDict, total=False):
     tool_version: str | None
     algo: str
     graph: str
-    params: dict[str, str | int]
+    params: dict[str, str | int | None]
     status: str
     warmup_ms: float
     avg_ms: float
