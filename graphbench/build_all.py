@@ -41,7 +41,9 @@ def _build_tool(name: str, fn) -> int:
         SystemExit,
         Exception,
     ) as e:  # best-effort by design; KeyboardInterrupt still propagates
-        reason = str(e).strip() or type(e).__name__
+        # Collapse newlines: a caught SystemExit can carry a multi-line
+        # message (e.g. install_graphblas's), and the WARNING stays one line.
+        reason = " ".join(str(e).split()) or type(e).__name__
         print(f"WARNING: {name} failed to build: {reason} -- continuing")
         return 1
 

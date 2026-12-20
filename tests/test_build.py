@@ -1317,6 +1317,24 @@ def test_build_all_system_exit_is_not_fatal(monkeypatch, capsys):
     assert "spla failed to build" in capsys.readouterr().out
 
 
+def test_build_all_multiline_reason_stays_one_line(monkeypatch, capsys):
+    # A caught SystemExit can carry a multi-line message (e.g.
+    # install_graphblas's): the WARNING must stay a single line.
+    _which(monkeypatch, {"cmake", "patch"})
+
+    def exit_spla(args):
+        raise SystemExit("error: failed to download GraphBLAS: offline\n  - use --gb_build")
+
+    monkeypatch.setattr(build_all.build_spla, "build", exit_spla)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: None)
+    build_all.main([])
+    out = capsys.readouterr().out
+    assert (
+        "WARNING: spla failed to build: error: failed to download GraphBLAS: offline "
+        "- use --gb_build -- continuing" in out
+    )
+
+
 # --- multi-config (Windows) output flattening ---------------------------------
 
 
