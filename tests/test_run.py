@@ -314,6 +314,54 @@ def test_run_main_calls_verify_opencl_mapping_before_data(run_env, monkeypatch):
     assert "lagraph" in available and "spla" in available
 
 
+def test_run_skip_build_does_not_check_jobs(run_env, monkeypatch):
+    # --skip-build runs no build: the -j sanity check must not fire (a
+    # spurious warning for a value that is never used).
+    calls = []
+    monkeypatch.setattr(preflight, "check_jobs", lambda j: calls.append(j))
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+    run.main(
+        [
+            "--graph",
+            "synth1k",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+            "--skip-build",
+            "--j",
+            "10000",
+        ]
+    )
+    assert calls == []
+
+
+def test_run_build_checks_jobs(run_env, monkeypatch):
+    # Without --skip-build a build may run: the -j sanity check fires.
+    calls = []
+    monkeypatch.setattr(preflight, "check_jobs", lambda j: calls.append(j))
+    # spla included: without it the .conv-requirement check exits first.
+    monkeypatch.setattr(run, "_build_stage", lambda args: {"spla", "lagraph"})
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+    run.main(
+        [
+            "--graph",
+            "synth1k",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+            "--j",
+            "10000",
+        ]
+    )
+    assert calls == [10000]
+
+
 def test_select_graphs_explicit():
     gs = run.select_graphs("synth1k,bcsstk08", "all")
     assert [g.id for g in gs] == ["synth1k", "bcsstk08"]
