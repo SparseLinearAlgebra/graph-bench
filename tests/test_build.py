@@ -911,6 +911,67 @@ def test_build_all_preflight_failure(monkeypatch, capsys):
     assert "cmake" in capsys.readouterr().out
 
 
+# --- best-effort per-tool failure handling ------------------------------------
+
+
+def test_build_all_lagraph_exception_is_not_fatal(monkeypatch, capsys):
+    # build_lagraph.main raises (e.g. the GraphBLAS git clone fails offline,
+    # or CMake configure fails): report it and continue, not a traceback
+    # that aborts the whole run.
+    _which(monkeypatch, {"cmake", "patch"})
+    calls = []
+    monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
+
+    def boom(argv):
+        calls.append("lagraph")
+        raise RuntimeError("git clone failed: network unreachable")
+
+    monkeypatch.setattr(build_all.build_lagraph, "main", boom)
+    rc = build_all.main([])
+    assert rc != 0
+    assert calls == ["spla", "lagraph"]
+    out = capsys.readouterr().out
+    assert "lagraph failed to build" in out
+    assert "git clone failed" in out
+    assert "continuing" in out
+
+
+def test_build_all_gunrock_failure_continues(monkeypatch, capsys):
+    _which(monkeypatch, {"cmake", "patch", "nvcc"})
+    calls = []
+    monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
+
+    def fail_gunrock(args):
+        calls.append(f"gunrock:{args.backend}")
+        raise OSError("nvcc: broken install")
+
+    monkeypatch.setattr(build_all.build_gunrock, "build", fail_gunrock)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: calls.append("lagraph"))
+    rc = build_all.main([])
+    assert rc != 0
+    assert calls == ["spla", "gunrock:nvidia", "lagraph"]  # lagraph still built
+    out = capsys.readouterr().out
+    assert "gunrock (nvidia) failed to build" in out
+    assert "nvcc: broken install" in out
+
+
+def test_build_all_system_exit_is_not_fatal(monkeypatch, capsys):
+    # A tool that sys.exits mid-build (e.g. a preflight inside it) is
+    # reported and skipped, not fatal to the other tools.
+    _which(monkeypatch, {"cmake", "patch"})
+    calls = []
+
+    def exit_spla(args):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(build_all.build_spla, "build", exit_spla)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: calls.append("lagraph"))
+    rc = build_all.main([])
+    assert rc != 0
+    assert calls == ["lagraph"]
+    assert "spla failed to build" in capsys.readouterr().out
+
+
 # --- multi-config (Windows) output flattening ---------------------------------
 
 
