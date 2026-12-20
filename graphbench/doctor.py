@@ -126,19 +126,29 @@ def _find_icd_files() -> list[str]:
 
 
 def _clinfo_diagnostic() -> str:
-    """Short reason string when clinfo is present but lists no platforms.
+    """Reason string when clinfo is present but lists no platforms.
 
-    Runs clinfo once more (merging stderr) and reports the exit code plus the
-    first non-empty line, so a broken ICD shows its actual error instead of a
-    bare "no platforms".
+    Runs clinfo once more (merging stderr) and reports enough to tell a broken
+    ICD apart from an environment that cannot enumerate devices: the exit code,
+    how many lines / platform lines were actually captured, the first line, and
+    the env vars that steer the ICD loader (so a CI job's stripped environment
+    shows up next to the failure).
     """
     try:
         proc = subprocess.run(["clinfo", "-l"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         lines = [
             ln.strip() for ln in proc.stdout.decode("utf-8", "replace").splitlines() if ln.strip()
         ]
-        first = lines[0][:70] if lines else "(no output)"
-        return f"exit {proc.returncode}; first line: {first}"
+        plats = sum(1 for ln in lines if re.match(r"Platform #\d+:", ln))
+        first = lines[0][:60] if lines else "(no output)"
+        env = ", ".join(
+            f"{k}={os.environ.get(k, '<unset>')}"
+            for k in ("XDG_DATA_DIRS", "OCL_ICD_VENDORS", "LD_LIBRARY_PATH")
+        )
+        return (
+            f"exit {proc.returncode}; captured {len(lines)} line(s), {plats} platform(s); "
+            f"first: {first}; {env}"
+        )
     except Exception as e:  # noqa: BLE001 - diagnostic must never crash doctor
         return f"failed to run: {e}"
 
