@@ -1,8 +1,10 @@
 """Unit tests for the run orchestrator (stage-skip, filter passthrough,
 resume, infeasible-graph skipping). Stages are mocked; no hardware/network."""
 
+import http.client
 import json
 import shutil
+import urllib.error
 from types import SimpleNamespace
 
 import pytest
@@ -577,24 +579,38 @@ def test_prepare_graphs_download_failure_exits(tmp_path, monkeypatch):
     assert "MD5 mismatch" in str(exc.value)
 
 
-def test_prepare_graphs_network_failure_exits_actionably(tmp_path, monkeypatch):
-    # A network failure (URLError/OSError) must stop the pipeline with an
-    # actionable message (which graph, the reason, the offline options), not
-    # a raw traceback.
-    import urllib.error
-
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(
+            urllib.error.URLError("Name or service not known"),
+            id="urlerror-dns",
+        ),
+        pytest.param(OSError(28, "No space left on device"), id="oserror-enospc"),
+        # Mid-stream CDN drop with a declared Content-Length: NOT an OSError,
+        # so it needs the explicit http.client.HTTPException in the catch.
+        pytest.param(
+            http.client.IncompleteRead(b"partial", 6_500_000_000),
+            id="http-incompleteread",
+        ),
+    ],
+)
+def test_prepare_graphs_download_failure_exits_actionably(tmp_path, monkeypatch, exc):
+    # A download failure (network, mid-stream HTTP drop, or disk) must stop
+    # the pipeline with an actionable message (which graph, the reason, the
+    # offline options), not a raw traceback.
     g = dataset.GRAPHS_DATA["bcsstk08"]
     monkeypatch.setattr(g, "path_original", lambda: tmp_path / "bcsstk08.mtx", raising=False)
 
     def boom(gid):
-        raise urllib.error.URLError("Name or service not known")
+        raise exc
 
     monkeypatch.setattr(download, "download_graph", boom)
-    with pytest.raises(SystemExit) as exc:
+    with pytest.raises(SystemExit) as excinfo:
         run._prepare_graphs([g])
-    msg = str(exc.value)
+    msg = str(excinfo.value)
     assert "bcsstk08" in msg
-    assert "Name or service not known" in msg
+    assert str(exc) in msg
     assert "data extract bcsstk08" in msg
     assert "dataset/cache" in msg
 

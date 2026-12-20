@@ -23,6 +23,7 @@ Usage:
 """
 
 import argparse
+import http.client
 import json
 import sys
 import urllib.error
@@ -299,13 +300,15 @@ def _prepare_graphs(graphs):
                 # e.g. persistent MD5 mismatch after re-fetch: stop the
                 # pipeline with a clear message, not a raw traceback.
                 sys.exit(f"error: failed to download {g.id}: {e}")
-            except (urllib.error.URLError, OSError) as e:
-                # Network failure (DNS, connection, HTTP): an actionable
-                # message with the offline options, not a raw traceback.
-                # (URLError is an OSError subclass; named for clarity.)
+            except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+                # Download failure (DNS, connection, mid-stream HTTP drop,
+                # disk): an actionable message with the offline options, not
+                # a raw traceback. (URLError is an OSError subclass; named
+                # for clarity. HTTPException covers mid-stream drops like
+                # IncompleteRead/BadStatusLine, which are NOT OSErrors.)
                 sys.exit(
                     f"error: failed to download {g.id}: {e}\n"
-                    f"Looks like a network failure. Offline options:\n"
+                    f"Looks like a download failure. Offline options:\n"
                     f"  - graphbench data extract {g.id} (from a local dataset.zip)\n"
                     f"  - pre-seed dataset/cache/{g.id}.mtx.gz (MD5-verified, no fetch)"
                 )
