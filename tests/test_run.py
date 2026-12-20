@@ -458,6 +458,27 @@ def test_skipped_records_gunrock_per_backend():
     assert [(r["device"], r["tool"]) for r in recs] == [("gt1030", "gunrock")]
 
 
+def test_skipped_records_available_superset_is_noop():
+    # When every applicable tool is built, filtering by `available` changes
+    # nothing: the filter is a no-op, not a behavior change.
+    host = {"id": "h", "tools": {}}
+    devices = [
+        {
+            "id": "gt1030",
+            "vendor": "nvidia",
+            "type": "gpu",
+            "name": "GT 1030",
+            "opencl": {"platform": 0, "device": 1},
+        },
+        {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "RX 6750 XT"},
+        {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"},
+    ]
+    all_built = {"spla", "gunrock:nvidia", "gunrock:amd", "lagraph"}
+    assert run.skipped_records(
+        host, devices, ["bfs", "pr"], None, "twitter7", "x", available=all_built
+    ) == run.skipped_records(host, devices, ["bfs", "pr"], None, "twitter7", "x")
+
+
 def test_run_main_passthrough_and_resume(run_env, monkeypatch):
     captured = {}
 
