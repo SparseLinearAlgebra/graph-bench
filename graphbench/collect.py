@@ -18,8 +18,10 @@ labels for the dashboard/figures:
 
 import argparse
 import json
+import os
 import platform
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -133,6 +135,30 @@ def detect_ram_gib(meminfo_path: str = "/proc/meminfo") -> int | None:
     return None
 
 
+# Vendor toolchains that ship their own clinfo and shadow the distro one when
+# prepended to PATH (the self-hosted workflow does this for nvcc/hipcc).
+_VENDOR_CLINFO_MARKERS = ("/opt/rocm/", "/usr/local/cuda/")
+_DISTRO_CLINFO_PATHS = ("/usr/bin/clinfo", "/usr/local/bin/clinfo")
+
+
+def clinfo_bin() -> str:
+    """Resolve the clinfo binary, preferring the distro one over a vendor one.
+
+    ROCm/CUDA ship a clinfo that emits a non-standard, label-less full dump
+    (no "Platform #N:" lines) instead of the -l list. When such a vendor
+    clinfo shadows the distro one on PATH, prefer the distro clinfo so the
+    -l list format is stable. Falls back to the PATH clinfo when no distro
+    clinfo is present.
+    """
+    path_clinfo = shutil.which("clinfo")
+    if path_clinfo and not any(m in path_clinfo for m in _VENDOR_CLINFO_MARKERS):
+        return path_clinfo
+    for p in _DISTRO_CLINFO_PATHS:
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return path_clinfo or "clinfo"
+
+
 def detect_opencl_clinfo() -> list[ClinfoRow]:
     """Parse `clinfo -l` into [{platform, device, name, type}].
 
@@ -146,7 +172,7 @@ def detect_opencl_clinfo() -> list[ClinfoRow]:
     # tolerate that. With a broken ICD it can also emit the list to stderr, so
     # merge stderr into the captured output (the parser ignores non-matching
     # lines, so driver noise is harmless).
-    out = run_cmd(["clinfo", "-l"], raise_on_error=False, merge_stderr=True)
+    out = run_cmd([clinfo_bin(), "-l"], raise_on_error=False, merge_stderr=True)
     if not out:
         return []
     devices: list[ClinfoRow] = []

@@ -137,7 +137,9 @@ def _clinfo_diagnostic() -> dict:
                 clinfo emitted (often ICD-loader error spam in a broken env).
     """
     try:
-        proc = subprocess.run(["clinfo", "-l"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        proc = subprocess.run(
+            [collect.clinfo_bin(), "-l"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
         raw = proc.stdout.decode("utf-8", "replace")
         lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
         plats = sum(1 for ln in lines if re.match(r"Platform #\d+:", ln))
@@ -146,7 +148,7 @@ def _clinfo_diagnostic() -> dict:
             f"{k}={os.environ.get(k, '<unset>')}"
             for k in ("XDG_DATA_DIRS", "OCL_ICD_VENDORS", "LD_LIBRARY_PATH")
         )
-        clinfo_path = shutil.which("clinfo") or "<not on PATH>"
+        clinfo_path = collect.clinfo_bin()
         summary = (
             f"exit {proc.returncode}; captured {len(lines)} line(s), {plats} platform(s); "
             f"first: {first}; clinfo={clinfo_path}; {env}"

@@ -195,6 +195,30 @@ def test_amd_gpus_parses_rocminfo(monkeypatch):
     assert gpus[0]["vendor"] == "amd"
 
 
+# --- clinfo_bin (prefer distro clinfo over a vendor one) ---------------------
+
+
+def test_clinfo_bin_keeps_distro_clinfo(monkeypatch):
+    # PATH clinfo is the distro one (not under a vendor dir): use it as-is.
+    monkeypatch.setattr(doctor.collect.shutil, "which", lambda n: "/usr/bin/clinfo")
+    assert doctor.collect.clinfo_bin() == "/usr/bin/clinfo"
+
+
+def test_clinfo_bin_prefers_distro_over_vendor(monkeypatch):
+    # PATH clinfo is ROCm's (vendor); a distro clinfo exists: prefer the distro.
+    monkeypatch.setattr(doctor.collect.shutil, "which", lambda n: "/opt/rocm/bin/clinfo")
+    monkeypatch.setattr(doctor.collect.os.path, "isfile", lambda p: p == "/usr/bin/clinfo")
+    monkeypatch.setattr(doctor.collect.os, "access", lambda p, m: True)
+    assert doctor.collect.clinfo_bin() == "/usr/bin/clinfo"
+
+
+def test_clinfo_bin_falls_back_to_vendor_when_no_distro(monkeypatch):
+    # PATH clinfo is a vendor one and no distro clinfo exists: keep the vendor.
+    monkeypatch.setattr(doctor.collect.shutil, "which", lambda n: "/opt/rocm/bin/clinfo")
+    monkeypatch.setattr(doctor.collect.os.path, "isfile", lambda p: False)
+    assert doctor.collect.clinfo_bin() == "/opt/rocm/bin/clinfo"
+
+
 # --- _opencl_info ------------------------------------------------------------
 
 
