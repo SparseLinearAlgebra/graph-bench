@@ -135,6 +135,18 @@ def test_register_new_machine_interactive_decline(reg_env, monkeypatch):
     assert [h["id"] for h in _read(reg_env)["hosts"]] == ["i7-rx6750xt"]
 
 
+def test_register_degenerate_cpu_key_refuses_auto_registration(reg_env, monkeypatch):
+    # A degenerate CPU key ('unknown') must never auto-register: it would
+    # make the entry indistinguishable from other unknown-CPU machines.
+    monkeypatch.setattr(collect, "detect_cpu", lambda: "unknown")
+    with pytest.raises(SystemExit) as exc:
+        register.main(["--yes"])
+    msg = str(exc.value.code)
+    assert "--host" in msg
+    # Registry untouched.
+    assert [h["id"] for h in _read(reg_env)["hosts"]] == ["i7-rx6750xt"]
+
+
 def test_register_ambiguous_fingerprint_hard_stops(reg_env):
     twin = dict(EXISTING_HOST, id="i7-rx6750xt-b")
     reg_env.write_text(json.dumps({"hosts": [EXISTING_HOST, twin]}))

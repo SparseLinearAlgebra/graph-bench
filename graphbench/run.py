@@ -230,6 +230,15 @@ def resolve_or_register(args):
         # A brand-new machine (zero matches): auto-register it under its
         # derived hardware slug, then resolve again.
         cpu, _gpu_names = hostmatch.live_fingerprint()
+        if hostmatch.cpu_key_degenerate(cpu):
+            # A degenerate key must never silently auto-register: it would
+            # make the entry indistinguishable from other unknown-CPU
+            # machines (and later merge into one of them).
+            sys.exit(
+                f"error: could not determine a reliable CPU model for this machine "
+                f"(detected: {cpu!r}); refusing to auto-register with a degenerate "
+                "fingerprint. Pass --host=<id> explicitly."
+            )
         devices = collect.detect_opencl()
         gpu_ids = [d["id"] for d in devices if d.get("type") == "gpu"]
         slug = hostmatch.derive_host_slug(cpu, gpu_ids)

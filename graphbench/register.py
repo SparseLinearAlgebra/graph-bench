@@ -101,6 +101,16 @@ def main(argv=None):
             "pass --host=<id> to disambiguate."
         )
     else:
+        if hostmatch.cpu_key_degenerate(cpu):
+            # A degenerate key must never silently auto-register: it would
+            # make the entry indistinguishable from other unknown-CPU
+            # machines (and later merge into one of them).
+            sys.exit(
+                f"error: could not determine a reliable CPU model for this machine "
+                f"(detected: {cpu!r}); a degenerate fingerprint would make this "
+                "entry indistinguishable from other unknown-CPU machines. "
+                "Pass --host=<id> explicitly to register anyway."
+            )
         slug = hostmatch.derive_host_slug(cpu, gpu_ids)
         if any(h.get("id") == slug for h in hosts):
             # matches is empty by construction in this branch, so the

@@ -343,3 +343,42 @@ def test_detect_cpu_x86_path_unchanged(monkeypatch):
     lscpu_out = "Architecture: x86_64\nModel name: Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz\n"
     monkeypatch.setattr(collect, "run_cmd", lambda cmd: lscpu_out if cmd == ["lscpu"] else None)
     assert collect.detect_cpu() == "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz"
+
+
+# --- Darwin (Apple Silicon) CPU detection --------------------------------------
+
+
+def test_detect_cpu_darwin_brand_string(monkeypatch):
+    # macOS has no lscpu//proc/cpuinfo: sysctl's brand string identifies the
+    # chip (platform.processor() is just 'arm' on Apple Silicon, which would
+    # coarsen every M-series Mac to the same fingerprint).
+    monkeypatch.setattr(collect.platform, "system", lambda: "Darwin")
+
+    def fake_run_cmd(cmd, **kw):
+        if cmd == ["sysctl", "-n", "machdep.cpu.brand_string"]:
+            return "Apple M1 Pro\n"
+        return None
+
+    monkeypatch.setattr(collect, "run_cmd", fake_run_cmd)
+    assert collect.detect_cpu() == "Apple M1 Pro"
+
+
+def test_detect_cpu_darwin_hw_model_fallback(monkeypatch):
+    monkeypatch.setattr(collect.platform, "system", lambda: "Darwin")
+
+    def fake_run_cmd(cmd, **kw):
+        if cmd == ["sysctl", "-n", "hw.model"]:
+            return "MacBookPro18,3\n"
+        return None
+
+    monkeypatch.setattr(collect, "run_cmd", fake_run_cmd)
+    assert collect.detect_cpu() == "MacBookPro18,3"
+
+
+def test_detect_cpu_last_resort_machine_when_processor_empty(monkeypatch):
+    # Empty/'unknown' processor: widen with the machine/ISA string.
+    monkeypatch.setattr(collect, "run_cmd", lambda cmd: None)
+    monkeypatch.setattr(collect, "_cpuinfo_lines", lambda path="/proc/cpuinfo": [])
+    monkeypatch.setattr(collect.platform, "processor", lambda: "")
+    monkeypatch.setattr(collect.platform, "machine", lambda: "riscv64")
+    assert collect.detect_cpu() == "riscv64"

@@ -122,6 +122,13 @@ def test_cpu_mismatch_different_model():
     assert not hostmatch.cpu_matches(I7_4790, "AMD Ryzen 7 PRO 5755G with Radeon Graphics")
 
 
+def test_cpu_key_degenerate():
+    assert hostmatch.cpu_key_degenerate("unknown")
+    assert hostmatch.cpu_key_degenerate("")
+    assert not hostmatch.cpu_key_degenerate(I7_4790)
+    assert not hostmatch.cpu_key_degenerate("AMD Ryzen AI 9 HX 370")
+
+
 def test_gpu_set_matches_exact():
     assert hostmatch.gpu_set_matches([RX6750XT], HOST_I7_RX["devices"])
 

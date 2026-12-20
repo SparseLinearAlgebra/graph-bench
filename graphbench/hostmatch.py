@@ -90,6 +90,14 @@ def cpu_matches(a: str, b: str) -> bool:
     return _cpu_model_key(a) == _cpu_model_key(b)
 
 
+def cpu_key_degenerate(cpu: str) -> bool:
+    """True when the CPU string yields no usable model key (empty or
+    'unknown'): such a fingerprint cannot distinguish one machine from
+    another, so auto-registration must refuse it."""
+    key = _cpu_model_key(cpu)
+    return not key or key == "unknown"
+
+
 def _numeric_tokens(name: str) -> set:
     """Numeric model tokens in a GPU name ('RX 6750 XT' -> {'6750'})."""
     return set(re.findall(r"\d+", name.lower()))
