@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import tarfile
 import urllib.error
 from pathlib import Path
 
@@ -1620,6 +1621,47 @@ def test_install_graphblas_bz2_missing_clear_error(monkeypatch, tmp_path):
     msg = str(exc.value)
     assert "failed to unpack" in msg
     assert "bzip2" in msg
+
+
+def test_install_graphblas_corrupt_archive_clear_error(monkeypatch, tmp_path):
+    # A corrupt/truncated archive (bad download) gets the re-download advice,
+    # NOT the bzip2-install advice (the old single message said bzip2 for
+    # every unpack failure).
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    def corrupt_tar(path, mode):
+        raise tarfile.TarError("unexpected end of data")
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", corrupt_tar)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "corrupt or truncated" in msg
+    assert "bzip2" not in msg
+
+
+def test_install_graphblas_write_failure_clear_error(monkeypatch, tmp_path):
+    # A disk-full (or unwritable dir) while saving the downloaded archive is
+    # a clear error, not a raw OSError traceback.
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    def no_space(path, mode="r", *a, **kw):
+        raise OSError(28, "No space left on device")
+
+    # raising=False: `open` is a builtin, not a module attribute; setting it
+    # shadows the builtin within the module's namespace.
+    monkeypatch.setattr(build_lagraph, "open", no_space, raising=False)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "failed to write" in msg
+    assert "free space" in msg
 
 
 def test_install_graphblas_bad_layout_clear_error(monkeypatch, tmp_path):

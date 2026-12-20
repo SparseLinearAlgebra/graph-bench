@@ -315,19 +315,41 @@ def install_graphblas(grb_url: str, output_directory: str, ignore_cached: bool) 
             "  - use the source build instead: graphbench build lagraph (default --gb_build)\n"
             "  - point --gb_include/--gb_library at a local GraphBLAS install"
         ) from e
-    with open(gb_archive_path, "wb") as dest_file:
-        dest_file.write(content)
+    try:
+        with open(gb_archive_path, "wb") as dest_file:
+            dest_file.write(content)
+    except OSError as e:
+        raise SystemExit(
+            f"error: failed to write the GraphBLAS archive to {gb_archive_path}: {e}\n"
+            "Check that the disk has enough free space and the directory is writable."
+        ) from e
     print(f"Graphblas archive is downloaded: {gb_archive_path}")
     try:
         with tarfile.open(gb_archive_path, "r:bz2") as gb_unarchived:
             gb_unarchived.extractall(output_directory)
-    except (ImportError, OSError, tarfile.TarError) as e:
-        os.remove(gb_archive_path)
+    except ImportError as e:
+        # Missing bz2 support (minimal systems), not a bad archive.
+        try:
+            os.remove(gb_archive_path)
+        except OSError:
+            pass
         raise SystemExit(
             f"error: failed to unpack the GraphBLAS archive {gb_archive_path}: {e}\n"
             "The prebuilt tarball is bzip2-compressed; install bzip2 support for "
             "Python (e.g. 'apt install libbz2-dev' / 'brew install bzip2'), or use "
             "the source build instead: graphbench build lagraph (default --gb_build)."
+        ) from e
+    except (OSError, tarfile.TarError) as e:
+        # A corrupt/truncated archive (bad download), not a missing codec.
+        try:
+            os.remove(gb_archive_path)
+        except OSError:
+            pass
+        raise SystemExit(
+            f"error: failed to unpack the GraphBLAS archive {gb_archive_path}: {e}\n"
+            "The archive appears corrupt or truncated. Re-download it (delete "
+            f"{gb_archive_path} if it remains), or use the source build instead: "
+            "graphbench build lagraph (default --gb_build)."
         ) from e
     print(f"Graphblas is unarchived: {output_directory}")
     os.remove(gb_archive_path)
