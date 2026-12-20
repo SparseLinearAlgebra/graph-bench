@@ -38,7 +38,9 @@ python3 -m graphbench build spla [--j N]
 Builds the pinned spla submodule (`deps/spla`) with cmake (the platform's
 default generator) into `deps/spla/build/`. The four algorithm examples
 (`bfs`, `sssp`, `pr`, `tc`) and the `opencl_enum` device-enumeration tool
-land in `deps/spla/build/`.
+land in `deps/spla/build/`. On Windows (multi-config Visual Studio
+generator) the build passes per-config `CMAKE_RUNTIME_OUTPUT_DIRECTORY` flags
+so the examples and the `spla` DLL land there flat, as on Linux.
 
 ## gunrock — dual backend
 
@@ -104,6 +106,16 @@ the GraphBLAS compile phase on small hosts.
 
 **CMake cache gotcha:** the CMake cache encodes the source directory. If the
 tree moves, `rm -f CMakeCache.txt` in the build dir before reconfiguring.
+
+**Windows:** the build drives GraphBLAS and LAGraph with
+`cmake --build --config Release` (generator-agnostic — Unix Makefiles, MinGW
+Makefiles, or Visual Studio) and passes per-config
+`CMAKE_RUNTIME_OUTPUT_DIRECTORY` flags so the demos land in
+`deps/lagraph/build_git/src/benchmark/` flat, as on Linux (the multi-config VS
+generator would otherwise nest them under `<dir>/<Config>/`). It also stages
+the DLLs the demos link against (`lagraph`, `lagraphx`, `lagraphtest`,
+`graphblas`) next to the demos: Windows has no build-tree RPATH, and the
+LAGraph DLLs are emitted to `build_git/dlls/` by the submodule's CMake.
 
 ## Patches
 
