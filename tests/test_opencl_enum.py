@@ -76,6 +76,24 @@ def test_parse_enum_output_ignores_malformed_lines():
     ]
 
 
+def test_parse_enum_output_handles_full_cap_table():
+    # The enum tool caps at 64 platforms x 64 devices; the parser must
+    # capture a full table without dropping rows.
+    lines = []
+    for p in range(64):
+        lines.append(f"P\t{p}\tPlatform {p}\n")
+        for d in range(64):
+            lines.append(f"D\t{p}\t{d}\tDevice {p}-{d}\tnvidia\n")
+    mapping = opencl_enum._parse_enum_output("".join(lines))
+    assert len(mapping) == 64
+    assert all(len(plat["devices"]) == 64 for plat in mapping)
+    assert mapping[63]["devices"][63] == {
+        "device": 63,
+        "name": "Device 63-63",
+        "vendor": "nvidia",
+    }
+
+
 def test_parse_enum_output_bad_platform_index_raises():
     # A non-integer platform index (truncation, format drift) is a hard
     # error - the mapping would be incomplete and silently mis-resolve.
