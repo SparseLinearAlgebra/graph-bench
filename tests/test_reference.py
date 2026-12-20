@@ -104,3 +104,15 @@ def test_normalize_passthrough_for_pr_and_tc():
     vals = ["0.5", "0.5"]
     assert reference.normalize("pr", "spla", vals) == vals
     assert reference.normalize("tc", "gunrock", vals) == vals
+
+
+def test_compare_sssp_requires_tool():
+    # sssp comparison requires an explicit tool (the raw unreachable
+    # sentinel is tool-specific); a missing/unknown tool is a clean error
+    # naming the valid tools. Validation happens before any file is read.
+    with pytest.raises(ValueError, match="spla, gunrock, lagraph"):
+        reference.compare("sssp", "nope.conv", "nope.dump")
+    # An explicit valid tool passes validation (the missing files then fail
+    # with a plain FileNotFoundError, proving the gate is tool-specific).
+    with pytest.raises(FileNotFoundError):
+        reference.compare("sssp", "nope.conv", "nope.dump", tool="spla")

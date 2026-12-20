@@ -15,11 +15,21 @@ Usage:
   python3 -m graphbench reference sssp <graph.conv> [source]
   python3 -m graphbench reference pr   <graph.conv>
   python3 -m graphbench reference tc   <graph.conv>
-  python3 -m graphbench reference compare <kind> <graph.conv> <dumpfile> [source]
+  python3 -m graphbench reference compare <kind> <graph.conv> <dumpfile> [source] [tool]
+
+``compare`` maps a tool's dumped answer onto the reference convention before
+comparing. ``tool`` (spla | gunrock | lagraph) selects that convention. It is
+REQUIRED for ``sssp`` (the unreachable sentinel is tool-specific: spla dumps
+FLT_MAX, gunrock dumps INT_MIN) and optional for bfs/pr/tc (default: no
+convention shift).
 """
 
 import collections
 import sys
+
+# Tools whose answer dumps `compare` knows how to normalize. "raw" (the
+# default when no tool is given) means "no convention shift".
+VALID_TOOLS = ("spla", "gunrock", "lagraph")
 
 
 def load_conv(path):
@@ -157,6 +167,12 @@ def normalize(kind, tool, vals):
 
 
 def compare(kind, conv_path, dump_path, source=0, tool="raw"):
+    if kind == "sssp" and tool not in VALID_TOOLS:
+        raise ValueError(
+            f"sssp comparison requires the tool argument (one of "
+            f"{', '.join(VALID_TOOLS)}); the raw sssp unreachable sentinel is "
+            f"tool-specific (got {tool!r})"
+        )
     n, adj = load_conv(conv_path)
     dump = read_dump(dump_path)
     if kind in ("bfs", "sssp"):
@@ -214,7 +230,11 @@ def main(argv=None):
         kind, conv, dump = argv[1], argv[2], argv[3]
         src = int(argv[4]) if len(argv) > 4 else 0
         tool = argv[5] if len(argv) > 5 else "raw"
-        return compare(kind, conv, dump, src, tool)
+        try:
+            return compare(kind, conv, dump, src, tool)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     kind = argv[0]
     conv = argv[1]
     n, adj = load_conv(conv)
