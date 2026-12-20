@@ -145,7 +145,7 @@ def main(argv=None):
     doc["hosts"].append(entry)
     doc["hosts"].sort(key=lambda h: h["id"])
     collect.HOSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    collect.HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+    collect.write_atomic(collect.HOSTS_FILE, json.dumps(doc, indent=2) + "\n")
     print(f"Registered host '{host_id}' in {collect.HOSTS_FILE}")
     print(f"Next: python3 -m graphbench label --host={host_id}")
     return 0

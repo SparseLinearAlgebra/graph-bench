@@ -702,7 +702,7 @@ def main(argv: list[str] | None = None) -> None:
         doc["hosts"].append(entry)
         doc["hosts"].sort(key=lambda h: h["id"])
         HOSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+        write_atomic(HOSTS_FILE, json.dumps(doc, indent=2) + "\n")
         print(f"Merged host '{host_id}' into {HOSTS_FILE}")
     else:
         print(json.dumps(entry, indent=2))
