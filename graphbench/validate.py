@@ -106,6 +106,12 @@ def validate_runs(runs, hosts):
     seen_keys: dict[tuple[object, ...], int] = {}
     for i, r in enumerate(runs, start=1):
         where = f"runs.jsonl line {i}"
+        if not isinstance(r, dict):
+            errors.append(
+                f"{where}: not a JSON object (got {type(r).__name__}); "
+                f"each line must be one record object"
+            )
+            continue
         for f in REQUIRED_RECORD_FIELDS:
             if f not in r:
                 errors.append(f"{where}: missing field '{f}'")

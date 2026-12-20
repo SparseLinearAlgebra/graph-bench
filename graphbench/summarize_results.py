@@ -17,7 +17,7 @@ import json
 import statistics
 from collections import defaultdict
 
-from . import config
+from . import config, stats
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -30,7 +30,9 @@ def load():
     for g in json.loads(DATASET_FILE.read_text())["graphs"]:
         nnz[g["source-file"].removesuffix(".mtx")] = int(g["size"].split()[2])
     hosts = json.loads(HOSTS_FILE.read_text())["hosts"]
-    runs = [json.loads(line) for line in RUNS_FILE.read_text().splitlines() if line.strip()]
+    # stats.load_runs tolerates torn final lines and non-object JSON lines
+    # (warns on stderr) instead of crashing on them.
+    runs = stats.load_runs(RUNS_FILE)
     return nnz, hosts, runs
 
 

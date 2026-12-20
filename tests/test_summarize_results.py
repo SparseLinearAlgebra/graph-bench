@@ -81,3 +81,19 @@ def test_summarize_survives_zero_avg_gunrock_denominator(patched_paths, capsys):
     sr.main([])
     out = capsys.readouterr().out
     assert "| h1 | v100 | bfs |" not in out
+
+
+def test_summarize_survives_torn_final_line(patched_paths, capsys):
+    # A torn final line must not crash the summary (stats.load_runs warns
+    # and skips it); the valid record is still summarized.
+    d = patched_paths(
+        HOSTS,
+        [_rec("h1", "host-cpu", "lagraph", "bfs", "g1", avg_ms=10.0)],
+    )
+    (d / "runs.jsonl").write_text(
+        (d / "runs.jsonl").read_text() + '{"ts": "2026-01-01T00:00:00Z", "host": "h1"\n'
+    )
+    sr.main([])
+    captured = capsys.readouterr()
+    assert "| h1 | host-cpu | lagraph |" in captured.out
+    assert "malformed" in captured.err

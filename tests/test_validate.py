@@ -132,6 +132,15 @@ def test_validate_runs_error_missing_error_field(fixture_dir):
         assert any("missing the 'error' field" in e for e in errors), status
 
 
+def test_validate_runs_non_dict_record_reported_not_raised(fixture_dir):
+    # A valid-JSON non-object line must be reported as an error, not
+    # crash validate with an AttributeError traceback.
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    for bad in ([1, 2, 3], 42, "a string", None):
+        errors = validate.validate_runs([bad], hosts)
+        assert any("not a JSON object" in e for e in errors), bad
+
+
 def test_validate_runs_bad_ts(fixture_dir):
     hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
     for bad in (None, "yesterday", "2026-01-01 00:00:00", 1767225600):

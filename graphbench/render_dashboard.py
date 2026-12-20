@@ -39,7 +39,7 @@ Usage:  python3 -m graphbench render dashboard
 import json
 from datetime import datetime, timezone
 
-from . import config
+from . import config, stats
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -61,7 +61,9 @@ def load_graphs():
 
 def load_payload():
     hosts_doc = json.loads(HOSTS_FILE.read_text())["hosts"]
-    runs = [json.loads(line) for line in RUNS_FILE.read_text().splitlines() if line.strip()]
+    # stats.load_runs tolerates torn final lines and non-object JSON lines
+    # (warns on stderr) instead of crashing on them.
+    runs = stats.load_runs(RUNS_FILE)
 
     hosts = {}
     for h in hosts_doc:
@@ -993,10 +995,11 @@ def main(argv=None):
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     OUT_FILE.write_text(html)
     n = len(payload["runs"])
-    print(
-        f"wrote {OUT_FILE.relative_to(config.ROOT)} "
-        f"({OUT_FILE.stat().st_size / 1024:.0f} KiB, {n} records)"
-    )
+    try:
+        shown = OUT_FILE.relative_to(config.ROOT)
+    except ValueError:
+        shown = OUT_FILE  # rendered to a non-default location (e.g. a test)
+    print(f"wrote {shown} ({OUT_FILE.stat().st_size / 1024:.0f} KiB, {n} records)")
 
 
 if __name__ == "__main__":
