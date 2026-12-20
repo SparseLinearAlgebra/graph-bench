@@ -78,3 +78,43 @@ def test_verify_hard_exit_before_any_checks(monkeypatch):
         verify.main(["--host", "testhost"])
     assert "Fix opencl.platform/device" in str(exc.value.code)
     assert called == []  # the device loop never ran
+
+
+def test_verify_repaired_opencl_indices_reach_check_spla(monkeypatch):
+    # The in-place repair by verify_opencl_mapping must flow into check_spla:
+    # a regression that snapshots device["opencl"] before the check (or copies
+    # the devices list) would pass the call-arg/ordering tests above but feed
+    # check_spla the STALE indices. Pin that the REPAIRED values arrive.
+    host = {
+        "id": "testhost",
+        "cpu": I7_4790,
+        "devices": [
+            {
+                "id": "rx6750xt",
+                "vendor": "amd",
+                "type": "gpu",
+                "name": "RX 6750 XT",
+                "opencl": {"platform": 5, "device": 9},  # stale
+            },
+        ],
+        "tools": {},
+    }
+
+    def fake_mapping(devices, tool_filter=None, available_tools=None):
+        # Simulate the in-place repair: mutate the device dict the caller holds.
+        devices[0]["opencl"] = {"platform": 1, "device": 0}
+
+    seen = []
+
+    def fake_check_spla(graph, algo, platform, device_idx, niters, source, timeout):
+        seen.append((platform, device_idx))
+        return ("PASS", "")
+
+    monkeypatch.setattr(verify, "load_hosts", lambda: [host])
+    monkeypatch.setattr(benchmark, "verify_opencl_mapping", fake_mapping)
+    monkeypatch.setattr(verify, "check_spla", fake_check_spla)
+    with pytest.raises(SystemExit) as exc:
+        verify.main(["--host", "testhost", "--tool", "spla", "--algo", "bfs", "--graph", "synth1k"])
+    assert exc.value.code == 0  # success (no FAILs)
+    # check_spla received the REPAIRED indices (1, 0), not the stale (5, 9).
+    assert seen == [(1, 0)]
