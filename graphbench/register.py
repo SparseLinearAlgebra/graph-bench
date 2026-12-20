@@ -81,6 +81,15 @@ def main(argv=None):
         )
     else:
         slug = hostmatch.derive_host_slug(cpu, gpu_ids)
+        if any(h.get("id") == slug for h in hosts):
+            # matches is empty by construction in this branch, so the
+            # colliding entry CANNOT be a matching one: merging into it
+            # would clobber another machine's record.
+            sys.exit(
+                f"error: the derived host id '{slug}' is already taken by a registry "
+                f"entry whose fingerprint does not match this machine; refusing to "
+                "merge into it. Re-run with --host=<different-id>."
+            )
         if args.yes:
             host_id = slug
             print(f"No registry match; registering new host '{slug}'.")

@@ -144,6 +144,36 @@ def test_register_ambiguous_fingerprint_hard_stops(reg_env):
     assert "i7-rx6750xt" in msg and "i7-rx6750xt-b" in msg
 
 
+def test_register_derived_slug_collision_refused(reg_env, monkeypatch):
+    # The derived slug equals an existing entry whose fingerprint does NOT
+    # match this machine: merging into it would clobber that machine's
+    # record, so hard-stop (the --host branch has this guard; the derived
+    # slug branch must too).
+    other = dict(
+        EXISTING_HOST,
+        id="i7-4790-gt1030-rx6750xt",
+        cpu="Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz",
+    )
+    reg_env.write_text(json.dumps({"hosts": [EXISTING_HOST, other]}))
+    _set_gpus(
+        monkeypatch,
+        [
+            {"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": GT1030},
+            {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": RX6750XT},
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        register.main(["--yes"])
+    msg = str(exc.value.code)
+    assert "i7-4790-gt1030-rx6750xt" in msg
+    assert "--host" in msg
+    # No merge: the other machine's entry is untouched.
+    doc = _read(reg_env)
+    assert len(doc["hosts"]) == 2
+    other_now = next(h for h in doc["hosts"] if h["id"] == "i7-4790-gt1030-rx6750xt")
+    assert other_now["cpu"] == "Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz"
+
+
 def test_register_explicit_host_creates_new(reg_env):
     rc = register.main(["--host=my-new-box"])
     assert rc == 0
