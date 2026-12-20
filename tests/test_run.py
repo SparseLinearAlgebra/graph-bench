@@ -2,6 +2,7 @@
 resume, infeasible-graph skipping). Stages are mocked; no hardware/network."""
 
 import json
+import shutil
 from types import SimpleNamespace
 
 import pytest
@@ -162,6 +163,24 @@ def test_build_stage_skips_missing_toolchain(tmp_path, monkeypatch, capsys):
     assert available == {"spla", "lagraph"}
     assert built == []  # gunrock never attempted
     assert "hipcc missing" in capsys.readouterr().out
+
+
+def test_build_stage_skips_spla_without_patch(tmp_path, monkeypatch, capsys):
+    # build_spla.build preflights {"cmake", "patch"} and sys.exits when patch
+    # is missing: _build_stage must catch that at the pre-check level (skip
+    # with a warning), honoring the best-effort contract, not die.
+    deps = tmp_path / "deps"
+    (deps / "spla").mkdir(parents=True)
+    (deps / "spla" / "CMakeLists.txt").touch()
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(shutil, "which", lambda t: "/usr/bin/cmake" if t == "cmake" else None)
+    monkeypatch.setattr(run, "spla_built", lambda root=None: False)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    assert available == {"lagraph"}  # spla skipped, not fatal
+    out = capsys.readouterr().out
+    assert "spla:" in out
+    assert "patch" in out
 
 
 def test_run_main_exits_when_no_tools_available(run_env, monkeypatch):

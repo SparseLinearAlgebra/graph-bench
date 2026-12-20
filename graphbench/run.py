@@ -97,11 +97,14 @@ def _build_stage(args):
 
     available = set()
 
-    # --- spla (OpenCL; needs cmake) ---
+    # --- spla (OpenCL; needs cmake + patch for the opencl_enum patch) ---
     if spla_built():
         available.add("spla")
     else:
-        missing = preflight.missing({"cmake": "spla build"})
+        # Must mirror build_spla.build's preflight ({"cmake", "patch"}): a
+        # tool missing here would sys.exit inside build_spla.build, violating
+        # the best-effort contract (skip with a warning, never fatal).
+        missing = preflight.missing({"cmake": "spla build", "patch": "spla opencl_enum patch"})
         if missing:
             print(f"spla: {', '.join(missing)} missing; skipping")
         elif not (config.DEPS / "spla" / "CMakeLists.txt").exists():
