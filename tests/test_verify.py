@@ -118,3 +118,21 @@ def test_verify_repaired_opencl_indices_reach_check_spla(monkeypatch):
     assert exc.value.code == 0  # success (no FAILs)
     # check_spla received the REPAIRED indices (1, 0), not the stale (5, 9).
     assert seen == [(1, 0)]
+
+
+def test_verify_tool_filter_strips_whitespace(monkeypatch):
+    # --tool "spla, gunrock" (space after the comma) must yield {"spla",
+    # "gunrock"}, not {"spla", " gunrock"}: the latter would silently skip
+    # gunrock cells (and mis-feed verify_opencl_mapping). Aligns with the
+    # strip pattern in bench.main / run.py.
+    calls = []
+
+    def fake_mapping(devices, tool_filter=None, available_tools=None):
+        calls.append(tool_filter)
+        raise SystemExit("mapping-check-done")
+
+    monkeypatch.setattr(verify, "load_hosts", lambda: HOSTS)
+    monkeypatch.setattr(benchmark, "verify_opencl_mapping", fake_mapping)
+    with pytest.raises(SystemExit):
+        verify.main(["--host", "testhost", "--tool", "spla, gunrock"])
+    assert calls == [{"spla", "gunrock"}]

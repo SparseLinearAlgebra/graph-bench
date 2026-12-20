@@ -263,7 +263,7 @@ def main(argv=None):
         else [d for d in host["devices"] if d["id"] in [x.strip() for x in args.device.split(",")]]
     )
     algos = dataset.ALGORITHMS if args.algo == "all" else [a.strip() for a in args.algo.split(",")]
-    tool_filter = None if args.tool == "all" else set(args.tool.split(","))
+    tool_filter = None if args.tool == "all" else set(t.strip() for t in args.tool.split(","))
 
     if args.graph:
         by_id = {g.identifier: g for g in dataset.GRAPHS_DATA.values()}
