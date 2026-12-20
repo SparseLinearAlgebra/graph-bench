@@ -140,6 +140,16 @@ def test_gpu_pairs_multi_host_device_not_dropped(capsys):
     assert "warning" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("formats_arg", ["", ","])
+def test_main_empty_formats_errors(tmp_path, monkeypatch, formats_arg):
+    # '--formats ""' (or ',') used to exit 0 and write nothing; it must be
+    # a usage error.
+    _write_data(tmp_path, monkeypatch, [])
+    with pytest.raises(SystemExit) as exc:
+        rf.main(["--outdir", str(tmp_path / "figs"), "--formats", formats_arg])
+    assert exc.value.code == 2
+
+
 def test_main_empty_common_set_exits_without_writing(tmp_path, monkeypatch, capsys):
     # A host without ok records on the required platforms must not produce
     # three empty figures: error + non-zero exit, nothing written.

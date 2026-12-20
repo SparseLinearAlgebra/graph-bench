@@ -226,14 +226,16 @@ def plot_bars(ax, xs, vals, width, label=None, color=None):
     ax.bar(xs, arr, width=width, label=label, color=color)
 
 
-def fig_nvidia_comparison(rec, graphs, gs, out, formats, host="ryzen-v100"):
+def fig_nvidia_comparison(rec, graphs, hosts, gs, out, formats, host="ryzen-v100"):
     """spla & gunrock on the V100 vs spla-PoCL on the CPU; the dashed
     1.0 line is the LAGraph-on-CPU baseline (no LAGraph bar)."""
     base_dev, cpu_dev, gpu_dev = "host-cpu", "pocl-cpu", "v100"
+    gpu_info = hosts.get((host, gpu_dev))
+    gpu_label = gpu_info["label"] if gpu_info else gpu_dev
     series = (
         ("spla (PoCL/CPU)", cpu_dev, "spla", "#93c5fd"),
-        (f"spla ({gpu_dev})", gpu_dev, "spla", "#2563eb"),
-        (f"gunrock ({gpu_dev})", gpu_dev, "gunrock", "#f59e0b"),
+        (f"spla ({gpu_label})", gpu_dev, "spla", "#2563eb"),
+        (f"gunrock ({gpu_label})", gpu_dev, "gunrock", "#f59e0b"),
     )
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
     for ax, algo in zip(axes.flat, ALGOS, strict=True):
@@ -264,7 +266,10 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
     for ax, algo in zip(axes.flat, ALGOS, strict=True):
         x = range(len(gs))
         w = 0.16
-        for di, (h, d) in enumerate(pairs):
+        # Offset by the count of PLOTTED series so a cores-less device
+        # skipped by `continue` can't leave the remaining bars asymmetric.
+        plotted = 0
+        for h, d in pairs:
             info = hosts.get((h, d))
             cores = info["cores"] if info else None
             if not cores:
@@ -277,10 +282,11 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
                     vals.append(None)
                 else:
                     vals.append(nnz / (r["avg_ms"] / 1000.0) / cores)
-            xs = [i + (di - 2) * w for i in x]
+            xs = [i + (plotted - 2) * w for i in x]
             plot_bars(
                 ax, xs, vals, w, label=f"{info['label']} ({cores} cores)", color=GPU_COLORS[d]
             )
+            plotted += 1
         ax.set_yscale("log")
         ax.set_title(algo.upper(), fontweight="bold")
         ax.set_xticks(list(x))
@@ -299,14 +305,17 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
     for ax, algo in zip(axes.flat, ALGOS, strict=True):
         x = range(len(gs))
         w = 0.25
-        for si, (h, d) in enumerate(pairs):
+        # Offset by the count of PLOTTED series (same rationale as
+        # fig_gpu_scalability).
+        plotted = 0
+        for h, d in pairs:
             info = hosts.get((h, d))
             cores = info["cores"] if info else None
             if not cores:
                 continue
             base_key = (h, "host-cpu", "lagraph", algo)
             vals = speedup_series(rec, h, d, "spla", algo, gs, base_key)
-            xs = [i + (si - 1) * w for i in x]
+            xs = [i + (plotted - 1) * w for i in x]
             plot_bars(
                 ax,
                 xs,
@@ -315,6 +324,7 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
                 label=f"{clean_cpu(host_cpu[h])}, {info['label']}",
                 color=GPU_COLORS[d],
             )
+            plotted += 1
         ax.axhline(1.0, color="#475569", lw=1, ls="--")  # CPU baseline
         ax.set_yscale("log")
         ax.set_ylim(bottom=0.02)
@@ -344,6 +354,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     formats = [f.strip() for f in args.formats.split(",") if f.strip()]
+    if not formats:
+        ap.error("--formats must name at least one format (png, pdf)")
     for f in formats:
         if f not in ("png", "pdf"):
             ap.error(f"unsupported format {f!r} (use png, pdf)")
@@ -373,7 +385,9 @@ def main(argv=None):
         )
         sys.exit(1)
     print(f"common graphs ({len(gs)}): {', '.join(gs)}")
-    fig_nvidia_comparison(rec, graphs, gs, outdir / "nvidia_comparison.png", formats, args.host)
+    fig_nvidia_comparison(
+        rec, graphs, hosts, gs, outdir / "nvidia_comparison.png", formats, args.host
+    )
     fig_gpu_scalability(rec, graphs, hosts, pairs, gs, outdir / "gpu_scalability.png", formats)
     fig_igpu_comparison(
         rec, graphs, hosts, host_cpu, ipairs, gs, outdir / "igpu_comparison.png", formats
