@@ -125,32 +125,34 @@ def _find_icd_files() -> list[str]:
     return files
 
 
-def _clinfo_diagnostic() -> str:
-    """Reason string when clinfo is present but lists no platforms.
+def _clinfo_diagnostic() -> dict:
+    """Diagnose why clinfo is present but lists no platforms.
 
-    Runs clinfo once more (merging stderr) and reports enough to tell a broken
-    ICD apart from an environment that cannot enumerate devices: the exit code,
-    how many lines / platform lines were actually captured, the first line, and
-    the env vars that steer the ICD loader (so a CI job's stripped environment
-    shows up next to the failure).
+    Runs clinfo once more (merging stderr) and returns {summary, raw}:
+      summary - a one-line reason: exit code, how many lines / platform lines
+                were actually captured, the first line, and the env vars that
+                steer the ICD loader (so a CI job's stripped environment shows
+                up next to the failure).
+      raw     - the full captured output, so the report can show exactly what
+                clinfo emitted (often ICD-loader error spam in a broken env).
     """
     try:
         proc = subprocess.run(["clinfo", "-l"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        lines = [
-            ln.strip() for ln in proc.stdout.decode("utf-8", "replace").splitlines() if ln.strip()
-        ]
+        raw = proc.stdout.decode("utf-8", "replace")
+        lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
         plats = sum(1 for ln in lines if re.match(r"Platform #\d+:", ln))
         first = lines[0][:60] if lines else "(no output)"
         env = ", ".join(
             f"{k}={os.environ.get(k, '<unset>')}"
             for k in ("XDG_DATA_DIRS", "OCL_ICD_VENDORS", "LD_LIBRARY_PATH")
         )
-        return (
+        summary = (
             f"exit {proc.returncode}; captured {len(lines)} line(s), {plats} platform(s); "
             f"first: {first}; {env}"
         )
+        return {"summary": summary, "raw": raw}
     except Exception as e:  # noqa: BLE001 - diagnostic must never crash doctor
-        return f"failed to run: {e}"
+        return {"summary": f"failed to run: {e}", "raw": ""}
 
 
 def _opencl_info() -> dict:
@@ -172,11 +174,13 @@ def _opencl_info() -> dict:
             }
         icd = _find_icd_files()
         icd_note = f"; ICD files: {', '.join(icd)}" if icd else "; no ICD vendor files found"
+        diag = _clinfo_diagnostic()
         return {
             "source": "clinfo",
             "available": False,
             "devices": [],
-            "note": f"clinfo listed no platforms ({_clinfo_diagnostic()}{icd_note})",
+            "note": f"clinfo listed no platforms ({diag['summary']}{icd_note})",
+            "detail": diag["raw"],
         }
     icd = _find_icd_files()
     if icd:
@@ -427,7 +431,14 @@ def _prereqs(ctx: dict) -> list[dict]:
         }
     )
     oc = ctx["opencl"]
-    out.append({"name": "OpenCL ICD", "ok": bool(oc["available"]), "note": oc["note"]})
+    out.append(
+        {
+            "name": "OpenCL ICD",
+            "ok": bool(oc["available"]),
+            "note": oc["note"],
+            "detail": oc.get("detail", ""),
+        }
+    )
     return out
 
 
@@ -516,6 +527,22 @@ def _mark(ok: bool | None) -> str:
     return "✓" if ok is True else ("✗" if ok is False else "?")
 
 
+def _format_detail(raw: str, max_lines: int = 1000) -> list[str]:
+    """Render a captured command's raw output as an indented diagnostic block.
+
+    Capped at max_lines so a pathological (e.g. looping) tool cannot flood the
+    report; a truncation note is added when the cap is hit.
+    """
+    lines = raw.splitlines()
+    total = len(lines)
+    shown = lines[:max_lines]
+    out = [f"    clinfo -l output ({total} line(s), stderr merged):"]
+    out.extend(f"      {ln}" if ln else "      " for ln in shown)
+    if total > max_lines:
+        out.append(f"      … ({total - max_lines} more line(s) truncated)")
+    return out
+
+
 def render(report: dict) -> str:
     """Format the report dict as human-readable text."""
     L: list[str] = []
@@ -547,6 +574,8 @@ def render(report: dict) -> str:
     L.append("Prerequisites")
     for p in report["prereqs"]:
         L.append(f"  {p['name']:<12} {'✓' if p['ok'] else '✗'}  {p['note']}")
+        if p.get("detail"):
+            L.extend(_format_detail(p["detail"]))
     L.append("")
     L.append("Plan")
     plan = report["plan"]

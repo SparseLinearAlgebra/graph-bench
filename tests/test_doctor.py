@@ -481,3 +481,43 @@ def test_main_json_emits_valid_report(monkeypatch, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["plan"]["will_bench"]
     assert "devices" in report and "prereqs" in report
+
+
+# --- _format_detail / clinfo raw-output rendering ----------------------------
+
+
+def test_format_detail_indents_and_counts():
+    raw = "line one\n\nline three\n"
+    block = doctor._format_detail(raw)
+    assert block[0].endswith("3 line(s), stderr merged):")
+    assert "      line one" in block
+    assert "      line three" in block
+
+
+def test_format_detail_truncates_when_capped():
+    raw = "\n".join(f"line {i}" for i in range(10))
+    block = doctor._format_detail(raw, max_lines=4)
+    assert any("more line(s) truncated" in ln for ln in block)
+    # Only the first 4 content lines are shown.
+    assert "      line 3" in block and "      line 4" not in block
+
+
+def test_render_shows_clinfo_detail_when_no_platforms():
+    # A report whose OpenCL ICD prereq carries a detail block must render it.
+    report = {
+        "host": {"os": "Linux", "cpu": "cpu", "ram_gib": 8, "registry": {"note": "n/a"}},
+        "devices": [],
+        "prereqs": [
+            {
+                "name": "OpenCL ICD",
+                "ok": False,
+                "note": "clinfo listed no platforms (exit 0; captured 401 line(s), 0 platform(s))",
+                "detail": "pci id for fd 9: 10de:1d01, driver (null)\nError: clGetDeviceIDs failed\n",
+            }
+        ],
+        "plan": {"will_bench": [], "unavailable": [], "uncertain": []},
+    }
+    out = doctor.render(report)
+    assert "clinfo -l output (2 line(s), stderr merged):" in out
+    assert "pci id for fd 9: 10de:1d01, driver (null)" in out
+    assert "Error: clGetDeviceIDs failed" in out
