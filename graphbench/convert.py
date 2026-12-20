@@ -16,7 +16,7 @@ from . import config, dataset
 
 SPLA = config.DEPS / "spla"
 SPLA_BUILD = SPLA / "build"
-SPLA_DATA_TOOL = SPLA_BUILD / "convert"
+SPLA_DATA_TOOL = SPLA_BUILD / ("convert" + config.EXECUTABLE_EXT)
 
 
 def require_tool():

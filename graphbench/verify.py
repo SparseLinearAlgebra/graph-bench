@@ -58,7 +58,7 @@ def applicable_tools(device):
 def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
     if not graph.path_original().exists():
         return "SKIP", "no .mtx"
-    exe = SPLA_BUILD / algo
+    exe = SPLA_BUILD / (algo + config.EXECUTABLE_EXT)
     if not exe.exists():
         return "SKIP", "no binary"
     cmd = [
@@ -92,7 +92,7 @@ def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
 def check_gunrock(graph, algo, backend, niters, source, timeout):
     from . import driver_gunrock
 
-    exe = GR_ROOT / f"build-{backend}" / "bin" / algo
+    exe = GR_ROOT / f"build-{backend}" / "bin" / (algo + config.EXECUTABLE_EXT)
     if not exe.exists():
         return "SKIP", "no binary"
     if not graph.path().exists():
@@ -130,7 +130,7 @@ def check_gunrock(graph, algo, backend, niters, source, timeout):
 def check_lagraph(graph, algo, niters, source, timeout):
     import tempfile
 
-    exe = LAGRAPH_BUILD / LAGRAPH_DEMOS[algo]
+    exe = LAGRAPH_BUILD / (LAGRAPH_DEMOS[algo] + config.EXECUTABLE_EXT)
     if not exe.exists():
         return "SKIP", "no binary (build lagraph first)"
     if not graph.path().exists():
