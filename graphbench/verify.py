@@ -269,11 +269,18 @@ def main(argv=None):
         else [d for d in host["devices"] if d["id"] in [x.strip() for x in args.device.split(",")]]
     )
     algos = dataset.ALGORITHMS if args.algo == "all" else [a.strip() for a in args.algo.split(",")]
+    unknown = set(algos) - set(dataset.ALGORITHMS)
+    if unknown:
+        sys.exit(f"Unknown algorithm(s) {sorted(unknown)}. Available: {list(dataset.ALGORITHMS)}")
     tool_filter = None if args.tool == "all" else set(t.strip() for t in args.tool.split(","))
 
     if args.graph:
         by_id = {g.identifier: g for g in dataset.GRAPHS_DATA.values()}
-        graphs = [by_id[g] for g in args.graph.split(",")]
+        graph_ids = [g.strip() for g in args.graph.split(",")]
+        unknown = set(graph_ids) - set(by_id)
+        if unknown:
+            sys.exit(f"Unknown graph(s) {sorted(unknown)}. Available: {sorted(by_id)}")
+        graphs = [by_id[g] for g in graph_ids]
         graphs_by_algo = {a: graphs for a in algos}
     else:
         graphs_by_algo = dataset.GRAPHS

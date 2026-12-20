@@ -150,6 +150,31 @@ def test_verify_tool_filter_strips_whitespace(monkeypatch):
     assert calls == [{"spla", "gunrock"}]
 
 
+# --- argument validation (bad ids must not raw-raise) -------------------------
+
+
+def test_verify_unknown_graph_exits_listing_available(monkeypatch):
+    # --graph with a typo'd id must exit with the available list, not a raw
+    # KeyError.
+    monkeypatch.setattr(verify, "load_hosts", lambda: HOSTS)
+    with pytest.raises(SystemExit) as exc:
+        verify.main(["--host", "testhost", "--graph", "no-such-graph"])
+    msg = str(exc.value.code)
+    assert "no-such-graph" in msg
+    assert "synth1k" in msg  # available graphs are listed
+
+
+def test_verify_unknown_algo_exits_listing_available(monkeypatch):
+    # --algo with a bogus id (no --graph) must exit with the available list,
+    # not a raw KeyError from dataset.GRAPHS[algo].
+    monkeypatch.setattr(verify, "load_hosts", lambda: HOSTS)
+    with pytest.raises(SystemExit) as exc:
+        verify.main(["--host", "testhost", "--algo", "bogus"])
+    msg = str(exc.value.code)
+    assert "bogus" in msg
+    assert "bfs" in msg  # available algos are listed
+
+
 # --- executable lookup (platform extension) ----------------------------------
 
 
