@@ -77,8 +77,17 @@ def pagerank(n, adj, damping=0.85, tol=1e-10, max_iter=1000):
 
 
 def triangle_count(n, adj):
-    """Return (total, per_vertex). O(sum over edges of min(deg)) via orientation."""
-    # orient edges from lower degree (tie-break by id) to higher
+    """Return (total, per_vertex).
+
+    ``per_vertex[v]`` is the number of triangles CONTAINING ``v`` (each
+    triangle is credited to all 3 of its vertices) -- the standard
+    per-vertex convention that gunrock's per-vertex tc dump uses. ``total``
+    is the number of triangles.
+
+    O(sum over edges of min(deg)) via a (degree, id) orientation: edges point
+    from lower to higher, so every triangle is discovered exactly once, at its
+    orientation-source (lowest) vertex.
+    """
     deg = [len(adj[i]) for i in range(n)]
     oriented: list[set[int]] = [set() for _ in range(n)]
     for u in range(n):
@@ -86,24 +95,16 @@ def triangle_count(n, adj):
             if (deg[u] < deg[v]) or (deg[u] == deg[v] and u < v):
                 oriented[u].add(v)
     per = [0] * n
-    total_pairs = 0
+    total = 0
     for u in range(n):
-        common: set[int] = set()
-        for v in oriented[u]:
-            common &= adj[v]
-        # triangles containing u as the lowest-oriented vertex
-        tri_u = 0
-        for v in oriented[u]:
-            tri_u += len(common & oriented[v]) if False else 0
-        # simpler: count triangles where u is the source of orientation to both
         for v in oriented[u]:
             for w in oriented[v]:
                 if w in adj[u]:
-                    tri_u += 1
-        per[u] = tri_u
-        total_pairs += tri_u
-    # each triangle counted once (at its orientation-source vertex)
-    total = total_pairs
+                    # triangle {u, v, w}, found once (u is the source)
+                    total += 1
+                    per[u] += 1
+                    per[v] += 1
+                    per[w] += 1
     return total, per
 
 

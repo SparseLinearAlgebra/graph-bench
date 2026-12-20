@@ -47,10 +47,9 @@ def test_triangle_count_single_triangle():
     adj = _adj(3, [(0, 1), (1, 2), (2, 0)])
     total, per = reference.triangle_count(3, adj)
     assert total == 1
-    # per[u] counts triangles where u is the orientation source (the
-    # lowest (degree, id) vertex of the triangle), not all triangles
-    # containing u.
-    assert per == [1, 0, 0]
+    # per[v] counts triangles CONTAINING v (each triangle credited to all 3
+    # of its vertices) -- the standard per-vertex convention gunrock dumps.
+    assert per == [1, 1, 1]
 
 
 def test_triangle_count_diamond():
@@ -58,14 +57,16 @@ def test_triangle_count_diamond():
     adj = _adj(4, [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3)])
     total, per = reference.triangle_count(4, adj)
     assert total == 2
-    assert per == [0, 0, 1, 1]
+    # 0 and 1 sit in both triangles; 2 and 3 in one each.
+    assert per == [2, 2, 1, 1]
 
 
 def test_triangle_count_complete_graph_k4():
     adj = _adj(4, [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)])
     total, per = reference.triangle_count(4, adj)
     assert total == 4
-    assert per == [3, 1, 0, 0]
+    # Every vertex sits in 3 of the 4 triangles (matches gunrock's dump).
+    assert per == [3, 3, 3, 3]
 
 
 def test_triangle_count_none():
