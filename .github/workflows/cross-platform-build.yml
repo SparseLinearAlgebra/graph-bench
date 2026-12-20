@@ -1,6 +1,7 @@
 # Cross-platform build CI: compile every buildable tool on hosted runners.
 #
-#   push to main/dev / manual dispatch -> build matrix (os / tool)
+#   push to main/dev / pull request / manual dispatch -> build matrix
+#   (os / tool)
 #
 # Covers Windows (spla, gunrock-nvidia, lagraph) and macOS (spla, lagraph).
 # The self-hosted smoke runner already covers Linux comprehensively (all tools,
@@ -28,6 +29,7 @@
 name: cross-platform-build
 
 on:
+  pull_request:
   push:
     branches:
       - main
