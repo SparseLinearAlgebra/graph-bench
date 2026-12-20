@@ -155,6 +155,12 @@ def build_graphblas(
     gb_include = os.path.join(output_directory, "Include")
     gb_build = os.path.join(output_directory, "build")
 
+    # A relocated checkout leaves the cache's CMAKE_HOME_DIRECTORY pointing at
+    # the old path (cryptic CMake error); a toolchain upgrade can remove the
+    # cached compiler. Wipe before the already-built check so a moved source
+    # also invalidates the existing library.
+    preflight.purge_stale_cmake_cache(gb_build, output_directory, compiler_key="CMAKE_CXX_COMPILER")
+
     def _find_gb_library() -> str | None:
         for candidate in _gb_library_candidates(gb_build):
             if os.path.exists(candidate):
@@ -364,6 +370,13 @@ def build_lagraph(
     )
 
     lagraph_build_dir = os.path.join(lagraph_root, "build_" + gb_method)
+
+    # Same stale-cache protection as build_graphblas: a relocated checkout or
+    # a toolchain upgrade invalidates the cache. Before the already-built
+    # check, so a moved source also invalidates the existing demo binaries.
+    preflight.purge_stale_cmake_cache(
+        lagraph_build_dir, lagraph_root, compiler_key="CMAKE_CXX_COMPILER"
+    )
 
     targets_dir = os.path.join(lagraph_build_dir, "src", "benchmark")
     targets_paths = list(map(lambda t: os.path.join(targets_dir, t), LAGRAPH_TARGETS))

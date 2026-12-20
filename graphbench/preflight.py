@@ -6,8 +6,10 @@ actionable error instead of a cryptic subprocess failure mid-build.
 """
 
 import os
+import re
 import shutil
 import sys
+from pathlib import Path
 
 
 def missing(tools: dict) -> dict:
@@ -52,3 +54,49 @@ def check_jobs(jobs: int) -> None:
             f"OOM-kill the build with a confusing 'Killed' error; consider a "
             f"lower value (e.g. --j {limit})."
         )
+
+
+def purge_stale_cmake_cache(
+    bdir: str | Path, source_dir: str | Path, compiler_key: str | None = None
+) -> None:
+    """Wipe a CMake build dir whose cache no longer matches reality.
+
+    Two stale-cache failure modes, both of which otherwise surface as a
+    cryptic CMake error mid-configure:
+    - the source dir moved (the cache's CMAKE_HOME_DIRECTORY points at the
+      old path) -- e.g. the repo was copied or the checkout relocated;
+    - the cached compiler no longer exists (a toolchain upgrade removed it).
+
+    No-op when the build dir or its CMakeCache.txt is absent, or when the
+    cache still matches. Paths are compared normalized (absolute,
+    case-folded on case-insensitive filesystems), so a relative source_dir
+    matches the absolute path CMake recorded.
+    """
+    cache = Path(bdir) / "CMakeCache.txt"
+    if not cache.is_file():
+        return
+    try:
+        text = cache.read_text(errors="replace")
+    except OSError:
+        return
+    reasons = []
+    m = re.search(r"^CMAKE_HOME_DIRECTORY:PATH=(.+)$", text, re.MULTILINE)
+    if m:
+        cached = m.group(1).strip()
+        if _norm(cached) != _norm(source_dir):
+            reasons.append(f"cached source dir '{cached}' != actual '{source_dir}'")
+    if compiler_key:
+        m = re.search(rf"^{re.escape(compiler_key)}:FILEPATH=(.+)$", text, re.MULTILINE)
+        if m:
+            compiler = m.group(1).strip()
+            if compiler and not os.path.exists(compiler):
+                reasons.append(f"cached {compiler_key} '{compiler}' no longer exists")
+    if reasons:
+        print(f"stale build dir {bdir}: {'; '.join(reasons)}; wiping and reconfiguring")
+        shutil.rmtree(bdir, ignore_errors=True)
+
+
+def _norm(p: str | Path) -> str:
+    """Normalize a path for comparison: absolute, then case-folded on
+    case-insensitive filesystems (Windows/macOS)."""
+    return os.path.normcase(os.path.normpath(os.path.abspath(str(p))))
