@@ -1258,14 +1258,40 @@ def test_build_graphblas_fresh_clone_reprobes_and_writes_marker(monkeypatch, tmp
             if probes == 1:
                 raise subprocess.CalledProcessError(128, cmd)  # not a git repo yet
             return b"d" * 40 + b"\n"
-        assert cmd == ["git", "status"]
-        return b"On branch v10.5.3\n"
+        assert cmd == ["git", "rev-parse", "--abbrev-ref", "HEAD"]
+        return b"v10.5.3\n"
 
     monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
     monkeypatch.setattr(build_lagraph.subprocess, "check_output", fake_check_output)
     build_lagraph.build_graphblas(str(out), {}, 4, False)
     assert probes == 2  # initial probe failed, post-clone re-probe succeeded
     assert (out / "build" / "graphblas-source-head").read_text().strip() == "d" * 40
+
+
+def test_build_graphblas_detached_head_checks_out_branch(monkeypatch, tmp_path):
+    # A fresh clone lands on a detached HEAD: rev-parse --abbrev-ref reports
+    # "HEAD" (the old `git status` first-line parse would have grabbed the
+    # wrong token). It must be treated as "not on the branch" and trigger the
+    # checkout of the pinned branch.
+    out = tmp_path / "graphblas"
+
+    def fake_check_call(cmd, **kw):
+        if cmd[0] == "git" and cmd[1] == "clone":
+            (out / "Include").mkdir(parents=True)  # the clone "lands"
+        if cmd[0] == "git" and cmd[1] == "checkout":
+            assert cmd == ["git", "checkout", build_lagraph.SUITESPRSE_BRANCH]
+        if cmd[0] == "cmake" and cmd[1] == "--build":
+            (out / "build" / "libgraphblas.so").write_text("x")
+
+    def fake_check_output(cmd, **kw):
+        if cmd[-2:] == ["rev-parse", "HEAD"]:
+            raise subprocess.CalledProcessError(128, cmd)  # not a git repo yet
+        assert cmd == ["git", "rev-parse", "--abbrev-ref", "HEAD"]
+        return b"HEAD\n"  # detached
+
+    monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
+    monkeypatch.setattr(build_lagraph.subprocess, "check_output", fake_check_output)
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
 
 
 # --- spla --undirected wiring (all backends) ---------------------------------

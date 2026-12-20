@@ -193,8 +193,18 @@ def build_graphblas(
         print(f"Cloning GraphBLAS from {SUITESPARSE_GITHUB} to the {output_directory}")
         subprocess.check_call(["git", "clone", "--recursive", SUITESPARSE_GITHUB, output_directory])
 
-        gb_status = subprocess.check_output(["git", "status"], cwd=output_directory)
-        gb_current_branch = gb_status.decode("ascii").split("\n")[0].split(" ")[2]
+        # Machine-readable branch name. Parsing `git status`'s human-readable
+        # first line ("On branch X") breaks on localized git output, a
+        # detached HEAD ("HEAD detached at ..." -> wrong token), or any format
+        # drift. A detached HEAD reports "HEAD", which is != the branch and so
+        # triggers the checkout below.
+        gb_current_branch = (
+            subprocess.check_output(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=output_directory
+            )
+            .decode("ascii")
+            .strip()
+        )
 
         if gb_current_branch != SUITESPRSE_BRANCH:
             print(f"Checking out branch {SUITESPRSE_BRANCH}")
