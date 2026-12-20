@@ -243,3 +243,60 @@ def test_check_lagraph_uses_platform_exe_ext(tmp_path, monkeypatch):
     st, msg = verify.check_lagraph(g, "bfs", 1, 0, None)
     assert st == "PASS"
     assert calls[0][0] == str(lb / "bfs_demo.exe")
+
+
+# --- lagraph pr rank-sum bounds -----------------------------------------------
+
+
+def _fake_pr_run(monkeypatch, dump_values, stdout="nsinks: 0\n"):
+    """Monkeypatch verify.subprocess.run for the pr demo: write the given
+    ranks to the ANSWER_DUMP file the check reads back."""
+
+    def fake_run(cmd, **kw):
+        env = kw.get("env") or {}
+        if "ANSWER_DUMP" in env:
+            with open(env["ANSWER_DUMP"], "w") as f:
+                for v in dump_values:
+                    f.write(f"{v:.6g}\n")
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(verify.subprocess, "run", fake_run)
+
+
+def _lagraph_pr_env(tmp_path, monkeypatch):
+    lb = tmp_path / "lagraph_bench"
+    lb.mkdir()
+    (lb / "gappagerank_demo").touch()
+    monkeypatch.setattr(verify, "LAGRAPH_BUILD", lb)
+    conv = tmp_path / "g.conv"
+    conv.write_bytes(CONV)
+    return _FakeGraph(conv)
+
+
+def test_check_lagraph_pr_sum_within_convergence_slack_passes(tmp_path, monkeypatch):
+    # LAGr_PageRankGAP stops at L1 residual < 1e-4, so a correct answer on a
+    # sink-free graph (exact sum 1.0) can sit up to ~tol/(1-d) ~ 6.7e-4 above
+    # 1.0. A sum of 1.0005 is within the +1e-3 tolerance: PASS, not a
+    # false FAIL.
+    g = _lagraph_pr_env(tmp_path, monkeypatch)
+    _fake_pr_run(monkeypatch, [0.5, 0.5005])
+    st, msg = verify.check_lagraph(g, "pr", 1, 0, None)
+    assert st == "PASS"
+
+
+def test_check_lagraph_pr_sum_beyond_tolerance_fails(tmp_path, monkeypatch):
+    # 1.002 is beyond the +1e-3 tolerance: still a FAIL (gross error).
+    g = _lagraph_pr_env(tmp_path, monkeypatch)
+    _fake_pr_run(monkeypatch, [0.5, 0.502])
+    st, msg = verify.check_lagraph(g, "pr", 1, 0, None)
+    assert st == "FAIL"
+    assert "outside" in msg
+
+
+def test_check_lagraph_pr_lower_bound_unchanged(tmp_path, monkeypatch):
+    # The lower bound (0.15) is exact and unchanged: 0.149 still FAILs.
+    g = _lagraph_pr_env(tmp_path, monkeypatch)
+    _fake_pr_run(monkeypatch, [0.149])
+    st, msg = verify.check_lagraph(g, "pr", 1, 0, None)
+    assert st == "FAIL"
+    assert "outside" in msg

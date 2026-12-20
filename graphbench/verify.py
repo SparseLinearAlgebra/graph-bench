@@ -193,6 +193,12 @@ def check_lagraph(graph, algo, niters, source, timeout):
         # steady-state rank on sinks, hence 1 - d <= S <= 1 (d = 0.85 ->
         # 0.15 <= S <= 1). This catches gross errors (negative ranks, mass
         # leaking away entirely) without rejecting correct answers.
+        # The UPPER bound carries a +1e-3 tolerance: LAGr_PageRankGAP stops
+        # when the L1 residual < tol (1e-4 in the demo), so a correct answer
+        # can sit up to ~tol/(1-d) ~ 6.7e-4 above the exact steady state -
+        # for a sink-free graph the exact sum is 1.0, so a correct sum can
+        # legitimately reach ~1.00067. The margin covers that convergence
+        # slack plus the %g dump noise (~1e-7). The lower bound is exact.
         m_nsink = re.search(r"nsinks: (\d+)", out)
         n_sinks = int(m_nsink.group(1)) if m_nsink else 0
         vals: list[float] = []
@@ -203,10 +209,10 @@ def check_lagraph(graph, algo, niters, source, timeout):
         if not vals:
             return "WARN", "empty ANSWER_DUMP"
         s = sum(vals)
-        lo, hi = 1.0 - 0.85, 1.0
+        lo, hi = 1.0 - 0.85, 1.0 + 1e-3
         if s < lo or s > hi or min(vals) < 0:
             return "FAIL", (
-                f"sum={s:.6f} outside [{lo:.2f}, {hi:.2f}] (nsinks={n_sinks}) min={min(vals):.3g}"
+                f"sum={s:.6f} outside [{lo:.2f}, {hi:.4f}] (nsinks={n_sinks}) min={min(vals):.3g}"
             )
         return "PASS", f"n={len(vals)} sum={s:.6f} nsinks={n_sinks}"
     finally:
