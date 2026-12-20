@@ -160,6 +160,7 @@ def main(argv=None):
         "--extra-cmake=-DFOO=bar",
     )
     args = parser.parse_args(argv)
+    preflight.check_jobs(args.j)
     return build(args)
 
 

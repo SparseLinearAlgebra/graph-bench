@@ -19,7 +19,7 @@ import tarfile
 import urllib.request
 from pathlib import Path
 
-from . import config
+from . import config, preflight
 
 DEFAULT_GRB_VERSION = "10.5.3"
 DEFAULT_CONDA_GRB_PACKAGE_HASH = {"macos": "h4a89273", "windows": "h0e60522", "linux": "h9c3ff4c"}[
@@ -479,6 +479,7 @@ def main(argv=None):
 
     if args.jobs < 0:
         raise Exception("`jobs` must be non-negative")
+    preflight.check_jobs(args.jobs)
 
     # No source option at all -> the historical default: a source build in
     # the in-repo submodule (deps/graphblas). The substitution must happen

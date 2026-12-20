@@ -460,6 +460,7 @@ def main(argv=None):
         "--skip-build", action="store_true", help="Skip the build stage (tools already built)"
     )
     args = ap.parse_args(argv)
+    preflight.check_jobs(args.j)
 
     # 1. Build (best-effort; skipped per-tool when the binaries already exist).
     available = _available_from_binaries() if args.skip_build else _build_stage(args)

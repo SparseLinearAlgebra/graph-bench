@@ -74,6 +74,7 @@ def main(argv=None):
         "(default: auto-detect from the installed ROCm version)",
     )
     args = ap.parse_args(argv)
+    preflight.check_jobs(args.j)
 
     tools = ["spla", "gunrock", "lagraph"] if args.tool == "all" else [args.tool]
     backends = [args.backend] if args.backend else detect_backends()

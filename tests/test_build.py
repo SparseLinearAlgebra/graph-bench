@@ -257,6 +257,48 @@ def test_preflight_partial(monkeypatch):
     assert miss == {"make": "build"}
 
 
+def test_check_jobs_warns_on_absurd_j(monkeypatch, capsys):
+    # An absurd -j (thousands of compiler processes) risks an OOM-killed
+    # build with a confusing 'Killed' error: warn before the build starts.
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 16)
+    preflight.check_jobs(10000)
+    out = capsys.readouterr().out
+    assert "warning" in out
+    assert "10000" in out
+    assert "16 logical CPUs" in out
+
+
+def test_check_jobs_quiet_within_limit(monkeypatch, capsys):
+    # Reasonable values (up to max(32, 2*ncpu)) are not nagged about.
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 16)
+    preflight.check_jobs(32)  # == limit
+    preflight.check_jobs(16)  # == nproc (the default)
+    assert capsys.readouterr().out == ""
+
+
+def test_check_jobs_warns_once_per_process(monkeypatch, capsys):
+    # Orchestrated paths check the same -j more than once (top level +
+    # the lagraph subcommand); the user sees the warning once.
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 16)
+    preflight.check_jobs(10000)
+    preflight.check_jobs(10000)
+    assert capsys.readouterr().out.count("warning") == 1
+
+
+def test_build_all_warns_on_absurd_j(monkeypatch, capsys):
+    # The warning fires at the CLI entry point, before any build starts.
+    _which(monkeypatch, {"cmake", "patch"})
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(build_all.build_spla, "build", lambda args: 0)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: None)
+    build_all.main(["--j", "10000"])
+    assert "warning: -j 10000" in capsys.readouterr().out
+
+
 def test_default_jobs_tracks_cpu_count(monkeypatch):
     # Default build jobs track the CPU count (nproc); fall back to 4 when the
     # count is undeterminable.
