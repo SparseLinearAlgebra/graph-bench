@@ -139,6 +139,41 @@ def test_validate_runs_bad_ts(fixture_dir):
         assert any("ISO-8601" in e for e in errors), bad
 
 
+def test_validate_runs_zero_avg_rejected(fixture_dir):
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    errors = validate.validate_runs([_valid_record(avg_ms=0.0)], hosts)
+    assert any(
+        "avg_ms" in e and "re-run the benchmark or remove the record" in e for e in errors
+    ), errors
+
+
+def test_validate_runs_zero_min_max_rejected(fixture_dir):
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    errors = validate.validate_runs([_valid_record(min_ms=0.0, max_ms=0.0)], hosts)
+    assert any("'min_ms' is 0" in e for e in errors), errors
+    assert any("'max_ms' is 0" in e for e in errors), errors
+
+
+def test_validate_runs_zero_avg_names_the_record(fixture_dir):
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    errors = validate.validate_runs([_valid_record(avg_ms=0.0)], hosts)
+    e = next(e for e in errors if "avg_ms" in e)
+    for part in (
+        "host=h1",
+        "device=host-cpu",
+        "tool=lagraph",
+        "algo=bfs",
+        "graph=bcsstk08",
+        "ts=2026-01-01T00:00:00Z",
+    ):
+        assert part in e, (part, e)
+
+
+def test_validate_runs_positive_timings_accepted(fixture_dir):
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    assert validate.validate_runs([_valid_record()], hosts) == []
+
+
 def test_validate_runs_new_checks_clean(fixture_dir):
     hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
     runs = [

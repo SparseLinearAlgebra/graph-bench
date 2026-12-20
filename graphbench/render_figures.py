@@ -44,13 +44,23 @@ import json
 import re
 from pathlib import Path
 
-import matplotlib
+from . import config
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
+# matplotlib/numpy are the optional `figures` extra: the data-loading and
+# selection logic in this module is pure stdlib (and tested without the
+# extra); only the plotting functions need it.
+try:
+    import matplotlib
 
-from . import config  # noqa: E402
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    HAS_FIGURES_EXTRA = True
+except ImportError:
+    plt = None
+    np = None
+    HAS_FIGURES_EXTRA = False
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -165,6 +175,22 @@ def common_graphs(rec, graphs, pairs, ipairs, host="ryzen-v100"):
     return sel
 
 
+def speedup_series(rec, host, dev, tool, algo, gs, base_key):
+    """Per-graph speedup of (host, dev, tool) vs the baseline record at
+    base_key + (g,): None where either side is missing or has a
+    non-positive avg_ms (a zero-meaningful timing is not a valid
+    measurement and must not be divided by)."""
+    vals: list[float | None] = []
+    for g in gs:
+        a = rec.get((host, dev, tool, algo, g))
+        b = rec.get(base_key + (g,))
+        if not a or not b or a["avg_ms"] <= 0 or b["avg_ms"] <= 0:
+            vals.append(None)
+        else:
+            vals.append(b["avg_ms"] / a["avg_ms"])
+    return vals
+
+
 def save_fig(fig, out, formats):
     """Save the figure in each requested format (png rasterized at
     150 dpi, pdf as vector — for LaTeX). `out` supplies the base name."""
@@ -201,14 +227,7 @@ def fig_nvidia_comparison(rec, graphs, gs, out, formats, host="ryzen-v100"):
         x = range(len(gs))
         w = 0.25
         for si, (label, dev, tool, color) in enumerate(series):
-            vals: list[float | None] = []
-            for g in gs:
-                a = rec.get((host, dev, tool, algo, g))
-                b = rec.get(base_key + (g,))
-                if not a or not b or b["avg_ms"] <= 0:
-                    vals.append(None)
-                else:
-                    vals.append(b["avg_ms"] / a["avg_ms"])
+            vals = speedup_series(rec, host, dev, tool, algo, gs, base_key)
             xs = [i + (si - 1) * w for i in x]
             plot_bars(ax, xs, vals, w, label=label, color=color)
         ax.axhline(1.0, color="#475569", lw=1, ls="--")  # LAGraph baseline
@@ -272,14 +291,7 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
             if not cores:
                 continue
             base_key = (h, "host-cpu", "lagraph", algo)
-            vals: list[float | None] = []
-            for g in gs:
-                a = rec.get((h, d, "spla", algo, g))
-                b = rec.get(base_key + (g,))
-                if not a or not b or b["avg_ms"] <= 0:
-                    vals.append(None)
-                else:
-                    vals.append(b["avg_ms"] / a["avg_ms"])
+            vals = speedup_series(rec, h, d, "spla", algo, gs, base_key)
             xs = [i + (si - 1) * w for i in x]
             plot_bars(
                 ax,
@@ -321,6 +333,11 @@ def main(argv=None):
     for f in formats:
         if f not in ("png", "pdf"):
             ap.error(f"unsupported format {f!r} (use png, pdf)")
+    if not HAS_FIGURES_EXTRA:
+        ap.error(
+            "matplotlib is required for 'render figures' "
+            "(install the 'figures' extra: pip install 'graphbench[figures]')"
+        )
 
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)

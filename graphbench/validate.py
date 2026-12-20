@@ -154,6 +154,19 @@ def validate_runs(runs, hosts):
                 v = r.get(f)
                 if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
                     errors.append(f"{where}: field '{f}' must be a non-negative number, got {v!r}")
+            # A zero mean/min/max on an ok record is not a valid measurement
+            # (sub-50 us runs serialize as 0.0 after rounding to 4 dp) and
+            # would poison every consumer that divides by it.
+            for f in ("avg_ms", "min_ms", "max_ms"):
+                v = r.get(f)
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0:
+                    errors.append(
+                        f"{where}: field '{f}' is 0 on an ok record "
+                        f"(host={r.get('host')} device={r.get('device')} tool={r.get('tool')} "
+                        f"algo={r.get('algo')} graph={r.get('graph')} ts={r.get('ts')}): "
+                        f"a zero-meaningful timing is not a valid measurement; "
+                        f"re-run the benchmark or remove the record"
+                    )
         if r.get("status") in ("error", "skipped") and "error" not in r:
             errors.append(
                 f"{where}: status '{r.get('status')}' record is missing the 'error' field"

@@ -115,7 +115,13 @@ def main(argv=None):
                     for g in nnz:
                         base = rec.get((h, d, "lagraph", a, g))
                         gpu = rec.get((h, dd, "spla", a, g))
-                        if base and gpu and base["status"] == "ok" and gpu["status"] == "ok":
+                        if (
+                            base
+                            and gpu
+                            and base["status"] == "ok"
+                            and gpu["status"] == "ok"
+                            and gpu["avg_ms"] > 0
+                        ):
                             ratios.append(base["avg_ms"] / gpu["avg_ms"])
                     if ratios:
                         print(f"| {h} | {dd} | {a} | {fmt(med(ratios))}x | {len(ratios)} |")
@@ -132,7 +138,13 @@ def main(argv=None):
                 for g in nnz:
                     s = rec.get((h, dd, "spla", a, g))
                     gr = rec.get((h, dd, "gunrock", a, g))
-                    if s and gr and s["status"] == "ok" and gr["status"] == "ok":
+                    if (
+                        s
+                        and gr
+                        and s["status"] == "ok"
+                        and gr["status"] == "ok"
+                        and s["avg_ms"] > 0
+                    ):
                         ratios.append(gr["avg_ms"] / s["avg_ms"])
                 if ratios:
                     print(f"| {h} | {dd} | {a} | {fmt(med(ratios))}x | {len(ratios)} |")
