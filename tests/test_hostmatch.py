@@ -70,6 +70,30 @@ def test_cpu_model_key_fallback_full_string():
     assert hostmatch._cpu_model_key("Spacemit(R) X60") == "spacemit x60"
 
 
+def test_cpu_model_key_ryzen_ai_variants_differ():
+    # Modern AMD names put the model AFTER a qualifier word; the old regex
+    # degraded them all to bare 'ryzen' (two different machines -> identical
+    # fingerprint -> results silently attributed to the wrong box).
+    k1 = hostmatch._cpu_model_key("AMD Ryzen AI 9 HX 370")
+    k2 = hostmatch._cpu_model_key("AMD Ryzen AI 7 350")
+    assert k1 != k2
+    assert k1 != "ryzen" and k2 != "ryzen"
+
+
+def test_cpu_model_key_threadripper_not_bare_ryzen():
+    assert hostmatch._cpu_model_key("AMD Ryzen Threadripper 3960X") != "ryzen"
+
+
+def test_cpu_model_key_ryzen_existing_keys_unchanged():
+    # Names the old regex already handled must keep their keys.
+    assert (
+        hostmatch._cpu_model_key("AMD Ryzen 7 PRO 5755G with Radeon Graphics")
+        == "ryzen-7-pro-5755g"
+    )
+    assert hostmatch._cpu_model_key("AMD Ryzen 5 5600G") == "ryzen-5-5600g"
+    assert hostmatch._cpu_model_key("AMD Ryzen 9 7950X") == "ryzen-9-7950x"
+
+
 def test_cpu_matches_same_model_different_clock():
     assert hostmatch.cpu_matches(I7_4790, "Intel(R) Core(TM) i7-4790 CPU @ 3.20GHz")
 

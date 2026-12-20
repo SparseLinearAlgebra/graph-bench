@@ -17,7 +17,8 @@ registry, so they would not match reliably.
 Matching rules:
   * CPU: the extracted model key must be equal (``i7-4790``,
     ``i5-1340p``, ``ryzen-7-pro-5755g``, ...). Clock speeds and trademark
-    markers are ignored.
+    markers are ignored. A CPU name that yields no model token (bare
+    'ryzen', Xeon/EPYC, ...) keys to the normalized full string.
   * GPUs: the detected GPU name set must be in bijection with the host's
     GPU device names (identity-grade match: fuzzy name match PLUS agreeing
     numeric model tokens, so different models sharing brand tokens do not
@@ -48,7 +49,10 @@ def _cpu_model_key(cpu: str) -> str:
 
     Intel: the ``iN-NNNN`` model token (``i7-4790``, ``i5-1340p``).
     AMD:   the ``ryzen [N] [PRO] [NNNNX]`` token (``ryzen-7-pro-5755g``).
-    Other: the normalized full string.
+    A bare ``ryzen`` with no model information (modern names put the model
+    after a qualifier word: 'Ryzen AI 9 HX 370', 'Ryzen Threadripper
+    3960X') falls through to the normalized full string, as does any other
+    unrecognized CPU.
     """
     s = cpu.lower()
     s = re.sub(r"\((r|tm)\)", "", s)
@@ -58,7 +62,7 @@ def _cpu_model_key(cpu: str) -> str:
     if m:
         return m.group(0)
     m = re.search(r"\bryzen(?:\s+\d+)?(?:\s+pro)?(?:\s+\d+[a-z]*)?", s)
-    if m:
+    if m and m.group(0) != "ryzen":
         return re.sub(r"\s+", "-", m.group(0))
     return s
 
