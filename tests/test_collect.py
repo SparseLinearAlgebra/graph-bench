@@ -1,6 +1,9 @@
 """Characterization tests for collect (device id / vendor / attrs derivation)."""
 
 import json
+import os
+
+import pytest
 
 from graphbench import collect
 
@@ -382,3 +385,19 @@ def test_detect_cpu_last_resort_machine_when_processor_empty(monkeypatch):
     monkeypatch.setattr(collect.platform, "processor", lambda: "")
     monkeypatch.setattr(collect.platform, "machine", lambda: "riscv64")
     assert collect.detect_cpu() == "riscv64"
+
+
+# --- Atomic registry writes ----------------------------------------------------
+
+
+def test_write_atomic_removes_temp_on_failure(tmp_path, monkeypatch):
+    target = tmp_path / "out.jsonl"
+
+    def _boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError):
+        collect.write_atomic(target, "data")
+    assert not target.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
