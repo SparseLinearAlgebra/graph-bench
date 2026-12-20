@@ -85,3 +85,17 @@ def test_label_changed_value_is_written(tmp_path, monkeypatch, capsys):
     assert "Updated" in out
     saved = json.loads(hosts_file.read_text())["hosts"][0]
     assert saved["devices"][0]["label"] == "GT 1030"
+
+
+def test_label_update_written_atomically(tmp_path, monkeypatch):
+    # The registry write must go through collect.write_atomic (crash-safe),
+    # not a plain write_text.
+    hosts_file = _write_hosts(tmp_path, [dict(HOST)])
+    monkeypatch.setattr(label_devices, "HOSTS_FILE", hosts_file)
+    calls = []
+    monkeypatch.setattr(label_devices.collect, "write_atomic", lambda p, t: calls.append((p, t)))
+    label_devices.main(["--host", "h", "--label", "gt1030=GT 1030"])
+    assert len(calls) == 1
+    path, text = calls[0]
+    assert path == hosts_file
+    assert json.loads(text)["hosts"][0]["devices"][0]["label"] == "GT 1030"

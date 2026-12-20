@@ -209,3 +209,18 @@ def test_fix_explicit_host_no_local_match_warns_and_proceeds(tmp_path, monkeypat
     saved = json.loads(hosts_file.read_text())["hosts"]
     ryzen = next(h for h in saved if h["id"] == "ryzen-v100")
     assert ryzen["devices"][0]["opencl"] == {"platform": 0, "device": 0}
+
+
+def test_fix_written_atomically(tmp_path, monkeypatch):
+    # The registry write must go through collect.write_atomic (crash-safe),
+    # not a plain write_text.
+    hosts_file = _stub_main_env(tmp_path, monkeypatch, MAPPING, ["i7-4790-gt1030-rx6750xt"])
+    calls = []
+    monkeypatch.setattr(discover_opencl.collect, "write_atomic", lambda p, t: calls.append((p, t)))
+    discover_opencl.main(["--fix", "--host", "i7-4790-gt1030-rx6750xt"], repo_root=tmp_path)
+    assert len(calls) == 1
+    path, text = calls[0]
+    assert path == hosts_file
+    saved = json.loads(text)["hosts"]
+    local = next(h for h in saved if h["id"] == "i7-4790-gt1030-rx6750xt")
+    assert local["devices"][0]["opencl"] == {"platform": 0, "device": 0}

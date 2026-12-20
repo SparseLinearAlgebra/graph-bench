@@ -24,7 +24,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import hostmatch, opencl_enum
+from . import collect, hostmatch, opencl_enum
 
 
 def main(argv=None, repo_root=None):
@@ -162,7 +162,7 @@ def _fix(mapping, host, host_id: str, hosts_file: Path) -> None:
             if h.get("id") == host_id:
                 h["devices"] = host["devices"]
                 break
-        hosts_file.write_text(json.dumps(doc, indent=2) + "\n")
+        collect.write_atomic(hosts_file, json.dumps(doc, indent=2) + "\n")
         print(f"\nUpdated {hosts_file}")
     else:
         print("  (nothing to fix)")

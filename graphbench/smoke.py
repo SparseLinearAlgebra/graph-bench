@@ -151,7 +151,7 @@ def _save_host_devices(host):
         if h.get("id") == host["id"]:
             h["devices"] = host["devices"]
             break
-    collect.HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+    collect.write_atomic(collect.HOSTS_FILE, json.dumps(doc, indent=2) + "\n")
 
 
 def bootstrap_opencl(host, mapping):

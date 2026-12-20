@@ -24,7 +24,7 @@ import json
 import re
 import sys
 
-from . import config
+from . import collect, config
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 
@@ -133,7 +133,7 @@ def main(argv=None):
         # bumps the mtime and would dirty a clean checkout).
         print(f"\n{HOSTS_FILE} unchanged (no labels changed)")
     else:
-        HOSTS_FILE.write_text(after)
+        collect.write_atomic(HOSTS_FILE, after)
         print(f"\nUpdated {HOSTS_FILE}")
 
 
