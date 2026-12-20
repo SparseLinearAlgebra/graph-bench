@@ -509,16 +509,17 @@ def _apply_win32_lean_and_mean_patch():
 
 
 def _purge_stale_build_dir(bdir, backend):
-    """Wipe a build dir whose CMake cache no longer matches reality (moved
-    source dir, or a cached compiler removed by a toolchain upgrade).
+    """Delete the stale CMake cache of a build dir whose cache no longer
+    matches reality (moved source dir, or a cached compiler removed by a
+    toolchain upgrade).
 
     The self-hosted runner's workspace persists between runs. When the
     toolchain changes (e.g. a ROCm upgrade removes /opt/rocm-6.4.2), a stale
     CMakeCache.txt still points CMake at the old compiler and the configure
     aborts with 'CMAKE_HIP_COMPILER ... is not a full path to an existing
     compiler tool'; likewise a relocated checkout leaves CMAKE_HOME_DIRECTORY
-    pointing at the old path. Both are detected and the build dir wiped so
-    CMake reconfigures cleanly. No-op when the build dir is absent or its
+    pointing at the old path. Both are detected and the stale cache deleted
+    so CMake reconfigures cleanly. No-op when the build dir is absent or its
     cache still matches.
     """
     key = "CMAKE_HIP_COMPILER" if backend == "amd" else "CMAKE_CUDA_COMPILER"

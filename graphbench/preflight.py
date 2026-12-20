@@ -59,7 +59,8 @@ def check_jobs(jobs: int) -> None:
 def purge_stale_cmake_cache(
     bdir: str | Path, source_dir: str | Path, compiler_key: str | None = None
 ) -> None:
-    """Wipe a CMake build dir whose cache no longer matches reality.
+    """Delete the stale CMake cache of a build dir whose cache no longer
+    matches reality.
 
     Two stale-cache failure modes, both of which otherwise surface as a
     cryptic CMake error mid-configure:
@@ -67,10 +68,18 @@ def purge_stale_cmake_cache(
       old path) -- e.g. the repo was copied or the checkout relocated;
     - the cached compiler no longer exists (a toolchain upgrade removed it).
 
+    Only the cache itself is deleted -- CMakeCache.txt and CMakeFiles/
+    (where the compiler-detection results live) -- the repo's own documented
+    remedy (AGENTS.md gotcha #5: "rm -f CMakeCache.txt before reconfiguring").
+    Deleting the whole build dir would destroy unrelated content, including
+    git-tracked files (the GraphBLAS build dir holds a tracked
+    build/.gitignore placeholder). CMake regenerates the cache on the next
+    configure, re-detecting the compiler against the current toolchain.
+
     No-op when the build dir or its CMakeCache.txt is absent, or when the
-    cache still matches. Paths are compared normalized (absolute,
-    case-folded on case-insensitive filesystems), so a relative source_dir
-    matches the absolute path CMake recorded.
+    cache still matches. Paths are compared normalized (absolute;
+    case-folded on Windows, where os.path.normcase folds), so a relative
+    source_dir matches the absolute path CMake recorded.
     """
     cache = Path(bdir) / "CMakeCache.txt"
     if not cache.is_file():
@@ -92,11 +101,16 @@ def purge_stale_cmake_cache(
             if compiler and not os.path.exists(compiler):
                 reasons.append(f"cached {compiler_key} '{compiler}' no longer exists")
     if reasons:
-        print(f"stale build dir {bdir}: {'; '.join(reasons)}; wiping and reconfiguring")
-        shutil.rmtree(bdir, ignore_errors=True)
+        print(
+            f"stale CMake cache in {bdir}: {'; '.join(reasons)}; deleting the cache and reconfiguring"
+        )
+        cache.unlink(missing_ok=True)
+        shutil.rmtree(Path(bdir) / "CMakeFiles", ignore_errors=True)
 
 
 def _norm(p: str | Path) -> str:
     """Normalize a path for comparison: absolute, then case-folded on
-    case-insensitive filesystems (Windows/macOS)."""
+    Windows (os.path.normcase is the identity on POSIX). A case-only path
+    difference on macOS is therefore not detected -- acceptable: worst case
+    a redundant rebuild, never a wrong one."""
     return os.path.normcase(os.path.normpath(os.path.abspath(str(p))))

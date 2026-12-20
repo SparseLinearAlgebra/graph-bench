@@ -993,10 +993,11 @@ def test_apply_rocm_nv_if_target_patch_applies(tmp_path, monkeypatch):
 # --- stale build-dir purge (persistent workspace + toolchain change) ---------
 
 
-def test_purge_stale_build_dir_wipes_when_compiler_missing(tmp_path):
+def test_purge_stale_build_dir_deletes_cache_when_compiler_missing(tmp_path):
     # A persistent-workspace build dir whose cached compiler was removed by a
-    # toolchain upgrade (e.g. ROCm 6.4.2 -> 7.2.4) is wiped so CMake
-    # reconfigures against the current toolchain.
+    # toolchain upgrade (e.g. ROCm 6.4.2 -> 7.2.4) has its stale cache
+    # deleted so CMake reconfigures against the current toolchain; the rest
+    # of the build dir is left intact.
     bdir = tmp_path / "build-amd"
     bdir.mkdir()
     (bdir / "CMakeCache.txt").write_text(
@@ -1005,7 +1006,8 @@ def test_purge_stale_build_dir_wipes_when_compiler_missing(tmp_path):
     )
     (bdir / "artifact.o").write_text("x")
     build_gunrock._purge_stale_build_dir(bdir, "amd")
-    assert not bdir.exists()
+    assert not (bdir / "CMakeCache.txt").exists()
+    assert (bdir / "artifact.o").is_file()
 
 
 def test_purge_stale_build_dir_keeps_when_compiler_exists(tmp_path):
@@ -1035,21 +1037,30 @@ def test_purge_stale_build_dir_nvidia_uses_cuda_compiler(tmp_path):
         "CMAKE_CUDA_COMPILER:FILEPATH=/nonexistent/cuda/bin/nvcc\n"
     )
     build_gunrock._purge_stale_build_dir(bdir, "nvidia")
-    assert not bdir.exists()
+    assert not (bdir / "CMakeCache.txt").exists()
 
 
 # --- stale CMake cache: moved source dir (shared helper) ----------------------
 
 
-def test_purge_stale_cache_wipes_on_source_mismatch(tmp_path):
+def test_purge_stale_cache_deletes_cache_on_source_mismatch(tmp_path):
     # A relocated checkout leaves CMAKE_HOME_DIRECTORY pointing at the old
-    # path: wipe so CMake reconfigures instead of failing cryptically.
+    # path: delete the cache (CMakeCache.txt + CMakeFiles/) so CMake
+    # reconfigures instead of failing cryptically -- but keep the rest of
+    # the build dir, including git-tracked files (the GraphBLAS build dir
+    # holds a tracked build/.gitignore placeholder).
     bdir = tmp_path / "build"
     bdir.mkdir()
     (bdir / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={tmp_path}/old-location\n")
+    (bdir / "CMakeFiles").mkdir()
+    (bdir / "CMakeFiles" / "CMakeCXXCompiler.cmake").write_text("x")
+    (bdir / ".gitignore").write_text("*")  # the tracked placeholder
     (bdir / "artifact.o").write_text("x")
     preflight.purge_stale_cmake_cache(bdir, tmp_path / "new-location")
-    assert not bdir.exists()
+    assert not (bdir / "CMakeCache.txt").exists()
+    assert not (bdir / "CMakeFiles").exists()
+    assert (bdir / ".gitignore").is_file()  # tracked content survives
+    assert (bdir / "artifact.o").is_file()
 
 
 def test_purge_stale_cache_keeps_matching_source(tmp_path):
@@ -1078,7 +1089,22 @@ def test_purge_stale_cache_noop_without_cache(tmp_path):
     preflight.purge_stale_cmake_cache(tmp_path / "build", tmp_path / "src")
 
 
-def test_purge_gunrock_wipes_on_source_mismatch(tmp_path, monkeypatch):
+def test_purge_stale_cache_noop_without_home_directory(tmp_path):
+    # Ancient CMake caches lack CMAKE_HOME_DIRECTORY: with no compiler key
+    # asked for, there is nothing to compare -- no deletion.
+    bdir = tmp_path / "build"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text("CMAKE_SYSTEM_NAME:INTERNAL=Linux\n")
+    (bdir / "CMakeFiles").mkdir()
+    (bdir / "CMakeFiles" / "CMakeCXXCompiler.cmake").write_text("x")
+    (bdir / "artifact.o").write_text("x")
+    preflight.purge_stale_cmake_cache(bdir, tmp_path / "src")
+    assert (bdir / "CMakeCache.txt").is_file()
+    assert (bdir / "CMakeFiles" / "CMakeCXXCompiler.cmake").is_file()
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_purge_gunrock_deletes_cache_on_source_mismatch(tmp_path, monkeypatch):
     # The gunrock wrapper now also detects a moved source dir (previously it
     # only checked the cached compiler).
     gunrock = tmp_path / "gunrock"
@@ -1086,14 +1112,16 @@ def test_purge_gunrock_wipes_on_source_mismatch(tmp_path, monkeypatch):
     bdir = tmp_path / "build-amd"
     bdir.mkdir()
     (bdir / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={tmp_path}/old-gunrock\n")
+    (bdir / "artifact.o").write_text("x")
     monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
     build_gunrock._purge_stale_build_dir(bdir, "amd")
-    assert not bdir.exists()
+    assert not (bdir / "CMakeCache.txt").exists()
+    assert (bdir / "artifact.o").is_file()
 
 
-def test_build_lagraph_wipes_stale_build_dir(tmp_path, monkeypatch, capsys):
-    # A relocated lagraph checkout (stale CMAKE_HOME_DIRECTORY) is wiped
-    # before CMake runs, instead of failing with a cryptic cache error.
+def test_build_lagraph_deletes_stale_cache(tmp_path, monkeypatch, capsys):
+    # A relocated lagraph checkout (stale CMAKE_HOME_DIRECTORY) has its cache
+    # deleted before CMake runs, instead of failing with a cryptic cache error.
     root = tmp_path / "lagraph"
     root.mkdir()
     (root / "CMakeLists.txt").touch()
@@ -1121,14 +1149,15 @@ def test_build_lagraph_wipes_stale_build_dir(tmp_path, monkeypatch, capsys):
         "git",
         False,
     )
-    assert not (bdir / "CMakeCache.txt").exists()  # wiped
+    assert not (bdir / "CMakeCache.txt").exists()  # deleted
     assert any(c[0] == "cmake" and c[1] == "--build" for c in calls)
-    assert "stale build dir" in capsys.readouterr().out
+    assert "stale CMake cache" in capsys.readouterr().out
 
 
-def test_build_graphblas_wipes_stale_build_dir(tmp_path, monkeypatch, capsys):
+def test_build_graphblas_deletes_stale_cache(tmp_path, monkeypatch, capsys):
     # Same protection for the GraphBLAS build dir: a relocated source dir is
-    # detected via CMAKE_HOME_DIRECTORY and the stale build is discarded.
+    # detected via CMAKE_HOME_DIRECTORY and the stale cache is deleted (the
+    # tracked build/.gitignore placeholder survives).
     out = tmp_path / "graphblas"
     (out / "Include").mkdir(parents=True)
     gb_build = out / "build"
@@ -1145,7 +1174,7 @@ def test_build_graphblas_wipes_stale_build_dir(tmp_path, monkeypatch, capsys):
     )
     build_lagraph.build_graphblas(str(out), {}, 4, False)
     assert not (gb_build / "CMakeCache.txt").exists()
-    assert "stale build dir" in capsys.readouterr().out
+    assert "stale CMake cache" in capsys.readouterr().out
 
 
 # --- bare `graphbench build` dispatch ----------------------------------------

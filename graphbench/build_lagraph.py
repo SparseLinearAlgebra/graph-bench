@@ -157,8 +157,8 @@ def build_graphblas(
 
     # A relocated checkout leaves the cache's CMAKE_HOME_DIRECTORY pointing at
     # the old path (cryptic CMake error); a toolchain upgrade can remove the
-    # cached compiler. Wipe before the already-built check so a moved source
-    # also invalidates the existing library.
+    # cached compiler. Delete the stale cache so any reconfigure (missing
+    # library, forced rebuild) starts clean.
     preflight.purge_stale_cmake_cache(gb_build, output_directory, compiler_key="CMAKE_CXX_COMPILER")
 
     def _find_gb_library() -> str | None:
@@ -372,8 +372,8 @@ def build_lagraph(
     lagraph_build_dir = os.path.join(lagraph_root, "build_" + gb_method)
 
     # Same stale-cache protection as build_graphblas: a relocated checkout or
-    # a toolchain upgrade invalidates the cache. Before the already-built
-    # check, so a moved source also invalidates the existing demo binaries.
+    # a toolchain upgrade invalidates the cache, so any reconfigure (missing
+    # targets, forced rebuild) starts clean.
     preflight.purge_stale_cmake_cache(
         lagraph_build_dir, lagraph_root, compiler_key="CMAKE_CXX_COMPILER"
     )
