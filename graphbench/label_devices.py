@@ -94,13 +94,23 @@ def main(argv=None):
     else:
         sys.exit("Specify --host=<id> or --all.")
 
+    known = {d["id"] for h in targets for d in h["devices"]}
+    unknown = set(labels) - known
+    if unknown:
+        sys.exit(f"Unknown device id(s) {sorted(unknown)}. Available: {sorted(known)}")
+
+    before = json.dumps(doc, indent=2) + "\n"
     interactive = sys.stdin.isatty() and not args.yes
     for h in targets:
         print(f"host: {h['id']}")
         for d in h["devices"]:
             if d["id"] in labels:
-                d["label"] = labels[d["id"]]
-                print(f"  [{d['id']}] set {d['label']!r}")
+                new = labels[d["id"]]
+                if new == d.get("label"):
+                    print(f"  [{d['id']}] unchanged {new!r}")
+                    continue
+                d["label"] = new
+                print(f"  [{d['id']}] set {new!r}")
                 continue
             current = d.get("label")
             if current and not args.force:
@@ -110,12 +120,21 @@ def main(argv=None):
                 new = prompt_label(d, current)
             else:
                 new = current or derive_label(d["name"], d["id"])
+            if new == current:
+                print(f"  [{d['id']}] unchanged {new!r}")
+                continue
             d["label"] = new
             verb = "updated" if current else "set"
             print(f"  [{d['id']}] {verb} {new!r}")
 
-    HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
-    print(f"\nUpdated {HOSTS_FILE}")
+    after = json.dumps(doc, indent=2) + "\n"
+    if after == before:
+        # Nothing changed: don't rewrite the registry (a needless rewrite
+        # bumps the mtime and would dirty a clean checkout).
+        print(f"\n{HOSTS_FILE} unchanged (no labels changed)")
+    else:
+        HOSTS_FILE.write_text(after)
+        print(f"\nUpdated {HOSTS_FILE}")
 
 
 if __name__ == "__main__":

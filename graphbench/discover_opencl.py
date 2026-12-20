@@ -27,7 +27,7 @@ from pathlib import Path
 from . import hostmatch, opencl_enum
 
 
-def main(argv=None):
+def main(argv=None, repo_root=None):
     parser = argparse.ArgumentParser(prog="graphbench opencl", description=__doc__)
     parser.add_argument(
         "--audit",
@@ -44,9 +44,16 @@ def main(argv=None):
         default=None,
         help="host id to audit/fix (default: auto-detect via hardware fingerprint)",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="with --fix --host: allow rewriting that host's mapping from this "
+        "machine's enumeration even when this machine's fingerprint does not "
+        "match it",
+    )
     args = parser.parse_args(argv)
 
-    repo_root = Path(__file__).resolve().parent.parent
+    repo_root = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parent.parent
     try:
         mapping = opencl_enum.enumerate(repo_root)
     except opencl_enum.OpenCLEnumError as e:
@@ -67,6 +74,9 @@ def main(argv=None):
     except hostmatch.HostResolutionError as e:
         sys.exit(f"error: {e}")
     host_id = host["id"]
+
+    if args.fix and args.host is not None:
+        _guard_remote_fix(hosts, host_id, args.force)
 
     if args.fix:
         _fix(mapping, host, host_id, hosts_file)
@@ -92,6 +102,40 @@ def main(argv=None):
             f"match the table above."
         )
     print("\nAll devices consistent.")
+
+
+def _guard_remote_fix(hosts, host_id: str, force: bool) -> None:
+    """Refuse ``--fix --host <other-host>`` when this machine is clearly a
+    different host.
+
+    --fix persists THIS machine's enumeration to the named host's entry.
+    With an explicit --host the resolution is a pure id lookup (no
+    fingerprint check), so running it on the wrong box would silently
+    rewrite another machine's mapping with this machine's indices - a
+    wrong-device run waiting to happen. Compare the explicit id against
+    this machine's fingerprint:
+      - exactly one match, a different id -> refuse (clear error; --force
+        overrides, for the rare legitimate cross-machine repair);
+      - zero or multiple matches -> warn and proceed (the fingerprint is
+        inconclusive - e.g. a new or drifted machine - so refusing would
+        block legitimate use).
+    """
+    if force:
+        return
+    cpu, gpu_names = hostmatch.live_fingerprint()
+    matches = hostmatch.match_hosts(hosts, cpu, gpu_names)
+    if len(matches) == 1 and matches[0].get("id") != host_id:
+        sys.exit(
+            f"error: this machine's fingerprint matches host '{matches[0]['id']}', "
+            f"not '{host_id}'; refusing to rewrite '{host_id}'s opencl mapping "
+            "from this machine's enumeration (use --force to override)"
+        )
+    if len(matches) != 1:
+        print(
+            f"warning: this machine's fingerprint does not uniquely match "
+            f"'{host_id}' ({len(matches)} match(es)); its opencl mapping will be "
+            "written from THIS machine's enumeration"
+        )
 
 
 def _fix(mapping, host, host_id: str, hosts_file: Path) -> None:

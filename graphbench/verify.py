@@ -193,6 +193,12 @@ def check_lagraph(graph, algo, niters, source, timeout):
         # steady-state rank on sinks, hence 1 - d <= S <= 1 (d = 0.85 ->
         # 0.15 <= S <= 1). This catches gross errors (negative ranks, mass
         # leaking away entirely) without rejecting correct answers.
+        # The UPPER bound carries a +1e-3 tolerance: LAGr_PageRankGAP stops
+        # when the L1 residual < tol (1e-4 in the demo), so a correct answer
+        # can sit up to ~tol/(1-d) ~ 6.7e-4 above the exact steady state -
+        # for a sink-free graph the exact sum is 1.0, so a correct sum can
+        # legitimately reach ~1.00067. The margin covers that convergence
+        # slack plus the %g dump noise (~1e-7). The lower bound is exact.
         m_nsink = re.search(r"nsinks: (\d+)", out)
         n_sinks = int(m_nsink.group(1)) if m_nsink else 0
         vals: list[float] = []
@@ -203,10 +209,10 @@ def check_lagraph(graph, algo, niters, source, timeout):
         if not vals:
             return "WARN", "empty ANSWER_DUMP"
         s = sum(vals)
-        lo, hi = 1.0 - 0.85, 1.0
+        lo, hi = 1.0 - 0.85, 1.0 + 1e-3
         if s < lo or s > hi or min(vals) < 0:
             return "FAIL", (
-                f"sum={s:.6f} outside [{lo:.2f}, {hi:.2f}] (nsinks={n_sinks}) min={min(vals):.3g}"
+                f"sum={s:.6f} outside [{lo:.2f}, {hi:.4f}] (nsinks={n_sinks}) min={min(vals):.3g}"
             )
         return "PASS", f"n={len(vals)} sum={s:.6f} nsinks={n_sinks}"
     finally:
@@ -234,7 +240,13 @@ def main(argv=None):
     ap.add_argument(
         "--graph", help="Comma separated graph ids to verify (default: all graphs of each algo)"
     )
-    ap.add_argument("--niters", type=int, default=1, help="Runs per cell (default 1)")
+    ap.add_argument(
+        "--niters",
+        type=int,
+        default=1,
+        help="Runs per cell for spla (default 1); gunrock and lagraph run their "
+        "demos' fixed trial counts and ignore this",
+    )
     ap.add_argument(
         "--source",
         type=int,
@@ -257,17 +269,32 @@ def main(argv=None):
     except hostmatch.HostResolutionError as e:
         sys.exit(str(e))
 
-    devices = (
-        host["devices"]
-        if args.device == "all"
-        else [d for d in host["devices"] if d["id"] in [x.strip() for x in args.device.split(",")]]
-    )
+    if args.device == "all":
+        devices = host["devices"]
+    else:
+        wanted = [x.strip() for x in args.device.split(",")]
+        devices = [d for d in host["devices"] if d["id"] in wanted]
+        if not devices and host["devices"]:
+            # A typo'd --device must not silently verify nothing (0 PASS,
+            # 0 FAIL, exit 0): the host has devices, so an empty selection
+            # means every requested id was unknown.
+            sys.exit(
+                f"Unknown device(s) {sorted(set(wanted))} for host '{host['id']}'. "
+                f"Available: {[d['id'] for d in host['devices']]}"
+            )
     algos = dataset.ALGORITHMS if args.algo == "all" else [a.strip() for a in args.algo.split(",")]
+    unknown = set(algos) - set(dataset.ALGORITHMS)
+    if unknown:
+        sys.exit(f"Unknown algorithm(s) {sorted(unknown)}. Available: {list(dataset.ALGORITHMS)}")
     tool_filter = None if args.tool == "all" else set(t.strip() for t in args.tool.split(","))
 
     if args.graph:
         by_id = {g.identifier: g for g in dataset.GRAPHS_DATA.values()}
-        graphs = [by_id[g] for g in args.graph.split(",")]
+        graph_ids = [g.strip() for g in args.graph.split(",")]
+        unknown = set(graph_ids) - set(by_id)
+        if unknown:
+            sys.exit(f"Unknown graph(s) {sorted(unknown)}. Available: {sorted(by_id)}")
+        graphs = [by_id[g] for g in graph_ids]
         graphs_by_algo = {a: graphs for a in algos}
     else:
         graphs_by_algo = dataset.GRAPHS
