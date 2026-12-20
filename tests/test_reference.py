@@ -91,6 +91,15 @@ def test_normalize_sssp_inf_convention():
     assert reference.normalize("sssp", "spla", ["0.0", "1.0", "1e30"]) == ["0", "1", "-1"]
 
 
+def test_normalize_sssp_sentinels():
+    # gunrock's sssp dump converts the FLT_MAX sentinel to int -> INT_MIN
+    # (-2147483648); spla dumps FLT_MAX directly. Both must normalize to -1.
+    assert reference.normalize("sssp", "gunrock", ["0", "1", "-2147483648"]) == ["0", "1", "-1"]
+    assert reference.normalize("sssp", "spla", ["0", "1", "3.4028235e+38"]) == ["0", "1", "-1"]
+    # A legitimate large hop distance (1e7 < 1e8) is left untouched.
+    assert reference.normalize("sssp", "spla", ["10000000"]) == ["10000000"]
+
+
 def test_normalize_passthrough_for_pr_and_tc():
     vals = ["0.5", "0.5"]
     assert reference.normalize("pr", "spla", vals) == vals

@@ -126,7 +126,8 @@ def normalize(kind, tool, vals):
       * spla    bfs : source=1, unreachable=0        -> v-1 (0 becomes -1)
       * spla    sssp: source=0, unreachable=INF(float)-> INF becomes -1
       * gunrock bfs : source=0, unreachable=INT_MAX  -> INT_MAX becomes -1
-      * gunrock sssp: source=0, unreachable=large    -> large becomes -1
+      * gunrock sssp: source=0, unreachable=INT_MIN  -> |v|>1e8 becomes -1
+        (its dump converts the FLT_MAX sentinel to int -> INT_MIN)
     * pr / tc : no convention shift (compared directly)
     """
     if kind not in ("bfs", "sssp"):
@@ -143,7 +144,12 @@ def normalize(kind, tool, vals):
             else:
                 out.append(iv)
         else:  # sssp (float distances; unweighted graphs -> integer hops)
-            if tool in ("spla", "gunrock") and fv >= 1e30:
+            # Unreachable sentinel: spla dumps FLT_MAX (a huge positive
+            # float); gunrock's dump converts that FLT_MAX to int, which
+            # yields INT_MIN (-2147483648). No legitimate hop distance
+            # exceeds 1e8 (max < n <= ~46M for every catalog graph), so any
+            # |v| > 1e8 is a sentinel -> -1. (Subsumes the old fv >= 1e30.)
+            if tool in ("spla", "gunrock") and abs(fv) > 1e8:
                 out.append(-1)
             else:
                 out.append(int(round(fv)))
