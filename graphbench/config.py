@@ -24,3 +24,23 @@ def default_jobs() -> int:
     Falls back to 4 when the CPU count is undeterminable. Override with --j.
     """
     return os.cpu_count() or 4
+
+
+def runtime_output_flatten_args(build_dir: str) -> list[str]:
+    """CMake -D flags that flatten a multi-config build's runtime artifacts
+    (executables, and on Windows the DLLs of shared libraries) into
+    ``build_dir``.
+
+    Multi-config generators (Windows/Visual Studio) append ``/<Config>`` to
+    the output directory even when it is set explicitly - only the per-config
+    variants (CMAKE_RUNTIME_OUTPUT_DIRECTORY_<CONFIG>) suppress the suffix
+    (verified with CMake 4.5 / Ninja Multi-Config). Single-config generators
+    (Linux/macOS) already emit into the target's own directory, so no flags
+    are returned and the build layout is untouched.
+    """
+    if SYSTEM != "windows":
+        return []
+    return [
+        f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_{cfg}={build_dir}"
+        for cfg in ("RELEASE", "DEBUG", "RELWITHDEBINFO", "MINSIZEREL")
+    ]

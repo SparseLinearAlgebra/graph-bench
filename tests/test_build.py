@@ -852,7 +852,45 @@ def test_build_all_preflight_failure(monkeypatch, capsys):
     assert "cmake" in capsys.readouterr().out
 
 
+# --- multi-config (Windows) output flattening ---------------------------------
+
+
+def test_runtime_output_flatten_args_empty_off_windows(monkeypatch):
+    # Single-config platforms (Linux/macOS): no flags, so the default layout
+    # (executables in the target's own directory) is untouched.
+    for system in ("linux", "macos"):
+        monkeypatch.setattr(config, "SYSTEM", system)
+        assert config.runtime_output_flatten_args("/b") == []
+
+
+def test_runtime_output_flatten_args_windows_per_config(monkeypatch):
+    # Windows (multi-config VS generator): per-config variants for every
+    # standard config. The base CMAKE_RUNTIME_OUTPUT_DIRECTORY is NOT enough:
+    # the multi-config generator appends /<Config> to it even when set
+    # explicitly (verified with CMake 4.5 / Ninja Multi-Config).
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    assert config.runtime_output_flatten_args("/b") == [
+        f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_{cfg}=/b"
+        for cfg in ("RELEASE", "DEBUG", "RELWITHDEBINFO", "MINSIZEREL")
+    ]
+
+
 # --- GraphBLAS configure ------------------------------------------------------
+
+
+def test_gb_library_candidates_accept_msvc_name_on_windows(monkeypatch):
+    # The MSVC generator drops the 'lib' prefix (graphblas.dll); on Windows
+    # both names are accepted, on other platforms only libgraphblas.<ext>.
+    # (LIBRARY_EXT is fixed at import time, so patch it alongside SYSTEM.)
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    monkeypatch.setattr(config, "LIBRARY_EXT", ".dll")
+    assert build_lagraph._gb_library_candidates("/b") == [
+        "/b/libgraphblas.dll",
+        "/b/graphblas.dll",
+    ]
+    monkeypatch.setattr(config, "SYSTEM", "linux")
+    monkeypatch.setattr(config, "LIBRARY_EXT", ".so")
+    assert build_lagraph._gb_library_candidates("/b") == ["/b/libgraphblas.so"]
 
 
 def test_build_graphblas_configures_compact(monkeypatch, tmp_path):

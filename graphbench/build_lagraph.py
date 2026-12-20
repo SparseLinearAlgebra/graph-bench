@@ -52,6 +52,19 @@ def _source_head(src_dir: str) -> str | None:
     return out.decode("ascii").strip()
 
 
+def _gb_library_candidates(gb_build: str) -> list[str]:
+    """Candidate paths of the built GraphBLAS shared library.
+
+    The Makefiles/Ninja/MinGW generators name it libgraphblas.<ext>; the MSVC
+    generator drops the 'lib' prefix (graphblas.dll), so on Windows both are
+    accepted (the default VS generator works too).
+    """
+    names = ["libgraphblas" + config.LIBRARY_EXT]
+    if config.SYSTEM == "windows":
+        names.append("graphblas" + config.LIBRARY_EXT)
+    return [os.path.join(gb_build, name) for name in names]
+
+
 def build_graphblas(
     output_directory: str, env_vars: dict[str, str], jobs: int, force_rebuild: bool
 ) -> tuple[str, str]:
@@ -60,9 +73,14 @@ def build_graphblas(
 
     gb_include = os.path.join(output_directory, "Include")
     gb_build = os.path.join(output_directory, "build")
-    gb_library = os.path.join(gb_build, "libgraphblas" + config.LIBRARY_EXT)
 
-    already_built = check_paths_exist([gb_include, gb_library])
+    def _find_gb_library() -> str | None:
+        for candidate in _gb_library_candidates(gb_build):
+            if os.path.exists(candidate):
+                return candidate
+        return None
+
+    gb_library = _find_gb_library()
 
     # After a dependabot bump, actions/checkout's submodule reset restores
     # the TRACKED sources (including Include/GraphBLAS.h) to the new version,
@@ -89,7 +107,7 @@ def build_graphblas(
             )
             force_rebuild = True
 
-    if already_built and not force_rebuild:
+    if os.path.exists(gb_include) and gb_library is not None and not force_rebuild:
         print(f"GraphBLAS already built: include: `{gb_include}`, library: `{gb_library}`")
         return gb_include, gb_library
 
@@ -124,15 +142,20 @@ def build_graphblas(
     # (64% of the tree) in favor of the CPU JIT, which covers the standard
     # semirings our benchmarks use (bfs/sssp/pr/tc). Roughly halves the
     # GraphBLAS compile phase on small hosts.
-    subprocess.check_call(["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"], cwd=gb_build, env=env)
+    subprocess.check_call(
+        ["cmake", "..", "-DGRAPHBLAS_COMPACT=ON", *config.runtime_output_flatten_args(gb_build)],
+        cwd=gb_build,
+        env=env,
+    )
     make_jobs_arg = []
     if jobs != 0:
         make_jobs_arg.append(f"-j{jobs}")
 
     subprocess.check_call(["make"] + make_jobs_arg, cwd=gb_build, env=env)
 
-    if not check_paths_exist([gb_library]):
-        raise Exception(f"GraphBLAS library was not found in the {gb_library}")
+    gb_library = _find_gb_library()
+    if gb_library is None:
+        raise Exception(f"GraphBLAS library was not found in the {gb_build}")
 
     # Record what this build was made from (a fresh clone was not a git repo
     # when probed above, so re-probe before giving up on the marker).
@@ -204,7 +227,9 @@ def build_lagraph(
     graphblas_library = os.path.abspath(graphblas_library)
     lagraph_root = os.path.abspath(lagraph_root)
 
-    config = {
+    # Named config_summary (not config): a local `config` would shadow the
+    # module import used below for the flatten flags.
+    config_summary = {
         "GraphBLAS include": graphblas_include,
         "GraphBLAS library": graphblas_library,
         "LaGraph root     ": lagraph_root,
@@ -212,7 +237,7 @@ def build_lagraph(
 
     print(
         "Building LaGraph with configuration:",
-        "\n".join(map(lambda kv: f"{kv[0]}: `{kv[1]}`", config.items())),
+        "\n".join(map(lambda kv: f"{kv[0]}: `{kv[1]}`", config_summary.items())),
         sep="\n",
     )
 
@@ -243,6 +268,11 @@ def build_lagraph(
             "..",
             f"-DGRAPHBLAS_INCLUDE_DIR={graphblas_include}",
             f"-DGRAPHBLAS_LIBRARY={graphblas_library}",
+            # Flatten a multi-config (Windows/VS) build's executables into the
+            # demos dir (where the driver/verify look; the default multi-config
+            # layout would be <dir>/<Config>/). No-op on single-config
+            # platforms.
+            *config.runtime_output_flatten_args(targets_dir),
         ],
         cwd=lagraph_build_dir,
         env=env,

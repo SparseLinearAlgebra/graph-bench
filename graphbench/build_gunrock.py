@@ -732,6 +732,12 @@ def build(args):
             str(bdir),
             *backend_flags,
             arch_flag,
+            # Flatten a multi-config (Windows/VS) build's executables into
+            # <bdir>/bin (where the driver looks; gunrock's own
+            # EXECUTABLE_OUTPUT_PATH already points there, but the multi-config
+            # generator appends /<Config> unless the per-config variants are
+            # set). No-op on single-config platforms.
+            *config.runtime_output_flatten_args(str(bdir / "bin")),
         ]
         if rocm_ref:
             cmake_cmd.append(f"-DROCM_LIBRARIES_REF={rocm_ref}")
@@ -741,8 +747,11 @@ def build(args):
             _ensure_rocm_version_headers()
             if _apply_rocm_nv_if_target_patch() != 0:
                 return 1
+        # --config Release: multi-config generators (Windows/VS) default to
+        # Debug, which is wrong for benchmark binaries; a no-op on
+        # single-config generators (the build type is fixed at configure).
         subprocess.check_call(
-            ["cmake", "--build", str(bdir)]
+            ["cmake", "--build", str(bdir), "--config", "Release"]
             + list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS]))
             + ["-j", str(args.j)]
         )
