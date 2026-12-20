@@ -265,8 +265,9 @@ def main(argv=None):
     )
     parser.add_argument(
         "--gb_build",
-        default=str(SUITESPRSE_PATH),
-        help="Clone GraphBLAS to the `gb_build` and use this version to build LaGraph",
+        default=None,
+        help="Clone GraphBLAS to the `gb_build` dir and use this version to build LaGraph "
+        "(default: deps/graphblas, the in-repo submodule)",
     )
     parser.add_argument(
         "--gb_download",
@@ -300,6 +301,12 @@ def main(argv=None):
 
     if args.jobs < 0:
         raise Exception("`jobs` must be non-negative")
+
+    # No source option at all -> the historical default: a source build in
+    # the in-repo submodule (deps/graphblas). The substitution must happen
+    # before the exactly-one check below (and every other use of args.gb_build).
+    if args.gb_build is None and args.gb_download is None and args.gb_include is None:
+        args.gb_build = str(SUITESPRSE_PATH)
 
     gb_download = args.gb_download is not None
     gb_build = args.gb_build is not None

@@ -905,3 +905,77 @@ def test_gb_download_no_warning_on_x86_64(monkeypatch, capsys):
         monkeypatch.setattr(build_lagraph.platform, "machine", lambda m=machine: m)
         assert build_lagraph.warn_if_prebuilt_unsupported() is False
         assert capsys.readouterr().out == ""
+
+
+# --- GraphBLAS source-option selection (main-level) ---------------------------
+
+
+def _lg_dir(tmp_path):
+    lg = tmp_path / "lagraph"
+    lg.mkdir(exist_ok=True)
+    return str(lg)
+
+
+def test_gb_options_none_defaults_to_submodule_source_build(monkeypatch, tmp_path):
+    # No source option -> the historical default: a source build in
+    # deps/graphblas (the in-repo submodule).
+    calls = {}
+
+    def fake_build_graphblas(out, env, jobs, force):
+        calls["gb_build"] = out
+        return ("/inc", "/lib")
+
+    monkeypatch.setattr(build_lagraph, "build_graphblas", fake_build_graphblas)
+    monkeypatch.setattr(build_lagraph, "build_lagraph", lambda *a, **k: None)
+    build_lagraph.main(["--lg", _lg_dir(tmp_path)])
+    assert calls["gb_build"] == str(build_lagraph.SUITESPRSE_PATH)
+
+
+def test_gb_download_option_gets_past_check(monkeypatch, tmp_path):
+    # Regression: --gb_download used to ALWAYS raise "exactly one option"
+    # because --gb_build had a non-None default (args.gb_build is not None
+    # was always true).
+    calls = {}
+
+    def fake_install(url, out, ignore):
+        calls["gb_download"] = out
+        return ("/inc", "/lib")
+
+    monkeypatch.setattr(build_lagraph, "install_graphblas", fake_install)
+    monkeypatch.setattr(build_lagraph, "warn_if_prebuilt_unsupported", lambda: False)
+    monkeypatch.setattr(build_lagraph, "build_lagraph", lambda *a, **k: None)
+    build_lagraph.main(["--gb_download", str(tmp_path / "grb"), "--lg", _lg_dir(tmp_path)])
+    assert calls["gb_download"] == str(tmp_path / "grb")
+
+
+def test_gb_include_and_library_get_past_check(monkeypatch, tmp_path):
+    calls = {}
+    monkeypatch.setattr(
+        build_lagraph,
+        "validate_graphblas",
+        lambda inc, lib: calls.setdefault("local", (inc, lib)),
+    )
+    monkeypatch.setattr(build_lagraph, "build_lagraph", lambda *a, **k: None)
+    build_lagraph.main(["--gb_include", "/inc", "--gb_library", "/lib", "--lg", _lg_dir(tmp_path)])
+    assert calls["local"] == ("/inc", "/lib")
+
+
+def test_gb_two_explicit_options_still_raises(monkeypatch, tmp_path):
+    # Explicit combinations remain mutually exclusive.
+    with pytest.raises(Exception, match="exactly one option"):
+        build_lagraph.main(
+            ["--gb_build", "/gb", "--gb_download", "/grb", "--lg", _lg_dir(tmp_path)]
+        )
+    with pytest.raises(Exception, match="exactly one option"):
+        build_lagraph.main(
+            [
+                "--gb_include",
+                "/inc",
+                "--gb_library",
+                "/lib",
+                "--gb_build",
+                "/gb",
+                "--lg",
+                _lg_dir(tmp_path),
+            ]
+        )
