@@ -175,6 +175,27 @@ def test_verify_unknown_algo_exits_listing_available(monkeypatch):
     assert "bfs" in msg  # available algos are listed
 
 
+def test_verify_unknown_device_exits_listing_available(monkeypatch):
+    # --device with a typo'd id must exit with the host's device ids, not
+    # silently verify nothing (0 PASS, 0 FAIL, exit 0).
+    monkeypatch.setattr(verify, "load_hosts", lambda: HOSTS)
+    with pytest.raises(SystemExit) as exc:
+        verify.main(["--host", "testhost", "--device", "bogus"])
+    msg = str(exc.value.code)
+    assert "bogus" in msg
+    assert "host-cpu" in msg and "rx6750xt" in msg
+
+
+def test_verify_device_filter_on_deviceless_host_keeps_old_behavior(monkeypatch):
+    # A host that genuinely has no devices: an empty selection is not an
+    # error - verify proceeds and exits 0 with no cells.
+    empty_host = {"id": "emptyhost", "cpu": I7_4790, "devices": [], "tools": {}}
+    monkeypatch.setattr(verify, "load_hosts", lambda: [empty_host])
+    with pytest.raises(SystemExit) as exc:
+        verify.main(["--host", "emptyhost", "--device", "bogus"])
+    assert exc.value.code == 0
+
+
 # --- executable lookup (platform extension) ----------------------------------
 
 

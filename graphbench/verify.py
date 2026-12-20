@@ -269,11 +269,19 @@ def main(argv=None):
     except hostmatch.HostResolutionError as e:
         sys.exit(str(e))
 
-    devices = (
-        host["devices"]
-        if args.device == "all"
-        else [d for d in host["devices"] if d["id"] in [x.strip() for x in args.device.split(",")]]
-    )
+    if args.device == "all":
+        devices = host["devices"]
+    else:
+        wanted = [x.strip() for x in args.device.split(",")]
+        devices = [d for d in host["devices"] if d["id"] in wanted]
+        if not devices and host["devices"]:
+            # A typo'd --device must not silently verify nothing (0 PASS,
+            # 0 FAIL, exit 0): the host has devices, so an empty selection
+            # means every requested id was unknown.
+            sys.exit(
+                f"Unknown device(s) {sorted(set(wanted))} for host '{host['id']}'. "
+                f"Available: {[d['id'] for d in host['devices']]}"
+            )
     algos = dataset.ALGORITHMS if args.algo == "all" else [a.strip() for a in args.algo.split(",")]
     unknown = set(algos) - set(dataset.ALGORITHMS)
     if unknown:
