@@ -1,22 +1,54 @@
 """Tests for render_figures data logic (pure stdlib; no matplotlib needed)."""
 
+import json
+
+import pytest
+
 from graphbench import render_figures as rf
+
+HOSTS = [
+    {
+        "id": "h1",
+        "devices": [
+            {"id": "host-cpu", "type": "cpu"},
+            {"id": "pocl-cpu", "type": "cpu", "opencl": {"platform": 0, "device": 1}},
+            {"id": "v100", "type": "gpu", "cores": 5120, "opencl": {"platform": 0, "device": 0}},
+        ],
+    }
+]
+
+
+def _write_data(tmp_path, monkeypatch, runs, hosts=None, graphs=("g1",)):
+    """Point render_figures at synthetic data files in tmp_path."""
+    (tmp_path / "hosts.json").write_text(
+        json.dumps({"hosts": hosts if hosts is not None else HOSTS})
+    )
+    lines = [json.dumps(r) for r in runs]
+    (tmp_path / "runs.jsonl").write_text("\n".join(lines) + ("\n" if lines else ""))
+    (tmp_path / "dataset.json").write_text(
+        json.dumps({"graphs": [{"source-file": f"{g}.mtx", "size": "1 1 100"} for g in graphs]})
+    )
+    monkeypatch.setattr(rf, "HOSTS_FILE", tmp_path / "hosts.json")
+    monkeypatch.setattr(rf, "RUNS_FILE", tmp_path / "runs.jsonl")
+    monkeypatch.setattr(rf, "DATASET_FILE", tmp_path / "dataset.json")
+    return tmp_path
+
+
+def _rec_dict(host, dev, tool, algo, graph, avg_ms, ts="2026-01-01T00:00:00Z"):
+    return {
+        "ts": ts,
+        "host": host,
+        "device": dev,
+        "tool": tool,
+        "algo": algo,
+        "graph": graph,
+        "status": "ok",
+        "avg_ms": avg_ms,
+    }
 
 
 def _rec(host, dev, tool, algo, graph, avg_ms, ts="2026-01-01T00:00:00Z"):
-    return (
-        (host, dev, tool, algo, graph),
-        {
-            "host": host,
-            "device": dev,
-            "tool": tool,
-            "algo": algo,
-            "graph": graph,
-            "status": "ok",
-            "avg_ms": avg_ms,
-            "ts": ts,
-        },
-    )
+    return ((host, dev, tool, algo, graph), _rec_dict(host, dev, tool, algo, graph, avg_ms, ts))
 
 
 BASE_KEY = ("h1", "host-cpu", "lagraph", "bfs")
@@ -57,3 +89,23 @@ def test_speedup_series_zero_avg_baseline_is_skipped():
 def test_speedup_series_missing_records_are_skipped():
     rec = dict([_rec("h1", "v100", "spla", "bfs", "g1", 2.0)])
     assert rf.speedup_series(rec, "h1", "v100", "spla", "bfs", ["g1"], BASE_KEY) == [None]
+
+
+def test_main_empty_common_set_exits_without_writing(tmp_path, monkeypatch, capsys):
+    # A host without ok records on the required platforms must not produce
+    # three empty figures: error + non-zero exit, nothing written.
+    _write_data(
+        tmp_path,
+        monkeypatch,
+        [_rec_dict("h1", "v100", "spla", "bfs", "g1", 2.0)],  # no lagraph records
+    )
+    monkeypatch.setattr(rf, "HAS_FIGURES_EXTRA", True)
+    outdir = tmp_path / "figs"
+    with pytest.raises(SystemExit) as exc:
+        rf.main(["--outdir", str(outdir), "--host", "h1"])
+    assert exc.value.code != 0
+    written = list(outdir.iterdir()) if outdir.exists() else []
+    assert written == []
+    err = capsys.readouterr().err
+    assert "refusing to write empty figures" in err
+    assert "'h1'" in err

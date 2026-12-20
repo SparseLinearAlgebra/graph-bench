@@ -42,6 +42,7 @@ Usage:
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 from . import config
@@ -346,6 +347,18 @@ def main(argv=None):
     pairs = gpu_pairs(rec)
     ipairs = igpu_pairs(rec)
     gs = common_graphs(rec, graphs, pairs, ipairs, args.host)
+    if not gs:
+        # Writing three empty figures (and committing them over the
+        # publication figures in docs/figures/) would silently corrupt the
+        # published results; fail loudly instead.
+        print(
+            f"error: no graphs with ok records on every required platform for host "
+            f"'{args.host}' (lagraph+spla on host-cpu/pocl-cpu, spla+gunrock on v100, "
+            f"plus the GPU/iGPU device pairs); refusing to write empty figures. "
+            f"Check that the host has ok records on all of these platforms.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     print(f"common graphs ({len(gs)}): {', '.join(gs)}")
     fig_nvidia_comparison(rec, graphs, gs, outdir / "nvidia_comparison.png", formats, args.host)
     fig_gpu_scalability(rec, graphs, hosts, pairs, gs, outdir / "gpu_scalability.png", formats)
