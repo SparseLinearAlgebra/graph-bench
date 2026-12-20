@@ -136,24 +136,37 @@ def clean_cpu(cpu):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def pick_host_for_device(rec, d):
+    """(host, device) for a GPU/iGPU device id, or None when the device
+    has no spla ok records. When the device has records on several
+    hosts, pick deterministically (most ok records; tie ->
+    lexicographically smallest host id) and warn, instead of silently
+    dropping the device from the figure."""
+    counts: dict[str, int] = {}
+    for r in rec.values():
+        if r["tool"] == "spla" and r["device"] == d:
+            counts[r["host"]] = counts.get(r["host"], 0) + 1
+    if not counts:
+        return None
+    if len(counts) > 1:
+        best = min(counts, key=lambda h: (-counts[h], h))
+        print(
+            f"warning: device '{d}' has spla ok records on {len(counts)} hosts "
+            f"({', '.join(sorted(counts))}); using '{best}' ({counts[best]} records)",
+            file=sys.stderr,
+        )
+        return (best, d)
+    return (next(iter(counts)), d)
+
+
 def gpu_pairs(rec):
     """(host, device) for each GPU device, in GPU_DEVICES order."""
-    pairs = []
-    for d in GPU_DEVICES:
-        hs = {r["host"] for r in rec.values() if r["tool"] == "spla" and r["device"] == d}
-        if len(hs) == 1:
-            pairs.append((next(iter(hs)), d))
-    return pairs
+    return [p for p in (pick_host_for_device(rec, d) for d in GPU_DEVICES) if p]
 
 
 def igpu_pairs(rec):
     """(host, device) for each iGPU device, in IGPU_DEVICES order."""
-    pairs = []
-    for d in IGPU_DEVICES:
-        hs = {r["host"] for r in rec.values() if r["tool"] == "spla" and r["device"] == d}
-        if len(hs) == 1:
-            pairs.append((next(iter(hs)), d))
-    return pairs
+    return [p for p in (pick_host_for_device(rec, d) for d in IGPU_DEVICES) if p]
 
 
 def common_graphs(rec, graphs, pairs, ipairs, host="ryzen-v100"):

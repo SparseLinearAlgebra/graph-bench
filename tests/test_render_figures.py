@@ -91,6 +91,55 @@ def test_speedup_series_missing_records_are_skipped():
     assert rf.speedup_series(rec, "h1", "v100", "spla", "bfs", ["g1"], BASE_KEY) == [None]
 
 
+def test_pick_host_single_host():
+    rec = dict([_rec("h1", "vega8", "spla", "bfs", "g1", 2.0)])
+    assert rf.pick_host_for_device(rec, "vega8") == ("h1", "vega8")
+
+
+def test_pick_host_no_records():
+    assert rf.pick_host_for_device({}, "vega8") is None
+
+
+def test_pick_host_multi_host_most_records_wins(capsys):
+    rec = dict(
+        [
+            _rec("ha", "vega8", "spla", "bfs", "g1", 2.0),
+            _rec("ha", "vega8", "spla", "sssp", "g1", 2.0),
+            _rec("hb", "vega8", "spla", "bfs", "g1", 2.0),
+        ]
+    )
+    assert rf.pick_host_for_device(rec, "vega8") == ("ha", "vega8")
+    err = capsys.readouterr().err
+    assert "warning" in err and "vega8" in err and "'ha'" in err and "hb" in err
+
+
+def test_pick_host_multi_host_tie_breaks_lexicographically(capsys):
+    rec = dict(
+        [
+            _rec("hb", "vega8", "spla", "bfs", "g1", 2.0),
+            _rec("ha", "vega8", "spla", "bfs", "g1", 2.0),
+        ]
+    )
+    assert rf.pick_host_for_device(rec, "vega8") == ("ha", "vega8")
+    assert "warning" in capsys.readouterr().err
+
+
+def test_gpu_pairs_multi_host_device_not_dropped(capsys):
+    # A device with spla ok records on two hosts used to vanish from the
+    # scalability figure with no warning; it must be picked deterministically.
+    rec = dict(
+        [
+            _rec("ha", "vega8", "spla", "bfs", "g1", 2.0),
+            _rec("hb", "vega8", "spla", "bfs", "g1", 2.0),
+            _rec("h1", "v100", "spla", "bfs", "g1", 2.0),
+        ]
+    )
+    pairs = rf.gpu_pairs(rec)
+    assert ("ha", "vega8") in pairs
+    assert ("h1", "v100") in pairs
+    assert "warning" in capsys.readouterr().err
+
+
 def test_main_empty_common_set_exits_without_writing(tmp_path, monkeypatch, capsys):
     # A host without ok records on the required platforms must not produce
     # three empty figures: error + non-zero exit, nothing written.
