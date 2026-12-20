@@ -147,11 +147,18 @@ def build_graphblas(
         cwd=gb_build,
         env=env,
     )
-    make_jobs_arg = []
+    parallel_arg = []
     if jobs != 0:
-        make_jobs_arg.append(f"-j{jobs}")
+        parallel_arg.append(f"--parallel={jobs}")
 
-    subprocess.check_call(["make"] + make_jobs_arg, cwd=gb_build, env=env)
+    # cmake --build (not a bare `make`): generator-agnostic, so the build
+    # works with whatever generator CMake picked (Unix Makefiles on Linux,
+    # MinGW Makefiles on the Windows CI, Visual Studio on a Windows dev box).
+    # --config Release: multi-config generators default to Debug, which is
+    # wrong for benchmark binaries; a no-op on single-config generators.
+    subprocess.check_call(
+        ["cmake", "--build", ".", "--config", "Release"] + parallel_arg, cwd=gb_build, env=env
+    )
 
     gb_library = _find_gb_library()
     if gb_library is None:
@@ -278,11 +285,18 @@ def build_lagraph(
         env=env,
     )
 
-    make_jobs_arg = []
+    parallel_arg = []
     if jobs != 0:
-        make_jobs_arg.append(f"-j{jobs}")
+        parallel_arg.append(f"--parallel={jobs}")
 
-    subprocess.check_call(["make"] + make_jobs_arg, cwd=lagraph_build_dir)
+    # cmake --build (not a bare `make`): generator-agnostic, so the build
+    # works with whatever generator CMake picked (Unix Makefiles on Linux,
+    # MinGW Makefiles on the Windows CI, Visual Studio on a Windows dev box).
+    # --config Release: multi-config generators default to Debug, which is
+    # wrong for benchmark binaries; a no-op on single-config generators.
+    subprocess.check_call(
+        ["cmake", "--build", ".", "--config", "Release"] + parallel_arg, cwd=lagraph_build_dir
+    )
 
     if not check_paths_exist(targets_paths):
         raise Exception(

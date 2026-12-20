@@ -913,14 +913,18 @@ def test_build_graphblas_configures_compact(monkeypatch, tmp_path):
 
     def fake_check_call(cmd, **kw):
         calls.append(list(cmd))
-        if cmd[0] == "make":
+        if cmd[0] == "cmake" and cmd[1] == "--build":
             state["built"] = True
 
     monkeypatch.setattr(build_lagraph.os.path, "exists", fake_exists)
     monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
     build_lagraph.build_graphblas(str(out), {}, 4, False)
-    cmake_calls = [c for c in calls if c[0] == "cmake"]
-    assert cmake_calls == [["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"]]
+    configure_calls = [c for c in calls if c[0] == "cmake" and c[1] != "--build"]
+    build_calls = [c for c in calls if c[0] == "cmake" and c[1] == "--build"]
+    assert configure_calls == [["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"]]
+    # The build is driven by cmake --build (generator-agnostic: Unix Makefiles
+    # on Linux, Visual Studio on the Windows CI), not a bare `make`.
+    assert build_calls == [["cmake", "--build", ".", "--config", "Release", "--parallel=4"]]
 
 
 # --- prebuilt GraphBLAS download guard (x86-64 only) --------------------------
@@ -1105,7 +1109,7 @@ def test_build_graphblas_writes_marker_after_build(monkeypatch, tmp_path):
     (out / "Include").mkdir(parents=True)  # "cloned" but not built yet
 
     def fake_check_call(cmd, **kw):
-        if cmd[0] == "make":
+        if cmd[0] == "cmake" and cmd[1] == "--build":
             (out / "build" / "libgraphblas.so").write_text("x")
 
     monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
@@ -1125,7 +1129,7 @@ def test_build_graphblas_fresh_clone_reprobes_and_writes_marker(monkeypatch, tmp
     probes = 0
 
     def fake_check_call(cmd, **kw):
-        if cmd[0] == "make":
+        if cmd[0] == "cmake" and cmd[1] == "--build":
             (out / "build" / "libgraphblas.so").write_text("x")
 
     def fake_check_output(cmd, **kw):
