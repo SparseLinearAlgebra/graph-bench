@@ -3,6 +3,9 @@
 import os
 import shutil
 import subprocess
+import tarfile
+import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -100,13 +103,13 @@ def test_detect_hip_arch_unavailable(monkeypatch):
 
 
 def test_resolve_arch_explicit_wins(monkeypatch, capsys):
-    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: "61")
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: ["61"])
     assert build_gunrock.resolve_arch("nvidia", "80") == "80"
     assert "Auto-detected" not in capsys.readouterr().out
 
 
 def test_resolve_arch_auto(monkeypatch, capsys):
-    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: "61")
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: ["61"])
     assert build_gunrock.resolve_arch("nvidia", None) == "61"
     assert "Auto-detected" in capsys.readouterr().out
 
@@ -115,41 +118,109 @@ def test_resolve_arch_fails_when_detection_fails(monkeypatch):
     # No explicit --arch and detection impossible -> fail with an actionable
     # error (a guessed arch compiles but cannot run on a newer GPU, e.g.
     # Blackwell sm_121, so the old silent fallback was a trap).
-    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: [])
     with pytest.raises(build_gunrock.ArchDetectionError) as exc:
         build_gunrock.resolve_arch("nvidia", None)
     msg = str(exc.value)
     assert "--arch" in msg
     assert "121" in msg  # concrete Blackwell example
     assert "gfx90a" in msg  # concrete AMD example
-    monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: None)
+    monkeypatch.setattr(build_gunrock, "detect_hip_archs", lambda: [])
     with pytest.raises(build_gunrock.ArchDetectionError):
         build_gunrock.resolve_arch("amd", None)
 
 
 def test_resolve_arch_explicit_wins_when_detection_fails(monkeypatch):
     # An explicit --arch always wins, even when auto-detection is impossible.
-    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: [])
     assert build_gunrock.resolve_arch("nvidia", "121") == "121"
-    monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: None)
+    monkeypatch.setattr(build_gunrock, "detect_hip_archs", lambda: [])
     assert build_gunrock.resolve_arch("amd", "gfx90a") == "gfx90a"
 
 
-def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys):
+def test_resolve_arch_detects_once(monkeypatch):
+    # The detector must run exactly once (nvidia-smi / rocminfo are not
+    # free): the old code ran it twice -- singular for the value, plural for
+    # the multi-arch warning.
+    calls = []
+
+    def fake_archs():
+        calls.append(1)
+        return ["86"]
+
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", fake_archs)
+    assert build_gunrock.resolve_arch("nvidia", None) == "86"
+    assert calls == [1]
+
+
+def test_detect_cuda_archs_distinct_sorted(monkeypatch):
+    # Duplicate GPUs collapse; the sort is numeric (10.0 > 9.0), not
+    # lexicographic.
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: "6.1\n8.6\n6.1\n9.0\n10.0\n")
+    assert build_gunrock.detect_cuda_archs() == ["61", "86", "90", "100"]
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: None)
+    assert build_gunrock.detect_cuda_archs() == []
+
+
+def test_detect_hip_archs_distinct_first_seen(monkeypatch):
+    rocminfo = (
+        "Agent 1\n  Name: gfx1031\n  Target: gfx1031\n"
+        "Agent 2\n  Name: gfx90a\n  Target: gfx90a\n"
+        "Agent 3\n  Name: gfx1031\n  Target: gfx1031\n"
+    )
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: rocminfo)
+    assert build_gunrock.detect_hip_archs() == ["gfx1031", "gfx90a"]
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: None)
+    assert build_gunrock.detect_hip_archs() == []
+
+
+def test_resolve_arch_multi_arch_warns_nvidia(monkeypatch, capsys):
+    # A host with GPUs of different compute capabilities: the build targets
+    # the highest only, and the warning names the consequence (runtime
+    # 'no kernel image' on the other GPU) and the fix (--arch "61;86").
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: ["61", "86"])
+    assert build_gunrock.resolve_arch("nvidia", None) == "86"
+    out = capsys.readouterr().out
+    assert "warning" in out
+    assert "61, 86" in out
+    assert '--arch "61;86"' in out
+    assert "no kernel image" in out
+
+
+def test_resolve_arch_multi_arch_warns_amd(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_hip_archs", lambda: ["gfx1031", "gfx90a"])
+    assert build_gunrock.resolve_arch("amd", None) == "gfx1031"
+    out = capsys.readouterr().out
+    assert "warning" in out
+    assert "gfx1031, gfx90a" in out
+    assert '--arch "gfx1031;gfx90a"' in out
+
+
+def test_resolve_arch_single_arch_no_warning(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: ["86"])
+    assert build_gunrock.resolve_arch("nvidia", None) == "86"
+    assert "warning" not in capsys.readouterr().out
+
+
+def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys, tmp_path):
     # build() converts the detection failure into a clean error BEFORE
     # invoking CMake (no guessed-arch build that later fails at runtime).
     from types import SimpleNamespace
 
+    gunrock = tmp_path / "gunrock"
+    gunrock.mkdir()
+    (gunrock / "CMakeLists.txt").touch()
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
     monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
     monkeypatch.setattr(build_gunrock, "apply_patches", lambda: 0)
     monkeypatch.setattr(build_gunrock, "_apply_msvc_stdcxxfs_patch", lambda: 0)
     monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: [])
 
     def no_cmake(*args, **kwargs):
         raise AssertionError("cmake must not be invoked when the arch is undetected")
 
-    monkeypatch.setattr(build_gunrock.subprocess, "check_call", no_cmake)
+    monkeypatch.setattr(build_gunrock, "_run_streaming", no_cmake)
     args = SimpleNamespace(
         backend="nvidia",
         arch=None,
@@ -164,6 +235,170 @@ def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "error" in out
     assert "--arch" in out
+
+
+# --- uninitialized submodule (empty deps/<tool> dir) --------------------------
+
+
+def test_build_gunrock_uninitialized_submodule_clear_error(monkeypatch, capsys, tmp_path):
+    # deps/gunrock is an empty dir (uninitialized submodule): a clear
+    # "initialize the submodule" error, not a CMake mystery.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")  # absent
+
+    def no_cmake(*args, **kwargs):
+        raise AssertionError("cmake must not be invoked without a checkout")
+
+    monkeypatch.setattr(build_gunrock, "_run_streaming", no_cmake)
+    args = SimpleNamespace(
+        backend="nvidia",
+        arch="61",
+        cc=None,
+        cxx=None,
+        cudacxx=None,
+        tests=None,
+        extra_cmake=[],
+        j=4,
+    )
+    assert build_gunrock.build(args) == 1
+    out = capsys.readouterr().out
+    assert "git submodule update --init deps/gunrock" in out
+
+
+def test_build_spla_uninitialized_submodule_clear_error(monkeypatch, capsys, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_spla, "SPLA_PATH", tmp_path / "spla")  # absent
+
+    def no_cmake(*args, **kwargs):
+        raise AssertionError("cmake must not be invoked without a checkout")
+
+    monkeypatch.setattr(build_spla.subprocess, "check_call", no_cmake)
+    assert build_spla.build(SimpleNamespace(j=4)) == 1
+    out = capsys.readouterr().out
+    assert "git submodule update --init deps/spla" in out
+
+
+def test_build_lagraph_uninitialized_submodule_clear_error(tmp_path):
+    # An uninitialized submodule is an EXISTING empty dir: the plain
+    # "path does not exist" check passes, so the CMakeLists.txt check must
+    # catch it with the obvious cause -- as a SystemExit (clean one-line
+    # error on the direct CLI path), not a bare Exception (traceback).
+    lg = tmp_path / "lagraph"
+    lg.mkdir()
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.main(["--lg", str(lg)])
+    assert "error:" in str(exc.value)
+    assert "git submodule update --init deps/lagraph" in str(exc.value)
+
+
+# --- gunrock configure/build failure diagnostics ------------------------------
+
+
+def _gunrock_args(backend="nvidia", **over):
+    from types import SimpleNamespace
+
+    ns = dict(
+        backend=backend,
+        arch=None,
+        cc=None,
+        cxx=None,
+        cudacxx=None,
+        tests=None,
+        extra_cmake=[],
+        j=4,
+        rocm_ref=None,
+    )
+    ns.update(over)
+    return SimpleNamespace(**ns)
+
+
+def _stub_gunrock_checkout(monkeypatch, tmp_path, backend):
+    gunrock = tmp_path / "gunrock"
+    gunrock.mkdir()
+    (gunrock / "CMakeLists.txt").touch()
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_gunrock, "apply_patches", lambda: 0)
+    monkeypatch.setattr(build_gunrock, "_apply_msvc_stdcxxfs_patch", lambda: 0)
+    monkeypatch.setattr(build_gunrock, "_apply_rocm_ref_patch", lambda: 0)
+    monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Linux")
+    if backend == "nvidia":
+        monkeypatch.setattr(build_gunrock, "_check_cuda_host_compat", lambda env: 0)
+        monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: ["86"])
+    else:
+        monkeypatch.setattr(build_gunrock, "_add_rocm_to_prefix_path", lambda env: None)
+        monkeypatch.setattr(build_gunrock, "resolve_rocm_ref", lambda args: None)
+        monkeypatch.setattr(build_gunrock, "detect_hip_archs", lambda: ["gfx90a"])
+
+
+def test_run_streaming_streams_and_keeps_tail(monkeypatch, capsys):
+    rc, tail = build_gunrock._run_streaming(
+        ["sh", "-c", "echo one; echo two; echo three; exit 3"], dict(os.environ)
+    )
+    assert rc == 3
+    assert tail == ["one", "two", "three"]
+    assert "one\ntwo\nthree\n" in capsys.readouterr().out
+
+
+def test_build_gunrock_configure_failure_reports_stage_and_hint(monkeypatch, capsys, tmp_path):
+    # A configure failure (e.g. the AMD rocm-libraries fetch dies on the
+    # network) is reported as CONFIGURE, with the tail of the output and a
+    # backend-specific hint -- not the old generic "Failed to build gunrock".
+    _stub_gunrock_checkout(monkeypatch, tmp_path, "amd")
+
+    def fail_configure(cmd, env, tail=40):
+        return 1, [
+            "CMake Error at cmake/GitCheckout.cmake:42 (message):",
+            "fatal: unable to access 'https://github.com/ROCm/rocm-libraries/'",
+        ]
+
+    monkeypatch.setattr(build_gunrock, "_run_streaming", fail_configure)
+    assert build_gunrock.build(_gunrock_args("amd")) == 1
+    out = capsys.readouterr().out
+    assert "CMake configure failed" in out
+    assert "fatal: unable to access" in out  # the tail is printed
+    assert "rocm-libraries" in out  # the AMD fetch hint
+
+
+def test_build_gunrock_build_failure_reports_stage(monkeypatch, capsys, tmp_path):
+    # A compile/link failure is reported as BUILD (configure succeeded),
+    # with the tail and the OOM/-j hint.
+    _stub_gunrock_checkout(monkeypatch, tmp_path, "nvidia")
+    stages = []
+
+    def fake_run(cmd, env, tail=40):
+        stages.append("build" if cmd[1] == "--build" else "configure")
+        if cmd[1] == "--build":
+            return 1, ["cc1plus: fatal error: Killed signal terminated program cc1plus"]
+        return 0, []
+
+    monkeypatch.setattr(build_gunrock, "_run_streaming", fake_run)
+    assert build_gunrock.build(_gunrock_args("nvidia")) == 1
+    out = capsys.readouterr().out
+    assert stages == ["configure", "build"]
+    assert "build failed" in out
+    assert "configure failed" not in out
+    assert "Killed signal" in out  # the tail is printed
+    assert "lower -j" in out  # the OOM hint
+
+
+def test_build_gunrock_success_runs_both_stages(monkeypatch, tmp_path):
+    _stub_gunrock_checkout(monkeypatch, tmp_path, "nvidia")
+    cmds = []
+
+    def fake_run(cmd, env, tail=40):
+        cmds.append(cmd)
+        return 0, []
+
+    monkeypatch.setattr(build_gunrock, "_run_streaming", fake_run)
+    assert build_gunrock.build(_gunrock_args("nvidia")) == 0
+    assert len(cmds) == 2
+    assert cmds[0][0] == "cmake" and "-B" in cmds[0]  # configure
+    assert cmds[1][1] == "--build"  # build
 
 
 # --- build dir naming (A2 fix) ----------------------------------------------
@@ -196,6 +431,48 @@ def test_preflight_partial(monkeypatch):
     _which(monkeypatch, {"cmake"})
     miss = preflight.missing({"make": "build", "cmake": "configure"})
     assert miss == {"make": "build"}
+
+
+def test_check_jobs_warns_on_absurd_j(monkeypatch, capsys):
+    # An absurd -j (thousands of compiler processes) risks an OOM-killed
+    # build with a confusing 'Killed' error: warn before the build starts.
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 16)
+    preflight.check_jobs(10000)
+    out = capsys.readouterr().out
+    assert "warning" in out
+    assert "10000" in out
+    assert "16 logical CPUs" in out
+
+
+def test_check_jobs_quiet_within_limit(monkeypatch, capsys):
+    # Reasonable values (up to max(32, 2*ncpu)) are not nagged about.
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 16)
+    preflight.check_jobs(32)  # == limit
+    preflight.check_jobs(16)  # == nproc (the default)
+    assert capsys.readouterr().out == ""
+
+
+def test_check_jobs_warns_once_per_process(monkeypatch, capsys):
+    # Orchestrated paths check the same -j more than once (top level +
+    # the lagraph subcommand); the user sees the warning once.
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 16)
+    preflight.check_jobs(10000)
+    preflight.check_jobs(10000)
+    assert capsys.readouterr().out.count("warning") == 1
+
+
+def test_build_all_warns_on_absurd_j(monkeypatch, capsys):
+    # The warning fires at the CLI entry point, before any build starts.
+    _which(monkeypatch, {"cmake", "patch"})
+    monkeypatch.setattr(preflight, "_jobs_warned", False)
+    monkeypatch.setattr(preflight.os, "cpu_count", lambda: 4)
+    monkeypatch.setattr(build_all.build_spla, "build", lambda args: 0)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: None)
+    build_all.main(["--j", "10000"])
+    assert "warning: -j 10000" in capsys.readouterr().out
 
 
 def test_default_jobs_tracks_cpu_count(monkeypatch):
@@ -732,10 +1009,11 @@ def test_apply_rocm_nv_if_target_patch_applies(tmp_path, monkeypatch):
 # --- stale build-dir purge (persistent workspace + toolchain change) ---------
 
 
-def test_purge_stale_build_dir_wipes_when_compiler_missing(tmp_path):
+def test_purge_stale_build_dir_deletes_cache_when_compiler_missing(tmp_path):
     # A persistent-workspace build dir whose cached compiler was removed by a
-    # toolchain upgrade (e.g. ROCm 6.4.2 -> 7.2.4) is wiped so CMake
-    # reconfigures against the current toolchain.
+    # toolchain upgrade (e.g. ROCm 6.4.2 -> 7.2.4) has its stale cache
+    # deleted so CMake reconfigures against the current toolchain; the rest
+    # of the build dir is left intact.
     bdir = tmp_path / "build-amd"
     bdir.mkdir()
     (bdir / "CMakeCache.txt").write_text(
@@ -744,7 +1022,8 @@ def test_purge_stale_build_dir_wipes_when_compiler_missing(tmp_path):
     )
     (bdir / "artifact.o").write_text("x")
     build_gunrock._purge_stale_build_dir(bdir, "amd")
-    assert not bdir.exists()
+    assert not (bdir / "CMakeCache.txt").exists()
+    assert (bdir / "artifact.o").is_file()
 
 
 def test_purge_stale_build_dir_keeps_when_compiler_exists(tmp_path):
@@ -774,7 +1053,144 @@ def test_purge_stale_build_dir_nvidia_uses_cuda_compiler(tmp_path):
         "CMAKE_CUDA_COMPILER:FILEPATH=/nonexistent/cuda/bin/nvcc\n"
     )
     build_gunrock._purge_stale_build_dir(bdir, "nvidia")
-    assert not bdir.exists()
+    assert not (bdir / "CMakeCache.txt").exists()
+
+
+# --- stale CMake cache: moved source dir (shared helper) ----------------------
+
+
+def test_purge_stale_cache_deletes_cache_on_source_mismatch(tmp_path):
+    # A relocated checkout leaves CMAKE_HOME_DIRECTORY pointing at the old
+    # path: delete the cache (CMakeCache.txt + CMakeFiles/) so CMake
+    # reconfigures instead of failing cryptically -- but keep the rest of
+    # the build dir, including git-tracked files (the GraphBLAS build dir
+    # holds a tracked build/.gitignore placeholder).
+    bdir = tmp_path / "build"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={tmp_path}/old-location\n")
+    (bdir / "CMakeFiles").mkdir()
+    (bdir / "CMakeFiles" / "CMakeCXXCompiler.cmake").write_text("x")
+    (bdir / ".gitignore").write_text("*")  # the tracked placeholder
+    (bdir / "artifact.o").write_text("x")
+    preflight.purge_stale_cmake_cache(bdir, tmp_path / "new-location")
+    assert not (bdir / "CMakeCache.txt").exists()
+    assert not (bdir / "CMakeFiles").exists()
+    assert (bdir / ".gitignore").is_file()  # tracked content survives
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_purge_stale_cache_keeps_matching_source(tmp_path):
+    bdir = tmp_path / "build"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={tmp_path / 'src'}\n")
+    (bdir / "artifact.o").write_text("x")
+    preflight.purge_stale_cmake_cache(bdir, tmp_path / "src")
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_purge_stale_cache_relative_source_matches_absolute(tmp_path, monkeypatch):
+    # Callers may pass a relative source dir; CMake records an absolute path.
+    # Compared after abspath, they must match (no spurious wipe).
+    src = tmp_path / "src"
+    bdir = src / "build"
+    bdir.mkdir(parents=True)
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={src}\n")
+    (bdir / "artifact.o").write_text("x")
+    monkeypatch.chdir(tmp_path)
+    preflight.purge_stale_cmake_cache("src/build", "src")
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_purge_stale_cache_noop_without_cache(tmp_path):
+    preflight.purge_stale_cmake_cache(tmp_path / "build", tmp_path / "src")
+
+
+def test_purge_stale_cache_noop_without_home_directory(tmp_path):
+    # Ancient CMake caches lack CMAKE_HOME_DIRECTORY: with no compiler key
+    # asked for, there is nothing to compare -- no deletion.
+    bdir = tmp_path / "build"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text("CMAKE_SYSTEM_NAME:INTERNAL=Linux\n")
+    (bdir / "CMakeFiles").mkdir()
+    (bdir / "CMakeFiles" / "CMakeCXXCompiler.cmake").write_text("x")
+    (bdir / "artifact.o").write_text("x")
+    preflight.purge_stale_cmake_cache(bdir, tmp_path / "src")
+    assert (bdir / "CMakeCache.txt").is_file()
+    assert (bdir / "CMakeFiles" / "CMakeCXXCompiler.cmake").is_file()
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_purge_gunrock_deletes_cache_on_source_mismatch(tmp_path, monkeypatch):
+    # The gunrock wrapper now also detects a moved source dir (previously it
+    # only checked the cached compiler).
+    gunrock = tmp_path / "gunrock"
+    gunrock.mkdir()
+    bdir = tmp_path / "build-amd"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={tmp_path}/old-gunrock\n")
+    (bdir / "artifact.o").write_text("x")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    build_gunrock._purge_stale_build_dir(bdir, "amd")
+    assert not (bdir / "CMakeCache.txt").exists()
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_build_lagraph_deletes_stale_cache(tmp_path, monkeypatch, capsys):
+    # A relocated lagraph checkout (stale CMAKE_HOME_DIRECTORY) has its cache
+    # deleted before CMake runs, instead of failing with a cryptic cache error.
+    root = tmp_path / "lagraph"
+    root.mkdir()
+    (root / "CMakeLists.txt").touch()
+    bdir = root / "build_git"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={tmp_path}/old-lagraph\n")
+    calls = []
+
+    def fake_check_call(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "cmake" and cmd[1] == "--build":
+            targets = bdir / "src" / "benchmark"
+            targets.mkdir(parents=True, exist_ok=True)
+            for t in build_lagraph.LAGRAPH_TARGETS:
+                (targets / t).write_text("x")
+
+    monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
+    monkeypatch.setattr(build_lagraph, "_stage_dlls_for_demos", lambda *a: None)
+    build_lagraph.build_lagraph(
+        str(tmp_path / "gb" / "Include"),
+        str(tmp_path / "gb" / "libgraphblas.so"),
+        str(root),
+        {},
+        4,
+        "git",
+        False,
+    )
+    assert not (bdir / "CMakeCache.txt").exists()  # deleted
+    assert any(c[0] == "cmake" and c[1] == "--build" for c in calls)
+    assert "stale CMake cache" in capsys.readouterr().out
+
+
+def test_build_graphblas_deletes_stale_cache(tmp_path, monkeypatch, capsys):
+    # Same protection for the GraphBLAS build dir: a relocated source dir is
+    # detected via CMAKE_HOME_DIRECTORY and the stale cache is deleted (the
+    # tracked build/.gitignore placeholder survives).
+    out = tmp_path / "graphblas"
+    (out / "Include").mkdir(parents=True)
+    gb_build = out / "build"
+    gb_build.mkdir()
+    (gb_build / "CMakeCache.txt").write_text(f"CMAKE_HOME_DIRECTORY:PATH={tmp_path}/old-grb\n")
+
+    def fake_check_call(cmd, **kw):
+        if cmd[0] == "cmake" and cmd[1] == "--build":
+            (gb_build / ("libgraphblas" + config.LIBRARY_EXT)).write_text("x")
+
+    monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
+    monkeypatch.setattr(
+        build_lagraph.subprocess, "check_output", lambda cmd, **kw: b"d" * 40 + b"\n"
+    )
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
+    assert not (gb_build / "CMakeCache.txt").exists()
+    assert "stale CMake cache" in capsys.readouterr().out
 
 
 # --- bare `graphbench build` dispatch ----------------------------------------
@@ -850,6 +1266,85 @@ def test_build_all_preflight_failure(monkeypatch, capsys):
         build_all.main([])
     assert exc.value.code == 1
     assert "cmake" in capsys.readouterr().out
+
+
+# --- best-effort per-tool failure handling ------------------------------------
+
+
+def test_build_all_lagraph_exception_is_not_fatal(monkeypatch, capsys):
+    # build_lagraph.main raises (e.g. the GraphBLAS git clone fails offline,
+    # or CMake configure fails): report it and continue, not a traceback
+    # that aborts the whole run.
+    _which(monkeypatch, {"cmake", "patch"})
+    calls = []
+    monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
+
+    def boom(argv):
+        calls.append("lagraph")
+        raise RuntimeError("git clone failed: network unreachable")
+
+    monkeypatch.setattr(build_all.build_lagraph, "main", boom)
+    rc = build_all.main([])
+    assert rc != 0
+    assert calls == ["spla", "lagraph"]
+    out = capsys.readouterr().out
+    assert "lagraph failed to build" in out
+    assert "git clone failed" in out
+    assert "continuing" in out
+
+
+def test_build_all_gunrock_failure_continues(monkeypatch, capsys):
+    _which(monkeypatch, {"cmake", "patch", "nvcc"})
+    calls = []
+    monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
+
+    def fail_gunrock(args):
+        calls.append(f"gunrock:{args.backend}")
+        raise OSError("nvcc: broken install")
+
+    monkeypatch.setattr(build_all.build_gunrock, "build", fail_gunrock)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: calls.append("lagraph"))
+    rc = build_all.main([])
+    assert rc != 0
+    assert calls == ["spla", "gunrock:nvidia", "lagraph"]  # lagraph still built
+    out = capsys.readouterr().out
+    assert "gunrock (nvidia) failed to build" in out
+    assert "nvcc: broken install" in out
+
+
+def test_build_all_system_exit_is_not_fatal(monkeypatch, capsys):
+    # A tool that sys.exits mid-build (e.g. a preflight inside it) is
+    # reported and skipped, not fatal to the other tools.
+    _which(monkeypatch, {"cmake", "patch"})
+    calls = []
+
+    def exit_spla(args):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(build_all.build_spla, "build", exit_spla)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: calls.append("lagraph"))
+    rc = build_all.main([])
+    assert rc != 0
+    assert calls == ["lagraph"]
+    assert "spla failed to build" in capsys.readouterr().out
+
+
+def test_build_all_multiline_reason_stays_one_line(monkeypatch, capsys):
+    # A caught SystemExit can carry a multi-line message (e.g.
+    # install_graphblas's): the WARNING must stay a single line.
+    _which(monkeypatch, {"cmake", "patch"})
+
+    def exit_spla(args):
+        raise SystemExit("error: failed to download GraphBLAS: offline\n  - use --gb_build")
+
+    monkeypatch.setattr(build_all.build_spla, "build", exit_spla)
+    monkeypatch.setattr(build_all.build_lagraph, "main", lambda argv: None)
+    build_all.main([])
+    out = capsys.readouterr().out
+    assert (
+        "WARNING: spla failed to build: error: failed to download GraphBLAS: offline "
+        "- use --gb_build -- continuing" in out
+    )
 
 
 # --- multi-config (Windows) output flattening ---------------------------------
@@ -1069,12 +1564,167 @@ def test_gb_download_no_warning_on_x86_64(monkeypatch, capsys):
         assert capsys.readouterr().out == ""
 
 
+# --- prebuilt GraphBLAS download robustness (timeout / bz2 / layout) ----------
+
+
+class _FakeResp:
+    def read(self):
+        return b"x"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_tarfile_ok(monkeypatch, out_dir):
+    """tarfile.open that 'unpacks' into the expected layout."""
+
+    def fake_open(path, mode):
+        (Path(out_dir) / "include").mkdir(parents=True, exist_ok=True)
+        lib = Path(out_dir) / "lib"
+        lib.mkdir(parents=True, exist_ok=True)
+        (lib / ("libgraphblas" + config.LIBRARY_EXT)).write_text("x")
+
+        class T:
+            def extractall(self, d):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        return T()
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", fake_open)
+
+
+def test_install_graphblas_download_uses_timeout(monkeypatch, tmp_path):
+    # A stalled CDN connection must raise after the timeout, not wedge the
+    # build forever.
+    out = tmp_path / "grb"
+    seen = {}
+
+    def fake_urlopen(req, timeout=None):
+        seen["timeout"] = timeout
+        return _FakeResp()
+
+    monkeypatch.setattr(build_lagraph.urllib.request, "urlopen", fake_urlopen)
+    _fake_tarfile_ok(monkeypatch, str(out))
+    build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    assert seen["timeout"] == build_lagraph.GRB_FETCH_TIMEOUT
+
+
+def test_install_graphblas_network_failure_clear_error(monkeypatch, tmp_path):
+    # A download failure stops with an actionable message (offline options),
+    # not a raw traceback.
+    out = tmp_path / "grb"
+
+    def fake_urlopen(req, timeout=None):
+        raise urllib.error.URLError("Name or service not known")
+
+    monkeypatch.setattr(build_lagraph.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "failed to download" in msg
+    assert "--gb_build" in msg
+
+
+def test_install_graphblas_bz2_missing_clear_error(monkeypatch, tmp_path):
+    # Minimal systems lack the bz2 module: a clear error naming the fix, not
+    # a raw ImportError.
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    def no_bz2(path, mode):
+        raise ImportError("Can't find a usable libbz2._bz2 module")
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", no_bz2)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "failed to unpack" in msg
+    assert "bzip2" in msg
+
+
+def test_install_graphblas_corrupt_archive_clear_error(monkeypatch, tmp_path):
+    # A corrupt/truncated archive (bad download) gets the re-download advice,
+    # NOT the bzip2-install advice (the old single message said bzip2 for
+    # every unpack failure).
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    def corrupt_tar(path, mode):
+        raise tarfile.TarError("unexpected end of data")
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", corrupt_tar)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "corrupt or truncated" in msg
+    assert "bzip2" not in msg
+
+
+def test_install_graphblas_write_failure_clear_error(monkeypatch, tmp_path):
+    # A disk-full (or unwritable dir) while saving the downloaded archive is
+    # a clear error, not a raw OSError traceback.
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    def no_space(path, mode="r", *a, **kw):
+        raise OSError(28, "No space left on device")
+
+    # raising=False: `open` is a builtin, not a module attribute; setting it
+    # shadows the builtin within the module's namespace.
+    monkeypatch.setattr(build_lagraph, "open", no_space, raising=False)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "failed to write" in msg
+    assert "free space" in msg
+
+
+def test_install_graphblas_bad_layout_clear_error(monkeypatch, tmp_path):
+    # An archive that does not produce the expected include/lib layout is a
+    # clear error (the old code ignored the check and failed obscurely later).
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    class EmptyTar:
+        def extractall(self, d):
+            pass  # produces nothing
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", lambda path, mode: EmptyTar())
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    assert "expected layout" in str(exc.value)
+
+
 # --- GraphBLAS source-option selection (main-level) ---------------------------
 
 
 def _lg_dir(tmp_path):
     lg = tmp_path / "lagraph"
     lg.mkdir(exist_ok=True)
+    (lg / "CMakeLists.txt").touch()  # a real checkout has one
     return str(lg)
 
 
@@ -1258,14 +1908,40 @@ def test_build_graphblas_fresh_clone_reprobes_and_writes_marker(monkeypatch, tmp
             if probes == 1:
                 raise subprocess.CalledProcessError(128, cmd)  # not a git repo yet
             return b"d" * 40 + b"\n"
-        assert cmd == ["git", "status"]
-        return b"On branch v10.5.3\n"
+        assert cmd == ["git", "rev-parse", "--abbrev-ref", "HEAD"]
+        return b"v10.5.3\n"
 
     monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
     monkeypatch.setattr(build_lagraph.subprocess, "check_output", fake_check_output)
     build_lagraph.build_graphblas(str(out), {}, 4, False)
     assert probes == 2  # initial probe failed, post-clone re-probe succeeded
     assert (out / "build" / "graphblas-source-head").read_text().strip() == "d" * 40
+
+
+def test_build_graphblas_detached_head_checks_out_branch(monkeypatch, tmp_path):
+    # A fresh clone lands on a detached HEAD: rev-parse --abbrev-ref reports
+    # "HEAD" (the old `git status` first-line parse would have grabbed the
+    # wrong token). It must be treated as "not on the branch" and trigger the
+    # checkout of the pinned branch.
+    out = tmp_path / "graphblas"
+
+    def fake_check_call(cmd, **kw):
+        if cmd[0] == "git" and cmd[1] == "clone":
+            (out / "Include").mkdir(parents=True)  # the clone "lands"
+        if cmd[0] == "git" and cmd[1] == "checkout":
+            assert cmd == ["git", "checkout", build_lagraph.SUITESPRSE_BRANCH]
+        if cmd[0] == "cmake" and cmd[1] == "--build":
+            (out / "build" / "libgraphblas.so").write_text("x")
+
+    def fake_check_output(cmd, **kw):
+        if cmd[-2:] == ["rev-parse", "HEAD"]:
+            raise subprocess.CalledProcessError(128, cmd)  # not a git repo yet
+        assert cmd == ["git", "rev-parse", "--abbrev-ref", "HEAD"]
+        return b"HEAD\n"  # detached
+
+    monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
+    monkeypatch.setattr(build_lagraph.subprocess, "check_output", fake_check_output)
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
 
 
 # --- spla --undirected wiring (all backends) ---------------------------------
