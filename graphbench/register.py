@@ -11,11 +11,15 @@ live fingerprint against the registry, and merges the entry:
 
 An explicit --host that names an existing entry whose fingerprint does not
 match this machine is refused (it would clobber another machine's record).
+Creating a NEW entry whose fingerprint already matches a registry host is
+refused too (it would make every future auto-resolution on this machine
+ambiguous); --force overrides.
 
 Usage:
   python3 -m graphbench register
   python3 -m graphbench register --yes
   python3 -m graphbench register --host=my-slug
+  python3 -m graphbench register --host=my-slug --force
   python3 -m graphbench register --tool-version spla=b7d2159
 """
 
@@ -35,6 +39,12 @@ def main(argv=None):
     )
     ap.add_argument(
         "--yes", action="store_true", help="Non-interactive: accept the derived slug for a new host"
+    )
+    ap.add_argument(
+        "--force",
+        action="store_true",
+        help="Create the entry even when the fingerprint already matches a registry host "
+        "(makes future auto-resolution on this machine ambiguous)",
     )
     ap.add_argument(
         "--tool-version",
@@ -70,6 +80,17 @@ def main(argv=None):
                 f"error: this machine's fingerprint does not match host '{host_id}' "
                 f"in {collect.HOSTS_FILE}{where}. Refusing to overwrite another "
                 "machine's record; re-run on the matching machine or fix the registry."
+            )
+        if existing is None and matches and not args.force:
+            # A second entry with the same fingerprint makes every future
+            # fingerprint resolution on this machine ambiguous (2 matches)
+            # - a self-inflicted trap with no warning at creation.
+            sys.exit(
+                f"error: this machine's fingerprint already matches host(s) "
+                f"{[h['id'] for h in matches]} in {collect.HOSTS_FILE}; creating a "
+                f"duplicate entry '{host_id}' will make future auto-resolution "
+                "ambiguous. Use --host <matching id> to refresh that entry, or "
+                "--force to create the duplicate anyway."
             )
     elif len(matches) == 1:
         host_id = matches[0]["id"]

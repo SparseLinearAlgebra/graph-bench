@@ -174,8 +174,21 @@ def test_register_derived_slug_collision_refused(reg_env, monkeypatch):
     assert other_now["cpu"] == "Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz"
 
 
-def test_register_explicit_host_creates_new(reg_env):
-    rc = register.main(["--host=my-new-box"])
+def test_register_explicit_new_host_matching_fingerprint_refused(reg_env):
+    # Deliberate behavior change: creating a second entry with a fingerprint
+    # that already matches a registry host makes every future auto-resolution
+    # on this machine ambiguous, so it is refused (previously allowed).
+    with pytest.raises(SystemExit) as exc:
+        register.main(["--host=my-new-box"])
+    msg = str(exc.value.code)
+    assert "i7-rx6750xt" in msg  # the matching host is named
+    assert "--force" in msg
+    assert [h["id"] for h in _read(reg_env)["hosts"]] == ["i7-rx6750xt"]
+
+
+def test_register_explicit_new_host_matching_fingerprint_force(reg_env):
+    # --force creates the duplicate anyway (the old, now-explicit behavior).
+    rc = register.main(["--host=my-new-box", "--force"])
     assert rc == 0
     assert "my-new-box" in [h["id"] for h in _read(reg_env)["hosts"]]
 
