@@ -375,6 +375,41 @@ def test_skipped_records_respect_tool_filter():
     assert run.skipped_records(host, devices, ["bfs"], {"spla"}, "twitter7", "x") == []
 
 
+def test_skipped_records_skip_unbuilt_tools():
+    # A tool that didn't build (best-effort) gets no skipped records: the
+    # bench stage skips it as 'not built' without writing records, and the
+    # skipped stage must agree (a 'skipped' record claims the cell was
+    # considered, which a never-built tool was not).
+    host = {"id": "h", "tools": {}}
+    devices = [
+        {
+            "id": "gt1030",
+            "vendor": "nvidia",
+            "type": "gpu",
+            "name": "GT 1030",
+            "opencl": {"platform": 0, "device": 1},
+        },
+        {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"},
+    ]
+    # Only lagraph built: the gpu device's spla+gunrock cells get no records.
+    recs = run.skipped_records(host, devices, ["bfs"], None, "twitter7", "x", available={"lagraph"})
+    assert [(r["device"], r["tool"]) for r in recs] == [("host-cpu", "lagraph")]
+
+
+def test_skipped_records_gunrock_per_backend():
+    # Gunrock is keyed per backend: an nvidia-only build records the nvidia
+    # GPU's cells but not the AMD GPU's.
+    host = {"id": "h", "tools": {}}
+    devices = [
+        {"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "GT 1030"},
+        {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "RX 6750 XT"},
+    ]
+    recs = run.skipped_records(
+        host, devices, ["bfs"], None, "twitter7", "x", available={"gunrock:nvidia"}
+    )
+    assert [(r["device"], r["tool"]) for r in recs] == [("gt1030", "gunrock")]
+
+
 def test_run_main_passthrough_and_resume(run_env, monkeypatch):
     captured = {}
 

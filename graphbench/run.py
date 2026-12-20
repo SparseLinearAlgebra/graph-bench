@@ -368,13 +368,27 @@ def _prepare_graphs(graphs):
         prepare_dataset.cmd_convert(need_conv)
 
 
-def skipped_records(host, devices, algos, tool_filter, graph_id, reason):
+def _cell_tool_available(tool, device, available):
+    """Device-aware availability: a gunrock cell on an AMD device needs the
+    amd backend built (gunrock is keyed per backend in the available set).
+    Mirrors benchmark._tool_available, which run_bench uses for the same
+    purpose."""
+    if tool == "gunrock":
+        return f"gunrock:{device.get('vendor')}" in available
+    return tool in available
+
+
+def skipped_records(host, devices, algos, tool_filter, graph_id, reason, available=None):
     """status:"skipped" records for every (device, tool, algo) cell of an
-    infeasible graph (respecting the tool filter)."""
+    infeasible graph (respecting the tool filter, and -- when *available* is
+    given -- only the tools that actually built: a tool that didn't build
+    gets no records at all, mirroring run_bench's 'Skip (not built)')."""
     recs = []
     for device in devices:
         for tool in benchmark.applicable_tools(device):
             if tool_filter is not None and tool not in tool_filter:
+                continue
+            if available is not None and not _cell_tool_available(tool, device, available):
                 continue
             for algo in algos:
                 recs.append(
@@ -524,7 +538,13 @@ def main(argv=None):
     for g, reason in infeasible:
         print(f"infeasible: {g.id} ({reason}) - recording skipped cells")
         for rec in skipped_records(
-            host, devices, algos, tool_filter, g.id, f"infeasible on this host: {reason}"
+            host,
+            devices,
+            algos,
+            tool_filter,
+            g.id,
+            f"infeasible on this host: {reason}",
+            available=available,
         ):
             cell = (rec["host"], rec["device"], rec["tool"], rec["algo"], rec["graph"])
             if cell not in existing:
