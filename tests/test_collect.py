@@ -29,6 +29,18 @@ def test_derive_id_slug_fallback():
     assert collect.derive_id("Some Unknown GPU 9000") == "some-unknown-gpu-9000"
 
 
+def test_derive_id_alias_tightened():
+    # The old bare-substring patterns collided across different products:
+    # 'iris' matched both Iris Xe and Iris Plus, 'v100' matched V100S. Two
+    # different machines would then get the same device id.
+    assert collect.derive_id("Intel Iris Plus Graphics") == "intel-iris-plus-graphics"
+    assert collect.derive_id("NVIDIA V100S") == "nvidia-v100s"
+    # The curated registry names still derive the curated ids.
+    assert collect.derive_id("Intel(R) Iris(R) Xe Graphics") == "irisxe"
+    assert collect.derive_id("NVIDIA Tesla V100-SXM2-32GB") == "v100"
+    assert collect.derive_id("NVIDIA Tesla V100") == "v100"
+
+
 def test_vendor_of():
     assert collect.vendor_of("NVIDIA Tesla V100", "gpu") == "nvidia"
     assert collect.vendor_of("AMD Radeon RX 6750 XT", "gpu") == "amd"
