@@ -13,6 +13,7 @@ the three may be given.
 import argparse
 import os
 import platform
+import shutil
 import subprocess
 import tarfile
 import urllib.request
@@ -63,6 +64,57 @@ def _gb_library_candidates(gb_build: str) -> list[str]:
     if config.SYSTEM == "windows":
         names.append("graphblas" + config.LIBRARY_EXT)
     return [os.path.join(gb_build, name) for name in names]
+
+
+# The shared libraries the benchmark demos link against (see
+# deps/lagraph/src/benchmark/CMakeLists.txt). On Windows each is a DLL the
+# demo must find at startup; the names cover both the MSVC spelling
+# (lagraph.dll) and the MinGW/GNU spelling (liblagraph.dll).
+_DEMO_DLL_NAMES = {
+    "lagraph.dll",
+    "liblagraph.dll",
+    "lagraphx.dll",
+    "liblagraphx.dll",
+    "lagraphtest.dll",
+    "liblagraphtest.dll",
+}
+
+
+def _stage_dlls_for_demos(lagraph_build_dir: str, graphblas_library: str, targets_dir: str) -> None:
+    """Copy the DLLs the demos link against next to the demo executables.
+
+    Windows has no build-tree RPATH: a demo started from its own directory
+    only finds DLLs there (then system directories, then PATH). The LAGraph,
+    LAGraphX and lagraphtest DLLs are emitted to <build>/dlls (a target-level
+    RUNTIME_OUTPUT_DIRECTORY in the submodule's CMake, which the per-config
+    flatten flags cannot override) and graphblas.dll to the GraphBLAS build
+    root, so without this copy the demos fail to start with
+    "'<dll>' was not found". No-op off Windows, where the .so/.dylib are
+    found via the build-tree RPATH CMake sets by default.
+    """
+    if config.SYSTEM != "windows":
+        return
+
+    staged: list[str] = []
+
+    def stage(src: str) -> None:
+        shutil.copy2(src, os.path.join(targets_dir, os.path.basename(src)))
+        staged.append(os.path.basename(src))
+
+    # The three LAGraph DLLs: locate them anywhere in the build tree (the
+    # <build>/dlls dir may carry a multi-config <Config> suffix).
+    for dirpath, _dirnames, filenames in os.walk(lagraph_build_dir):
+        for name in filenames:
+            if name.lower() in _DEMO_DLL_NAMES:
+                stage(os.path.join(dirpath, name))
+
+    # graphblas.dll: the built library itself, when it is a DLL (a static
+    # GraphBLAS needs no staging).
+    if graphblas_library.lower().endswith(".dll"):
+        stage(graphblas_library)
+
+    if staged:
+        print(f"Staged DLLs next to the demos in {targets_dir}: {', '.join(sorted(staged))}")
 
 
 def build_graphblas(
@@ -257,6 +309,7 @@ def build_lagraph(
 
     if not force_rebuild and check_paths_exist(targets_paths):
         print(f"All targets are already built:\n{all_targets_str}")
+        _stage_dlls_for_demos(lagraph_build_dir, graphblas_library, targets_dir)
         return
 
     if not os.path.exists(lagraph_build_dir):
@@ -302,6 +355,8 @@ def build_lagraph(
         raise Exception(
             f"All of the following targets were expected to build, but some did not: {all_targets_str}"
         )
+
+    _stage_dlls_for_demos(lagraph_build_dir, graphblas_library, targets_dir)
 
     print(f"Successfully built LaGraph:\n{all_targets_str}")
 

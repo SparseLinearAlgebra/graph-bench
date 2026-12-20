@@ -875,6 +875,62 @@ def test_runtime_output_flatten_args_windows_per_config(monkeypatch):
     ]
 
 
+# --- Windows DLL staging -------------------------------------------------------
+
+
+def test_stage_dlls_for_demos_copies_linked_dlls(monkeypatch, tmp_path):
+    # Windows: the demos link the shared LAGraph/LAGraphX/lagraphtest (emitted
+    # to <build>/dlls by the submodule's CMake) plus GraphBLAS; stage all four
+    # next to the demos so the loader finds them (no build-tree RPATH on
+    # Windows).
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    for name in ("lagraph.dll", "lagraphx.dll", "lagraphtest.dll"):
+        (build / "dlls" / name).write_bytes(b"x")
+    gb_dll = tmp_path / "graphblas" / "build" / "graphblas.dll"
+    gb_dll.parent.mkdir(parents=True)
+    gb_dll.write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(gb_dll), str(targets))
+
+    for name in ("lagraph.dll", "lagraphx.dll", "lagraphtest.dll", "graphblas.dll"):
+        assert (targets / name).is_file()
+
+
+def test_stage_dlls_for_demos_finds_config_suffixed_dll_dir(monkeypatch, tmp_path):
+    # The <build>/dlls dir may carry a multi-config <Config> suffix; the walk
+    # finds the DLLs either way. A non-DLL GraphBLAS (static) is not staged.
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls" / "Release").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    (build / "dlls" / "Release" / "lagraph.dll").write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "graphblas.lib"), str(targets))
+
+    assert (targets / "lagraph.dll").is_file()
+    assert not (targets / "graphblas.lib").exists()
+
+
+def test_stage_dlls_for_demos_noop_off_windows(monkeypatch, tmp_path):
+    # Linux/macOS: the .so/.dylib are found via the build-tree RPATH CMake sets
+    # by default, so nothing is staged.
+    monkeypatch.setattr(config, "SYSTEM", "linux")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    (build / "dlls" / "lagraph.dll").write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "libgraphblas.so"), str(targets))
+
+    assert list(targets.iterdir()) == []
+
+
 # --- GraphBLAS configure ------------------------------------------------------
 
 
