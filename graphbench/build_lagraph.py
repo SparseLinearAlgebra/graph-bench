@@ -91,6 +91,10 @@ def _stage_dlls_for_demos(lagraph_build_dir: str, graphblas_library: str, target
     root, so without this copy the demos fail to start with
     "'<dll>' was not found". No-op off Windows, where the .so/.dylib are
     found via the build-tree RPATH CMake sets by default.
+
+    Idempotent across repeated builds: targets_dir is pruned from the walk,
+    so DLLs a previous run staged there are not re-copied (copying src == dst
+    would raise SameFileError).
     """
     if config.SYSTEM != "windows":
         return
@@ -101,12 +105,32 @@ def _stage_dlls_for_demos(lagraph_build_dir: str, graphblas_library: str, target
         shutil.copy2(src, os.path.join(targets_dir, os.path.basename(src)))
         staged.append(os.path.basename(src))
 
-    # The three LAGraph DLLs: locate them anywhere in the build tree (the
-    # <build>/dlls dir may carry a multi-config <Config> suffix).
-    for dirpath, _dirnames, filenames in os.walk(lagraph_build_dir):
+    # The three LAGraph DLLs: locate them anywhere in the build tree except
+    # targets_dir (see above). When both configs were ever built
+    # (dlls/Debug + dlls/Release), prefer the Release copy - the build is
+    # --config Release, so that is the one the demos were linked against.
+    candidates: dict[str, list[str]] = {}
+    targets_norm = os.path.normpath(targets_dir)
+    for dirpath, dirnames, filenames in os.walk(lagraph_build_dir):
+        if os.path.normpath(dirpath) == targets_norm:
+            dirnames[:] = []  # prune targets_dir (and everything under it)
+            continue
         for name in filenames:
             if name.lower() in _DEMO_DLL_NAMES:
-                stage(os.path.join(dirpath, name))
+                candidates.setdefault(name.lower(), []).append(os.path.join(dirpath, name))
+
+    for name in sorted(candidates):
+        paths = candidates[name]
+        release = [p for p in paths if "release" in p.lower()]
+        stage(release[0] if release else paths[0])
+
+    if not candidates:
+        print(
+            f"WARNING: no LAGraph DLLs (lagraph/lagraphx/lagraphtest) found under "
+            f"{lagraph_build_dir} to stage next to the demos in {targets_dir}; "
+            f"the demos will fail to start on Windows ('<dll>' was not found) "
+            f"unless the DLLs are reachable another way (e.g. via PATH)."
+        )
 
     # graphblas.dll: the built library itself, when it is a DLL (a static
     # GraphBLAS needs no staging).

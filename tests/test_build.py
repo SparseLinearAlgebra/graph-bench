@@ -931,6 +931,69 @@ def test_stage_dlls_for_demos_noop_off_windows(monkeypatch, tmp_path):
     assert list(targets.iterdir()) == []
 
 
+def test_stage_dlls_is_idempotent_across_repeated_builds(monkeypatch, tmp_path):
+    # A second build (the already-built shortcut or --force_rebuild_lg) walks
+    # a tree that already carries the staged DLLs in targets_dir; staging must
+    # not die with SameFileError (src == dst) nor duplicate anything.
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    for name in ("lagraph.dll", "lagraphx.dll", "lagraphtest.dll"):
+        (build / "dlls" / name).write_bytes(b"x")
+    gb_dll = tmp_path / "graphblas" / "build" / "graphblas.dll"
+    gb_dll.parent.mkdir(parents=True)
+    gb_dll.write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(gb_dll), str(targets))
+    build_lagraph._stage_dlls_for_demos(str(build), str(gb_dll), str(targets))  # 2nd build
+
+    assert sorted(p.name for p in targets.iterdir()) == [
+        "graphblas.dll",
+        "lagraph.dll",
+        "lagraphtest.dll",
+        "lagraphx.dll",
+    ]
+
+
+def test_stage_dlls_prefers_release_when_both_configs_built(monkeypatch, tmp_path):
+    # Both configs ever built (dlls/Debug + dlls/Release): the build is
+    # --config Release, so the Release copy is the one the demos were linked
+    # against - it must win regardless of os.walk visit order.
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls" / "Debug").mkdir(parents=True)
+    (build / "dlls" / "Release").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    (build / "dlls" / "Debug" / "lagraph.dll").write_bytes(b"debug")
+    (build / "dlls" / "Release" / "lagraph.dll").write_bytes(b"release")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "graphblas.lib"), str(targets))
+
+    assert (targets / "lagraph.dll").read_bytes() == b"release"
+
+
+def test_stage_dlls_warns_when_no_lagraph_dlls_found(monkeypatch, tmp_path, capsys):
+    # A layout change that hides the LAGraph DLLs must not pass silently: the
+    # failure would otherwise surface at RUN time as "'lagraph.dll' was not
+    # found". (A missing graphblas.dll is fine - static GraphBLAS needs no
+    # staging - so the warning is about the LAGraph trio only.)
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    build.mkdir(parents=True)
+    targets.mkdir(parents=True)
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "graphblas.lib"), str(targets))
+
+    out = capsys.readouterr().out
+    assert "WARNING" in out
+    assert "lagraph" in out.lower()
+    assert list(targets.iterdir()) == []
+
+
 # --- GraphBLAS configure ------------------------------------------------------
 
 
