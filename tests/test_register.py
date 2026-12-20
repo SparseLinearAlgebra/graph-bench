@@ -1,6 +1,7 @@
 """Unit tests for register (fingerprint-driven host registration)."""
 
 import json
+import os
 
 import pytest
 
@@ -69,6 +70,29 @@ def test_register_refresh_is_idempotent(reg_env):
     first = reg_env.read_text()
     register.main([])
     assert reg_env.read_text() == first
+
+
+def test_register_writes_registry_atomically(reg_env):
+    rc = register.main([])
+    assert rc == 0
+    assert [h["id"] for h in _read(reg_env)["hosts"]] == ["i7-rx6750xt"]
+    assert list(reg_env.parent.glob("*.tmp")) == []
+
+
+def test_register_crash_mid_write_leaves_registry_untouched(reg_env, monkeypatch):
+    # A crash at the os.replace step must leave the registry untouched: a
+    # plain write_text would have torn it, so this proves the register write
+    # path goes through write_atomic.
+    before = reg_env.read_text()
+
+    def _boom(*a, **k):
+        raise OSError("simulated crash")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError):
+        register.main([])
+    assert reg_env.read_text() == before
+    assert list(reg_env.parent.glob("*.tmp")) == []
 
 
 def test_register_new_machine_non_tty_hard_stops(reg_env, monkeypatch):

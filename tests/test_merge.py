@@ -12,7 +12,6 @@ Covers:
 """
 
 import json
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -731,19 +730,6 @@ def test_validation_failure_canonical_untouched(results, monkeypatch):
     assert exc.value.code != 0
     assert (results / "runs.jsonl").read_text() == runs_before
     assert (results / "hosts.json").read_text() == hosts_before
-
-
-def test_write_atomic_removes_temp_on_failure(tmp_path, monkeypatch):
-    target = tmp_path / "out.jsonl"
-
-    def _boom(*a, **k):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(os, "replace", _boom)
-    with pytest.raises(OSError):
-        merge.write_atomic(target, "data")
-    assert not target.exists()
-    assert list(tmp_path.glob("*.tmp")) == []
 
 
 # ---------------------------------------------------------------------------

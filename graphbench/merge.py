@@ -43,9 +43,7 @@ Usage:
 
 import argparse
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import cast
 
@@ -249,25 +247,6 @@ def merge_hosts_entry(hosts_doc: HostsDoc, target_id: str) -> HostsDoc:
     return hosts_doc
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """Write text to path via a unique same-directory temp file
-    (tempfile.mkstemp) + os.replace, so a crash or a concurrent merge never
-    leaves a torn or half-written canonical file. The temp file is removed if
-    the write fails."""
-    path = Path(path)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="graphbench merge", description=__doc__)
     parser.add_argument(
@@ -388,10 +367,12 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit(1)
 
     # 7. Write: hosts.json first (additive), then runs.jsonl; both atomic.
-    write_atomic(hosts_path, json.dumps(hosts_doc, indent=2) + "\n")
+    collect.write_atomic(hosts_path, json.dumps(hosts_doc, indent=2) + "\n")
     runs_path = Path(args.runs)
     runs_path.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(runs_path, "\n".join(json.dumps(r) for r in merged) + ("\n" if merged else ""))
+    collect.write_atomic(
+        runs_path, "\n".join(json.dumps(r) for r in merged) + ("\n" if merged else "")
+    )
 
     # Summary.
     canon_keys = {record_key(r) for r in canonical}

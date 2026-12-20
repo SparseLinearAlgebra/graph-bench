@@ -25,6 +25,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import cast
 
@@ -605,6 +606,25 @@ def load_hosts_doc() -> HostsDoc:
     return {"hosts": []}
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """Atomically write text to path: write to a unique same-directory temp
+    file (tempfile.mkstemp), then os.replace onto the target, so a crash or
+    power loss mid-write never leaves a torn or half-written file. The temp
+    file is removed if the write fails."""
+    path = Path(path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def _print_followup(host_id: str, used_default_host: bool) -> None:
     """Print the host id + next-step hint to stderr, so stdout stays pure
     JSON (redirectable / pipeable) while the user still sees the hint."""
@@ -682,7 +702,7 @@ def main(argv: list[str] | None = None) -> None:
         doc["hosts"].append(entry)
         doc["hosts"].sort(key=lambda h: h["id"])
         HOSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+        write_atomic(HOSTS_FILE, json.dumps(doc, indent=2) + "\n")
         print(f"Merged host '{host_id}' into {HOSTS_FILE}")
     else:
         print(json.dumps(entry, indent=2))

@@ -1,6 +1,9 @@
 """Characterization tests for collect (device id / vendor / attrs derivation)."""
 
 import json
+import os
+
+import pytest
 
 from graphbench import collect
 
@@ -382,3 +385,79 @@ def test_detect_cpu_last_resort_machine_when_processor_empty(monkeypatch):
     monkeypatch.setattr(collect.platform, "processor", lambda: "")
     monkeypatch.setattr(collect.platform, "machine", lambda: "riscv64")
     assert collect.detect_cpu() == "riscv64"
+
+
+# --- Atomic registry writes ----------------------------------------------------
+
+
+def test_write_atomic_writes_exact_content(tmp_path):
+    target = tmp_path / "hosts.json"
+    collect.write_atomic(target, '{"hosts": []}\n')
+    assert target.read_text() == '{"hosts": []}\n'
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_write_atomic_removes_temp_on_failure(tmp_path, monkeypatch):
+    target = tmp_path / "out.jsonl"
+
+    def _boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError):
+        collect.write_atomic(target, "data")
+    assert not target.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_write_atomic_failure_leaves_existing_target_unchanged(tmp_path, monkeypatch):
+    target = tmp_path / "hosts.json"
+    target.write_text("original\n")
+
+    def _boom(*a, **k):
+        raise OSError("simulated crash")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError):
+        collect.write_atomic(target, "replacement\n")
+    assert target.read_text() == "original\n"
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def _stub_survey(monkeypatch):
+    """Stub the hardware survey so collect.main is deterministic."""
+    monkeypatch.setattr(collect, "detect_cpu", lambda: "Test CPU")
+    monkeypatch.setattr(collect, "detect_os", lambda: "TestOS")
+    monkeypatch.setattr(collect, "detect_opencl", lambda: [])
+    monkeypatch.setattr(collect, "detect_tool_version", lambda tool: None)
+
+
+def test_collect_merge_writes_registry_atomically(tmp_path, monkeypatch):
+    hosts_file = tmp_path / "hosts.json"
+    hosts_file.write_text(json.dumps({"hosts": []}, indent=2) + "\n")
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    _stub_survey(monkeypatch)
+    collect.main(["--merge", "--host=testhost"])
+    doc = json.loads(hosts_file.read_text())
+    assert [h["id"] for h in doc["hosts"]] == ["testhost"]
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_collect_merge_crash_mid_write_leaves_registry_untouched(tmp_path, monkeypatch):
+    # A crash at the os.replace step must leave the registry untouched: a
+    # plain write_text would have torn it, so this proves the merge write
+    # path goes through write_atomic.
+    hosts_file = tmp_path / "hosts.json"
+    hosts_file.write_text(json.dumps({"hosts": []}, indent=2) + "\n")
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    _stub_survey(monkeypatch)
+
+    def _boom(*a, **k):
+        raise OSError("simulated crash")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    before = hosts_file.read_text()
+    with pytest.raises(OSError):
+        collect.main(["--merge", "--host=testhost"])
+    assert hosts_file.read_text() == before
+    assert list(tmp_path.glob("*.tmp")) == []
