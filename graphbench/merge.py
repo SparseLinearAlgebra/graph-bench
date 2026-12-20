@@ -44,7 +44,6 @@ Usage:
 import argparse
 import json
 import os
-import re
 import sys
 import tempfile
 from pathlib import Path
@@ -58,12 +57,6 @@ RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
 
 REQUIRED = ("ts", "host", "device", "tool", "algo", "graph", "status")
 NUMERIC_FIELDS = ("warmup_ms", "avg_ms", "sd_ms", "min_ms", "max_ms")
-
-# Publish-safe host id: lowercase letters/digits separated by single dashes
-# (e.g. 'ryzen-v100'). The format check cannot enforce publish-safety itself:
-# a slug like 'someuser-pc' passes the regex but must never be published
-# (no usernames or local hostnames).
-SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def record_key(r: RunRecord) -> tuple[str, str, str, str, str]:
@@ -156,7 +149,7 @@ def _is_interactive() -> bool:
 
 
 def _slug_ok(s: str) -> bool:
-    return bool(SLUG_RE.match(s))
+    return bool(validate.SLUG_RE.match(s))
 
 
 def _confirm(prompt: str) -> bool:

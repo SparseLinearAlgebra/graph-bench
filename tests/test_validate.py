@@ -192,6 +192,55 @@ def test_validate_runs_new_checks_clean(fixture_dir):
     assert validate.validate_runs(runs, hosts) == []
 
 
+def test_validate_hosts_missing_id(fixture_dir):
+    doc = _hosts_doc(fixture_dir, "validate_hosts_valid.json")
+    del doc["hosts"][0]["id"]
+    errors = validate.validate_hosts(doc)
+    assert any("missing a string 'id'" in e for e in errors)
+
+
+def test_validate_hosts_bad_slug_id(fixture_dir):
+    doc = _hosts_doc(fixture_dir, "validate_hosts_valid.json")
+    doc["hosts"][0]["id"] = "My Host!"
+    errors = validate.validate_hosts(doc)
+    assert any("publish-safe slug" in e and "'My Host!'" in e for e in errors)
+
+
+def test_validate_hosts_bad_device_slug(fixture_dir):
+    doc = _hosts_doc(fixture_dir, "validate_hosts_valid.json")
+    doc["hosts"][0]["devices"][0]["id"] = "Host CPU"
+    errors = validate.validate_hosts(doc)
+    assert any("device id 'Host CPU' is not a publish-safe slug" in e for e in errors)
+
+
+def test_validate_hosts_negative_opencl_index(fixture_dir):
+    doc = _hosts_doc(fixture_dir, "validate_hosts_valid.json")
+    doc["hosts"][0]["devices"][1]["opencl"]["platform"] = -1
+    errors = validate.validate_hosts(doc)
+    assert any("opencl.platform" in e and ">= 0" in e for e in errors)
+
+
+def test_validate_runs_gunrock_on_cpu(fixture_dir):
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    errors = validate.validate_runs([_valid_record(tool="gunrock")], hosts)
+    assert any("gunrock is GPU-only" in e for e in errors)
+
+
+def test_validate_runs_gunrock_on_gpu_is_clean(fixture_dir):
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    assert validate.validate_runs([_valid_record(tool="gunrock", device="v100")], hosts) == []
+
+
+def test_validate_runs_timing_inconsistency_warns_not_errors(fixture_dir, capsys):
+    hosts = _hosts_doc(fixture_dir, "validate_hosts_valid.json")["hosts"]
+    # min > max: warning, not an error
+    assert validate.validate_runs([_valid_record(min_ms=5.0, max_ms=1.0)], hosts) == []
+    assert "timing inconsistency" in capsys.readouterr().err
+    # avg outside [min, max]: warning, not an error
+    assert validate.validate_runs([_valid_record(avg_ms=100.0)], hosts) == []
+    assert "timing inconsistency" in capsys.readouterr().err
+
+
 def test_validate_hosts_duplicate_opencl_indices(fixture_dir):
     doc = _hosts_doc(fixture_dir, "validate_hosts_valid.json")
     # A second device pointing at the same physical OpenCL device as v100.
