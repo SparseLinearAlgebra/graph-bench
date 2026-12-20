@@ -160,11 +160,13 @@ def _opencl_info() -> dict:
                 "devices": [{"name": d["name"], "type": d["type"]} for d in devs],
                 "note": f"clinfo sees {len(devs)} device(s)",
             }
+        icd = _find_icd_files()
+        icd_note = f"; ICD files: {', '.join(icd)}" if icd else "; no ICD vendor files found"
         return {
             "source": "clinfo",
             "available": False,
             "devices": [],
-            "note": f"clinfo listed no platforms ({_clinfo_diagnostic()})",
+            "note": f"clinfo listed no platforms ({_clinfo_diagnostic()}{icd_note})",
         }
     icd = _find_icd_files()
     if icd:
