@@ -94,6 +94,21 @@ def test_cpu_model_key_ryzen_existing_keys_unchanged():
     assert hostmatch._cpu_model_key("AMD Ryzen 9 7950X") == "ryzen-9-7950x"
 
 
+def test_cpu_model_key_fallback_spacing_insensitive():
+    # Superficial lscpu wording differences (extra spaces) must not change
+    # the key of the SAME machine (a miss here auto-registers a duplicate
+    # entry for a machine that is already in the registry).
+    a = hostmatch._cpu_model_key("Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz")
+    b = hostmatch._cpu_model_key("Intel(R) Xeon(R)        CPU E5-2680 v4 @ 2.40GHz")
+    assert a == b == "intel xeon e5-2680 v4"
+
+
+def test_cpu_model_key_fallback_collapses_repeated_vendor():
+    a = hostmatch._cpu_model_key("Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz")
+    b = hostmatch._cpu_model_key("Intel Intel Xeon E5-2680 v4")
+    assert a == b
+
+
 def test_cpu_matches_same_model_different_clock():
     assert hostmatch.cpu_matches(I7_4790, "Intel(R) Core(TM) i7-4790 CPU @ 3.20GHz")
 

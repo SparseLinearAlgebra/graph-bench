@@ -44,6 +44,24 @@ class AmbiguousHostError(HostResolutionError):
     """
 
 
+def _cpu_fallback_key(s: str) -> str:
+    """Normalized full-string key for a CPU without a recognizable model token.
+
+    Conservative normalization so the SAME machine's lscpu wording varies
+    less across distros (not so that different machines collide): drop the
+    generic 'cpu' word, collapse repeated adjacent tokens ('Intel Intel'
+    -> 'Intel'), trim.
+    """
+    out: list[str] = []
+    for tok in s.split():
+        if tok == "cpu":
+            continue
+        if out and out[-1] == tok:
+            continue
+        out.append(tok)
+    return " ".join(out)
+
+
 def _cpu_model_key(cpu: str) -> str:
     """Extract a comparable CPU model key from a raw CPU string.
 
@@ -64,7 +82,7 @@ def _cpu_model_key(cpu: str) -> str:
     m = re.search(r"\bryzen(?:\s+\d+)?(?:\s+pro)?(?:\s+\d+[a-z]*)?", s)
     if m and m.group(0) != "ryzen":
         return re.sub(r"\s+", "-", m.group(0))
-    return s
+    return _cpu_fallback_key(s)
 
 
 def cpu_matches(a: str, b: str) -> bool:
