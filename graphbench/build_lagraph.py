@@ -16,6 +16,7 @@ import platform
 import subprocess
 import tarfile
 import urllib.request
+from pathlib import Path
 
 from . import config
 
@@ -39,6 +40,18 @@ def check_paths_exist(paths: list[str]) -> bool:
     return sum(map(lambda p: not os.path.exists(p), paths)) == 0
 
 
+def _source_head(src_dir: str) -> str | None:
+    """The source dir's git HEAD (full SHA), or None when it is not a git
+    repo (e.g. a tarball transfer) or git fails."""
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", src_dir, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
+        )
+    except Exception:
+        return None
+    return out.decode("ascii").strip()
+
+
 def build_graphblas(
     output_directory: str, env_vars: dict[str, str], jobs: int, force_rebuild: bool
 ) -> tuple[str, str]:
@@ -50,6 +63,26 @@ def build_graphblas(
     gb_library = os.path.join(gb_build, "libgraphblas" + config.LIBRARY_EXT)
 
     already_built = check_paths_exist([gb_include, gb_library])
+
+    # The build artifacts (Include/, build/libgraphblas.so) are UNTRACKED in
+    # the GraphBLAS repo, so they survive actions/checkout's submodule reset
+    # after a dependabot bump -- a plain "outputs exist" skip would then
+    # compile the demos against the OLD .so with the NEW headers. The marker
+    # (also untracked, so it survives the reset) records the source HEAD the
+    # build was made from; a mismatch forces a rebuild. Non-git source dirs
+    # (tarball transfers) have no HEAD: the plain already-built check stands.
+    marker = os.path.join(gb_build, "graphblas-source-head")
+    current_head = _source_head(output_directory)
+    if current_head is not None:
+        try:
+            recorded_head = Path(marker).read_text().strip()
+        except OSError:
+            recorded_head = None
+        if recorded_head is not None and recorded_head != current_head:
+            print(
+                f"GraphBLAS source moved ({recorded_head[:12]} -> {current_head[:12]}); rebuilding"
+            )
+            force_rebuild = True
 
     if already_built and not force_rebuild:
         print(f"GraphBLAS already built: include: `{gb_include}`, library: `{gb_library}`")
@@ -95,6 +128,13 @@ def build_graphblas(
 
     if not check_paths_exist([gb_library]):
         raise Exception(f"GraphBLAS library was not found in the {gb_library}")
+
+    # Record what this build was made from (a fresh clone was not a git repo
+    # when probed above, so re-probe before giving up on the marker).
+    if current_head is None:
+        current_head = _source_head(output_directory)
+    if current_head is not None:
+        Path(marker).write_text(current_head + "\n")
 
     print(f"Successfully built GraphBLAS: {gb_library}")
 

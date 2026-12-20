@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import subprocess
 
 import pytest
 
@@ -979,3 +980,83 @@ def test_gb_two_explicit_options_still_raises(monkeypatch, tmp_path):
                 _lg_dir(tmp_path),
             ]
         )
+
+
+# --- GraphBLAS source-HEAD marker (stale build after a submodule bump) --------
+
+
+def _built_gb_dir(tmp_path, head):
+    """A GraphBLAS dir that looks already built (untracked artifacts)."""
+    out = tmp_path / "graphblas"
+    (out / "Include").mkdir(parents=True)
+    (out / "build").mkdir(parents=True)
+    (out / "build" / "libgraphblas.so").write_text("x")
+    if head is not None:
+        (out / "build" / "graphblas-source-head").write_text(head + "\n")
+    return out
+
+
+def test_build_graphblas_rebuilds_when_source_head_moved(monkeypatch, tmp_path):
+    # A submodule bump resets the tracked files but leaves the untracked
+    # build artifacts: a marker mismatch must force a rebuild, not a skip.
+    out = _built_gb_dir(tmp_path, "a" * 40)
+    calls = []
+
+    def fake_check_call(cmd, **kw):
+        calls.append(list(cmd))
+
+    def fake_check_output(cmd, **kw):
+        assert cmd == ["git", "-C", str(out), "rev-parse", "HEAD"]
+        return b"b" * 40 + b"\n"
+
+    monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
+    monkeypatch.setattr(build_lagraph.subprocess, "check_output", fake_check_output)
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
+    assert any(c[0] == "cmake" for c in calls)  # rebuilt, not skipped
+    assert (out / "build" / "graphblas-source-head").read_text().strip() == "b" * 40
+
+
+def test_build_graphblas_skips_when_marker_matches(monkeypatch, tmp_path):
+    out = _built_gb_dir(tmp_path, "a" * 40)
+    calls = []
+    monkeypatch.setattr(
+        build_lagraph.subprocess, "check_call", lambda cmd, **kw: calls.append(list(cmd))
+    )
+    monkeypatch.setattr(
+        build_lagraph.subprocess, "check_output", lambda cmd, **kw: b"a" * 40 + b"\n"
+    )
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
+    assert calls == []  # already built + marker matches: skipped
+
+
+def test_build_graphblas_non_git_source_keeps_plain_check(monkeypatch, tmp_path):
+    # A non-git source dir (e.g. a tarball transfer) has no HEAD: the plain
+    # already-built check stands (no marker logic, no rebuild).
+    out = _built_gb_dir(tmp_path, None)
+    calls = []
+
+    def no_git(cmd, **kw):
+        raise subprocess.CalledProcessError(128, cmd)
+
+    monkeypatch.setattr(
+        build_lagraph.subprocess, "check_call", lambda cmd, **kw: calls.append(list(cmd))
+    )
+    monkeypatch.setattr(build_lagraph.subprocess, "check_output", no_git)
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
+    assert calls == []
+
+
+def test_build_graphblas_writes_marker_after_build(monkeypatch, tmp_path):
+    out = tmp_path / "graphblas"
+    (out / "Include").mkdir(parents=True)  # "cloned" but not built yet
+
+    def fake_check_call(cmd, **kw):
+        if cmd[0] == "make":
+            (out / "build" / "libgraphblas.so").write_text("x")
+
+    monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
+    monkeypatch.setattr(
+        build_lagraph.subprocess, "check_output", lambda cmd, **kw: b"c" * 40 + b"\n"
+    )
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
+    assert (out / "build" / "graphblas-source-head").read_text().strip() == "c" * 40
