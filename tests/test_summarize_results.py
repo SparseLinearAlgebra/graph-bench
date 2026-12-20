@@ -83,6 +83,65 @@ def test_summarize_survives_zero_avg_gunrock_denominator(patched_paths, capsys):
     assert "| h1 | v100 | bfs |" not in out
 
 
+def test_coverage_cell_shows_skipped(patched_paths, capsys):
+    # A host that skipped infeasible graphs must not show identical
+    # coverage to one that ran them: the cell and totals carry the skip.
+    patched_paths(
+        HOSTS,
+        [
+            _rec("h1", "host-cpu", "lagraph", "bfs", "g1"),
+            _rec("h1", "host-cpu", "lagraph", "sssp", "g1", status="skipped", error="infeasible"),
+        ],
+    )
+    sr.main([])
+    out = capsys.readouterr().out
+    assert (
+        "| host | device | tool | bfs | sssp | pr | tc | total ok | total err | total skip |" in out
+    )
+    assert "| h1 | host-cpu | lagraph | 1/0 | 0/0/1 | 0/0 | 0/0 | 1 | 0 | 1 |" in out
+
+
+def test_coverage_cell_without_skip_has_no_third_component(patched_paths, capsys):
+    patched_paths(
+        HOSTS,
+        [
+            _rec("h1", "host-cpu", "lagraph", "bfs", "g1"),
+            _rec("h1", "host-cpu", "lagraph", "sssp", "g1", status="error", error="oom"),
+        ],
+    )
+    sr.main([])
+    out = capsys.readouterr().out
+    assert "| h1 | host-cpu | lagraph | 1/0 | 0/1 | 0/0 | 0/0 | 1 | 1 | 0 |" in out
+
+
+def test_gpu_section_excludes_pocl_cpu(patched_paths, capsys):
+    # pocl-cpu is a CPU device: its spla records must not appear under the
+    # 'gpu' column of the GPU-vs-CPU speedup section.
+    hosts = [
+        {
+            "id": "h1",
+            "devices": [
+                {"id": "host-cpu", "type": "cpu"},
+                {"id": "pocl-cpu", "type": "cpu"},
+                {"id": "v100", "type": "gpu", "cores": 100},
+            ],
+        }
+    ]
+    patched_paths(
+        hosts,
+        [
+            _rec("h1", "host-cpu", "lagraph", "bfs", "g1", avg_ms=10.0),
+            _rec("h1", "pocl-cpu", "spla", "bfs", "g1", avg_ms=5.0),
+            _rec("h1", "v100", "spla", "bfs", "g1", avg_ms=2.0),
+        ],
+    )
+    sr.main([])
+    out = capsys.readouterr().out
+    section = out.split("## spla-on-GPU vs lagraph-on-CPU")[1].split("## spla vs gunrock")[0]
+    assert "pocl-cpu" not in section
+    assert "| h1 | v100 | bfs |" in section
+
+
 def test_summarize_survives_torn_final_line(patched_paths, capsys):
     # A torn final line must not crash the summary (stats.load_runs warns
     # and skips it); the valid record is still summarized.

@@ -68,16 +68,18 @@ def main(argv=None):
         dev_tool[(h, d)].add(t)
 
     print("## Coverage (latest record per host:device:tool:algo:graph)\n")
-    header = "| host | device | tool | " + " | ".join(ALGOS) + " | total ok | total err |"
+    header = (
+        "| host | device | tool | " + " | ".join(ALGOS) + " | total ok | total err | total skip |"
+    )
     print(header)
-    print("|" + "---|" * (7 + len(ALGOS)))
+    print("|" + "---|" * (8 + len(ALGOS)))
     for h in host_order:
         for (hh, d), tools in sorted(dev_tool.items()):
             if hh != h:
                 continue
             for t in sorted(tools):
                 cells = []
-                ok = err = 0
+                ok = err = skip = 0
                 for a in ALGOS:
                     o = sum(
                         1
@@ -89,10 +91,19 @@ def main(argv=None):
                         for (h2, d2, t2, a2, g2), r in rec.items()
                         if h2 == h and d2 == d and t2 == t and a2 == a and r["status"] == "error"
                     )
+                    s = sum(
+                        1
+                        for (h2, d2, t2, a2, g2), r in rec.items()
+                        if h2 == h and d2 == d and t2 == t and a2 == a and r["status"] == "skipped"
+                    )
                     ok += o
                     err += e
-                    cells.append(f"{o}/{o + e}")
-                print(f"| {h} | {d} | {t} | " + " | ".join(cells) + f" | {ok} | {err} |")
+                    skip += s
+                    # ok/err, with /skip shown only when > 0 (a host that
+                    # skipped infeasible graphs must not look identical to
+                    # one that ran them)
+                    cells.append(f"{o}/{e}" + (f"/{s}" if s else ""))
+                print(f"| {h} | {d} | {t} | " + " | ".join(cells) + f" | {ok} | {err} | {skip} |")
 
     print("\n## Error inventory\n")
     errs = [(k, r) for k, r in rec.items() if r["status"] == "error"]
@@ -102,6 +113,9 @@ def main(argv=None):
     print("\n## spla-on-GPU vs lagraph-on-CPU (median speedup over shared graphs)\n")
     print("| host | gpu | algo | median speedup | graphs |")
     print("|---|---|---|---|---|")
+    # This section is about GPU-vs-CPU speedup: only registry devices with
+    # type 'gpu' qualify (pocl-cpu is a CPU device, not a GPU).
+    gpu_devs = {h["id"]: {d["id"] for d in h["devices"] if d.get("type") == "gpu"} for h in hosts}
     for h in host_order:
         cpus = {
             d
@@ -110,7 +124,7 @@ def main(argv=None):
         }
         for d in sorted(cpus):
             for (hh, dd), tools in dev_tool.items():
-                if hh != h or "spla" not in tools or dd == d:
+                if hh != h or "spla" not in tools or dd == d or dd not in gpu_devs.get(h, set()):
                     continue
                 for a in ALGOS:
                     ratios = []
