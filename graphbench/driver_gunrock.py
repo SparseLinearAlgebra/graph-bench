@@ -127,8 +127,12 @@ class DriverGunrock(driver.Driver):
         return self._run(self.pr, graph, None, num_iterations)
 
     def run_tc(self, graph: dataset.Graph, num_iterations) -> driver.ExecutionResult:
-        # --reduce makes tc::run also reduce the per-vertex counts to a single
-        # total (matching what spla/lagraph report); without it the total stays 0.
+        # --reduce makes tc::run also sum the per-vertex counts into a single
+        # total. NOTE: that total is 3x the TRUE triangle count (each triangle
+        # is counted at all 3 of its vertices), so it does NOT match what
+        # spla/lagraph report -- compare tc across tools per-vertex instead
+        # (`graphbench reference compare tc`). Without --reduce the total
+        # stays 0.
         return self._run(self.tc, graph, None, num_iterations, extra_args=["--reduce"])
 
     @staticmethod
