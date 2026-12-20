@@ -64,18 +64,23 @@ def build_graphblas(
 
     already_built = check_paths_exist([gb_include, gb_library])
 
-    # The build artifacts (Include/, build/libgraphblas.so) are UNTRACKED in
-    # the GraphBLAS repo, so they survive actions/checkout's submodule reset
-    # after a dependabot bump -- a plain "outputs exist" skip would then
-    # compile the demos against the OLD .so with the NEW headers. The marker
-    # (also untracked, so it survives the reset) records the source HEAD the
-    # build was made from; a mismatch forces a rebuild. Non-git source dirs
-    # (tarball transfers) have no HEAD: the plain already-built check stands.
+    # After a dependabot bump, actions/checkout's submodule reset restores
+    # the TRACKED sources (including Include/GraphBLAS.h) to the new version,
+    # but the GENERATED build outputs (the rest of Include/,
+    # build/libgraphblas.so) are untracked and survive the reset -- a plain
+    # "outputs exist" skip would then compile the demos against the OLD .so
+    # with the NEW headers. The marker (also untracked, so it survives the
+    # reset) records the source HEAD the build was made from; a mismatch
+    # forces a rebuild. Non-git source dirs (tarball transfers) have no HEAD:
+    # the plain already-built check stands.
     marker = os.path.join(gb_build, "graphblas-source-head")
     current_head = _source_head(output_directory)
     if current_head is not None:
         try:
-            recorded_head = Path(marker).read_text().strip()
+            # An empty marker (interrupted write) means "unknown", not a
+            # mismatch: treat it as absent instead of forcing a spurious
+            # rebuild.
+            recorded_head = Path(marker).read_text().strip() or None
         except OSError:
             recorded_head = None
         if recorded_head is not None and recorded_head != current_head:

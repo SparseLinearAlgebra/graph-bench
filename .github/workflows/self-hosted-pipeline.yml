@@ -19,13 +19,14 @@
 # a submodule bump -- acceptable for a single-machine self-hosted runner.
 # The build logic is still idempotent, so re-runs stay cheap: lagraph skips
 # when its targets exist; spla/gunrock's cmake is a no-op on a consistent
-# tree; both patches apply idempotently. GraphBLAS is the tricky one: its
-# build artifacts (Include/, build/libgraphblas.so) are UNTRACKED, so they
-# survive actions/checkout's submodule reset after a dependabot bump -- a
-# naive "outputs exist" skip would then compile the demos against the OLD
-# .so with the NEW headers. build_graphblas records the source HEAD it
-# built from in a marker file (also untracked, so it survives the reset)
-# and rebuilds when the HEAD moves.
+# tree; both patches apply idempotently. GraphBLAS is the tricky one: after
+# a dependabot bump, actions/checkout's submodule reset restores the TRACKED
+# sources (incl. Include/GraphBLAS.h) to the new version, but the GENERATED
+# build outputs (the rest of Include/, build/libgraphblas.so) are untracked
+# and survive the reset -- a naive "outputs exist" skip would then compile
+# the demos against the OLD .so with the NEW headers. build_graphblas
+# records the source HEAD it built from in a marker file (also untracked, so
+# it survives the reset) and rebuilds when the HEAD moves.
 
 name: self-hosted-pipeline
 

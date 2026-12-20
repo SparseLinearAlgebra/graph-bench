@@ -961,6 +961,22 @@ def test_gb_include_and_library_get_past_check(monkeypatch, tmp_path):
     assert calls["local"] == ("/inc", "/lib")
 
 
+def test_gb_build_explicit_path_is_honored(monkeypatch, tmp_path):
+    # An explicit --gb_build must be passed through verbatim, not replaced
+    # by the SUITESPRSE_PATH default.
+    calls = {}
+
+    def fake_build_graphblas(out, env, jobs, force):
+        calls["gb_build"] = out
+        return ("/inc", "/lib")
+
+    monkeypatch.setattr(build_lagraph, "build_graphblas", fake_build_graphblas)
+    monkeypatch.setattr(build_lagraph, "build_lagraph", lambda *a, **k: None)
+    custom = str(tmp_path / "custom-gb")
+    build_lagraph.main(["--gb_build", custom, "--lg", _lg_dir(tmp_path)])
+    assert calls["gb_build"] == custom
+
+
 def test_gb_two_explicit_options_still_raises(monkeypatch, tmp_path):
     # Explicit combinations remain mutually exclusive.
     with pytest.raises(Exception, match="exactly one option"):
@@ -1060,3 +1076,32 @@ def test_build_graphblas_writes_marker_after_build(monkeypatch, tmp_path):
     )
     build_lagraph.build_graphblas(str(out), {}, 4, False)
     assert (out / "build" / "graphblas-source-head").read_text().strip() == "c" * 40
+
+
+def test_build_graphblas_fresh_clone_reprobes_and_writes_marker(monkeypatch, tmp_path):
+    # A fresh --gb_build <new-dir>: the initial probe runs against an empty
+    # (non-git) dir and fails; after the clone the re-probe must succeed and
+    # the marker must be written -- the ONLY path that ever records a marker
+    # for a fresh clone.
+    out = tmp_path / "graphblas"
+    probes = 0
+
+    def fake_check_call(cmd, **kw):
+        if cmd[0] == "make":
+            (out / "build" / "libgraphblas.so").write_text("x")
+
+    def fake_check_output(cmd, **kw):
+        nonlocal probes
+        if cmd[-2:] == ["rev-parse", "HEAD"]:
+            probes += 1
+            if probes == 1:
+                raise subprocess.CalledProcessError(128, cmd)  # not a git repo yet
+            return b"d" * 40 + b"\n"
+        assert cmd == ["git", "status"]
+        return b"On branch v10.5.3\n"
+
+    monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
+    monkeypatch.setattr(build_lagraph.subprocess, "check_output", fake_check_output)
+    build_lagraph.build_graphblas(str(out), {}, 4, False)
+    assert probes == 2  # initial probe failed, post-clone re-probe succeeded
+    assert (out / "build" / "graphblas-source-head").read_text().strip() == "d" * 40
