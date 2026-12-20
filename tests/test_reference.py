@@ -5,6 +5,8 @@ subprocess. (sssp has no separate function: on these unweighted graphs it
 is bfs itself.)
 """
 
+import random
+
 import pytest
 
 from graphbench import reference
@@ -17,6 +19,52 @@ def _adj(n, edges):
         adj[i].add(j)
         adj[j].add(i)
     return adj
+
+
+def _write_conv(path, n, adj):
+    """Write a 1-based .conv edge-list (undirected, each edge once)."""
+    edges = [(i, j) for i in range(n) for j in adj[i] if i < j]
+    with open(path, "w") as f:
+        f.write(f"{n} {n} {2 * len(edges)}\n")
+        for i, j in edges:
+            f.write(f"{i + 1} {j + 1}\n")
+
+
+def _leak_pr(n, adj, stop_resid, damping=0.85, max_iter=100000):
+    """Leak-model power iteration (spla/lagraph semantics), stopped when the
+    L1 residual drops below ``stop_resid`` -- mimics a tool's convergence."""
+    p = [1.0 / n] * n
+    for _ in range(max_iter):
+        new = [(1.0 - damping) / n] * n
+        for i in range(n):
+            if adj[i]:
+                c = damping * p[i] / len(adj[i])
+                for v in adj[i]:
+                    new[v] += c
+        resid = sum(abs(new[i] - p[i]) for i in range(n))
+        p = new
+        if resid < stop_resid:
+            break
+    return p
+
+
+def _redist_pr(n, adj, stop_resid, damping=0.85, max_iter=100000):
+    """Gunrock-style power iteration WITH dangling redistribution, stopped
+    when the max-abs residual drops below ``stop_resid``."""
+    p = [1.0 / n] * n
+    for _ in range(max_iter):
+        dsum = damping * sum(p[i] for i in range(n) if not adj[i])
+        new = [(1.0 - damping + dsum) / n] * n
+        for i in range(n):
+            if adj[i]:
+                c = damping * p[i] / len(adj[i])
+                for v in adj[i]:
+                    new[v] += c
+        resid = max(abs(new[i] - p[i]) for i in range(n))
+        p = new
+        if resid < stop_resid:
+            break
+    return p
 
 
 def test_bfs_distances_and_unreachable():
@@ -36,11 +84,99 @@ def test_pagerank_path_graph_exact():
     assert sum(pr) == pytest.approx(1.0)
 
 
-def test_pagerank_dangling_node_exact():
-    # Edge 0-1 plus isolated (dangling) node 2: [20/43, 20/43, 3/43].
+def test_pagerank_dangling_node_leak_model():
+    # Edge 0-1 plus isolated (dangling) node 2. The reference uses the LEAK
+    # model (no dangling redistribution), matching spla + LAGraph GAP: mass
+    # leaks at the isolated node, so the ranks sum to 1 - damping*m/n =
+    # 1 - 0.85/3, not 1. Hand-solved fixed point: [1/3, 1/3, 1/20].
     adj = _adj(3, [(0, 1)])
     pr = reference.pagerank(3, adj)
-    assert pr == pytest.approx([20 / 43, 20 / 43, 3 / 43])
+    assert pr == pytest.approx([1 / 3, 1 / 3, 1 / 20])
+    assert sum(pr) == pytest.approx(1 - 0.85 / 3)
+
+
+def test_compare_pr_catches_wrong_vector_on_large_graph(tmp_path):
+    # ~20k-vertex 2-regular ring: every rank is 1/n = 5e-5, far below the
+    # old absolute tolerance of 1e-4, so a completely wrong vector (all
+    # zeros) slipped past the old per-element check. The new scale-invariant
+    # normalized-L1 comparison catches it.
+    n = 20000
+    adj = [set() for _ in range(n)]
+    for i in range(n):
+        adj[i] = {(i - 1) % n, (i + 1) % n}
+    ref = reference.pagerank(n, adj)
+    assert max(ref) < 1e-4  # premise: ranks are small on a large graph
+    conv = tmp_path / "ring.conv"
+    dump = tmp_path / "zeros.txt"
+    _write_conv(conv, n, adj)
+    dump.write_text("\n".join("0.0" for _ in range(n)) + "\n")
+    assert reference.compare("pr", str(conv), str(dump)) == 1
+
+
+def test_compare_pr_accepts_early_stopped_correct_vector(tmp_path):
+    # A vector from the SAME leak power iteration stopped at residual ~1e-4
+    # (mimicking a tool's convergence) must PASS the comparison.
+    n = 10000
+    adj = [set() for _ in range(n)]
+    for i in range(n):
+        adj[i] = {(i - 1) % n, (i + 1) % n}
+    for i in range(1, n):  # hub at 0 -> non-regular, gradual convergence
+        adj[i].add(0)
+        adj[0].add(i)
+    early = _leak_pr(n, adj, stop_resid=1e-4)
+    conv = tmp_path / "hub.conv"
+    dump = tmp_path / "early.txt"
+    _write_conv(conv, n, adj)
+    dump.write_text("\n".join(repr(x) for x in early) + "\n")
+    assert reference.compare("pr", str(conv), str(dump)) == 0
+
+
+def test_compare_pr_leak_model_matches_on_isolated_graph(tmp_path):
+    # Graph with isolated vertices (like synth1k): a leak-model tool
+    # simulation (spla/lagraph semantics) must match the leak-model
+    # reference -- no false mismatch.
+    n = 500
+    adj = [set() for _ in range(n)]
+    rng = random.Random(42)
+    for i in range(n - 7):  # last 7 vertices isolated
+        for _ in range(3):
+            j = rng.randrange(n - 7)
+            if j != i:
+                adj[i].add(j)
+                adj[j].add(i)
+    for i in range(n - 7, n):
+        adj[i] = set()
+    assert sum(1 for i in range(n) if not adj[i]) == 7
+    tool = _leak_pr(n, adj, stop_resid=1e-4)
+    conv = tmp_path / "iso.conv"
+    dump = tmp_path / "tool.txt"
+    _write_conv(conv, n, adj)
+    dump.write_text("\n".join(repr(x) for x in tool) + "\n")
+    assert reference.compare("pr", str(conv), str(dump)) == 0
+
+
+def test_compare_pr_accepts_gunrock_redistribution_variant(tmp_path):
+    # gunrock's PR redistributes dangling mass; on a graph with m isolated
+    # vertices its answer differs from the leak reference by exactly
+    # damping*m/n in normalized L1. The comparison widens its tolerance by
+    # that amount, so a correct gunrock answer still passes.
+    n = 500
+    adj = [set() for _ in range(n)]
+    rng = random.Random(7)
+    for i in range(n - 7):
+        for _ in range(3):
+            j = rng.randrange(n - 7)
+            if j != i:
+                adj[i].add(j)
+                adj[j].add(i)
+    for i in range(n - 7, n):
+        adj[i] = set()
+    gunrock_vec = _redist_pr(n, adj, stop_resid=1e-12)
+    conv = tmp_path / "iso.conv"
+    dump = tmp_path / "gunrock.txt"
+    _write_conv(conv, n, adj)
+    dump.write_text("\n".join(repr(x) for x in gunrock_vec) + "\n")
+    assert reference.compare("pr", str(conv), str(dump)) == 0
 
 
 def test_triangle_count_single_triangle():
