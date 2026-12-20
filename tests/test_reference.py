@@ -252,3 +252,37 @@ def test_compare_sssp_requires_tool():
     # with a plain FileNotFoundError, proving the gate is tool-specific).
     with pytest.raises(FileNotFoundError):
         reference.compare("sssp", "nope.conv", "nope.dump", tool="spla")
+
+
+# --- prepare_dataset.cmd_extract error handling (F11) ----------------------
+
+
+def test_data_extract_failure_exits_cleanly(tmp_path, monkeypatch):
+    # A failing unzip (corrupt/truncated zip, member-name mismatch) must exit
+    # with a clean message, not a raw CalledProcessError traceback.
+    import subprocess
+
+    from graphbench import prepare_dataset
+
+    zip_path = tmp_path / "dataset.zip"
+    zip_path.write_bytes(b"PK\x03\x04")
+    monkeypatch.setattr(prepare_dataset, "ZIP", zip_path)
+    monkeypatch.setattr(prepare_dataset, "free_gb", lambda: 1.0)
+
+    class _FakeGraph:
+        identifier = "fakegraph"
+
+        def path_original(self):
+            return tmp_path / "dataset" / "fakegraph.mtx"  # does not exist
+
+        def file(self):
+            return "fakegraph.mtx"
+
+    def fake_run(*args, **kwargs):
+        raise subprocess.CalledProcessError(returncode=9, cmd=["unzip"])
+
+    monkeypatch.setattr(prepare_dataset.subprocess, "run", fake_run)
+    with pytest.raises(SystemExit) as exc:
+        prepare_dataset.cmd_extract([_FakeGraph()])
+    assert "fakegraph" in str(exc.value)
+    assert "unzip exit 9" in str(exc.value)
