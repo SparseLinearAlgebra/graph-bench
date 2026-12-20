@@ -43,10 +43,11 @@ jobs:
     # queues forever.
     runs-on: self-hosted
     timeout-minutes: 120
-    # The runner is a single machine: a new push to the same branch cancels
-    # the superseded run instead of letting stale runs queue.
+    # The runner is a single machine with one job-named workspace: any new
+    # run on ANY ref cancels the in-progress one, since concurrent runs
+    # would race on the shared checkout, deps/ build trees, and results/.
     concurrency:
-      group: self-hosted-pipeline-${{ github.ref }}
+      group: self-hosted-pipeline
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
