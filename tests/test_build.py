@@ -155,7 +155,7 @@ def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys, tmp_
     def no_cmake(*args, **kwargs):
         raise AssertionError("cmake must not be invoked when the arch is undetected")
 
-    monkeypatch.setattr(build_gunrock.subprocess, "check_call", no_cmake)
+    monkeypatch.setattr(build_gunrock, "_run_streaming", no_cmake)
     args = SimpleNamespace(
         backend="nvidia",
         arch=None,
@@ -186,7 +186,7 @@ def test_build_gunrock_uninitialized_submodule_clear_error(monkeypatch, capsys, 
     def no_cmake(*args, **kwargs):
         raise AssertionError("cmake must not be invoked without a checkout")
 
-    monkeypatch.setattr(build_gunrock.subprocess, "check_call", no_cmake)
+    monkeypatch.setattr(build_gunrock, "_run_streaming", no_cmake)
     args = SimpleNamespace(
         backend="nvidia",
         arch="61",
@@ -225,6 +225,112 @@ def test_build_lagraph_uninitialized_submodule_clear_error(tmp_path):
     lg.mkdir()
     with pytest.raises(Exception, match="git submodule update --init deps/lagraph"):
         build_lagraph.main(["--lg", str(lg)])
+
+
+# --- gunrock configure/build failure diagnostics ------------------------------
+
+
+def _gunrock_args(backend="nvidia", **over):
+    from types import SimpleNamespace
+
+    ns = dict(
+        backend=backend,
+        arch=None,
+        cc=None,
+        cxx=None,
+        cudacxx=None,
+        tests=None,
+        extra_cmake=[],
+        j=4,
+        rocm_ref=None,
+    )
+    ns.update(over)
+    return SimpleNamespace(**ns)
+
+
+def _stub_gunrock_checkout(monkeypatch, tmp_path, backend):
+    gunrock = tmp_path / "gunrock"
+    gunrock.mkdir()
+    (gunrock / "CMakeLists.txt").touch()
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_gunrock, "apply_patches", lambda: 0)
+    monkeypatch.setattr(build_gunrock, "_apply_msvc_stdcxxfs_patch", lambda: 0)
+    monkeypatch.setattr(build_gunrock, "_apply_rocm_ref_patch", lambda: 0)
+    monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Linux")
+    if backend == "nvidia":
+        monkeypatch.setattr(build_gunrock, "_check_cuda_host_compat", lambda env: 0)
+        monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: "86")
+    else:
+        monkeypatch.setattr(build_gunrock, "_add_rocm_to_prefix_path", lambda env: None)
+        monkeypatch.setattr(build_gunrock, "resolve_rocm_ref", lambda args: None)
+        monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: "gfx90a")
+
+
+def test_run_streaming_streams_and_keeps_tail(monkeypatch, capsys):
+    rc, tail = build_gunrock._run_streaming(
+        ["sh", "-c", "echo one; echo two; echo three; exit 3"], dict(os.environ)
+    )
+    assert rc == 3
+    assert tail == ["one", "two", "three"]
+    assert "one\ntwo\nthree\n" in capsys.readouterr().out
+
+
+def test_build_gunrock_configure_failure_reports_stage_and_hint(monkeypatch, capsys, tmp_path):
+    # A configure failure (e.g. the AMD rocm-libraries fetch dies on the
+    # network) is reported as CONFIGURE, with the tail of the output and a
+    # backend-specific hint -- not the old generic "Failed to build gunrock".
+    _stub_gunrock_checkout(monkeypatch, tmp_path, "amd")
+
+    def fail_configure(cmd, env, tail=40):
+        return 1, [
+            "CMake Error at cmake/GitCheckout.cmake:42 (message):",
+            "fatal: unable to access 'https://github.com/ROCm/rocm-libraries/'",
+        ]
+
+    monkeypatch.setattr(build_gunrock, "_run_streaming", fail_configure)
+    assert build_gunrock.build(_gunrock_args("amd")) == 1
+    out = capsys.readouterr().out
+    assert "CMake configure failed" in out
+    assert "fatal: unable to access" in out  # the tail is printed
+    assert "rocm-libraries" in out  # the AMD fetch hint
+
+
+def test_build_gunrock_build_failure_reports_stage(monkeypatch, capsys, tmp_path):
+    # A compile/link failure is reported as BUILD (configure succeeded),
+    # with the tail and the OOM/-j hint.
+    _stub_gunrock_checkout(monkeypatch, tmp_path, "nvidia")
+    stages = []
+
+    def fake_run(cmd, env, tail=40):
+        stages.append("build" if cmd[1] == "--build" else "configure")
+        if cmd[1] == "--build":
+            return 1, ["cc1plus: fatal error: Killed signal terminated program cc1plus"]
+        return 0, []
+
+    monkeypatch.setattr(build_gunrock, "_run_streaming", fake_run)
+    assert build_gunrock.build(_gunrock_args("nvidia")) == 1
+    out = capsys.readouterr().out
+    assert stages == ["configure", "build"]
+    assert "build failed" in out
+    assert "configure failed" not in out
+    assert "Killed signal" in out  # the tail is printed
+    assert "lower -j" in out  # the OOM hint
+
+
+def test_build_gunrock_success_runs_both_stages(monkeypatch, tmp_path):
+    _stub_gunrock_checkout(monkeypatch, tmp_path, "nvidia")
+    cmds = []
+
+    def fake_run(cmd, env, tail=40):
+        cmds.append(cmd)
+        return 0, []
+
+    monkeypatch.setattr(build_gunrock, "_run_streaming", fake_run)
+    assert build_gunrock.build(_gunrock_args("nvidia")) == 0
+    assert len(cmds) == 2
+    assert cmds[0][0] == "cmake" and "-B" in cmds[0]  # configure
+    assert cmds[1][1] == "--build"  # build
 
 
 # --- build dir naming (A2 fix) ----------------------------------------------

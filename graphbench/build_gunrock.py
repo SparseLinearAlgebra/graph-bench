@@ -17,6 +17,7 @@ fallback generates rocthrust's but not theirs).
 """
 
 import argparse
+import collections
 import itertools
 import os
 import pathlib
@@ -57,6 +58,36 @@ def _run_cmd(cmd):
         return subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8", "replace")
     except Exception:
         return None
+
+
+def _run_streaming(cmd, env, tail=40):
+    """Run *cmd*, streaming its output live while keeping the last *tail*
+    lines. Returns ``(returncode, tail_lines)``.
+
+    The tail is what a failure report prints: when a long CMake configure or
+    build dies, the error is usually in the last lines, and re-printing them
+    keeps the diagnosis together with the hint even if the terminal scrolled.
+    """
+    proc = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    buf: collections.deque[str] = collections.deque(maxlen=tail)
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            buf.append(line.rstrip("\n"))
+        return proc.wait(), list(buf)
+    except KeyboardInterrupt:
+        proc.kill()
+        proc.wait()
+        raise
 
 
 def build_dir(backend: str):
@@ -664,6 +695,43 @@ def _ensure_rocm_version_headers(externals=None):
                 print(f"generated minimal {lib}_version.hpp stub at {ver_hpp}")
 
 
+def _configure_hint(backend: str) -> str:
+    """Actionable causes for a CMake CONFIGURE failure, per backend.
+
+    Gunrock's configure fetches dependencies from GitHub (FetchContent):
+    cxxopts/json/cmake-modules plus cccl (NVIDIA) or a sparse checkout of
+    rocm-libraries (AMD, when find_package misses). A network failure or a
+    blocked git access dies here, before any compilation.
+    """
+    if backend == "amd":
+        return (
+            "Likely causes:\n"
+            "  - CMake fetches rocm-libraries (rocThrust/rocPRIM) from GitHub as a\n"
+            "    sparse checkout when find_package(rocprim/rocthrust) misses; a\n"
+            "    network failure or blocked git access fails the configure here.\n"
+            "    Check connectivity, or pre-place the checkout under\n"
+            "    deps/gunrock/externals/rocm_libraries-src/.\n"
+            "  - A broken or mismatched HIP/ROCm toolkit (hipcc vs ROCm version)."
+        )
+    return (
+        "Likely causes:\n"
+        "  - CMake fetches dependencies (cccl, cxxopts, ...) from GitHub;\n"
+        "    a network failure or blocked git access fails the configure here.\n"
+        "    Check connectivity.\n"
+        "  - A broken or mismatched CUDA toolkit (nvcc vs CMake)."
+    )
+
+
+def _build_hint(backend: str) -> str:
+    """Actionable causes for a CMake BUILD (compile/link) failure."""
+    return (
+        "Likely causes:\n"
+        f"  - A broken or mismatched {'HIP/ROCm' if backend == 'amd' else 'CUDA'} toolkit.\n"
+        "  - Out of memory: a high -j spawns many compiler processes at once;\n"
+        "    retry with a lower -j."
+    )
+
+
 def build(args):
     preflight.check_tools(
         {
@@ -696,76 +764,94 @@ def build(args):
         return 1
     bdir = build_dir(args.backend)
     _purge_stale_build_dir(bdir, args.backend)
-    try:
-        env = os.environ.copy()
-        if args.cc:
-            env["CC"] = args.cc
-        if args.cxx:
-            env["CXX"] = args.cxx
-        if args.cudacxx:
-            env["CUDAHOSTCXX"] = args.cudacxx
+    env = os.environ.copy()
+    if args.cc:
+        env["CC"] = args.cc
+    if args.cxx:
+        env["CXX"] = args.cxx
+    if args.cudacxx:
+        env["CUDAHOSTCXX"] = args.cudacxx
 
-        # Backend-specific toolchain checks (fail fast with an actionable error).
-        if args.backend == "nvidia":
-            if _check_cuda_host_compat(env) != 0:
-                return 1
-        else:
-            _add_rocm_to_prefix_path(env)
+    # Backend-specific toolchain checks (fail fast with an actionable error).
+    if args.backend == "nvidia":
+        if _check_cuda_host_compat(env) != 0:
+            return 1
+    else:
+        _add_rocm_to_prefix_path(env)
 
-        # Gunrock v2.x ("essentials") requires exactly one backend to be ON.
-        if args.backend == "nvidia":
-            backend_flags = ["-DESSENTIALS_NVIDIA_BACKEND=ON", "-DESSENTIALS_AMD_BACKEND=OFF"]
-            arch_flag = f"-DCMAKE_CUDA_ARCHITECTURES={arch}"
-        else:
-            backend_flags = ["-DESSENTIALS_AMD_BACKEND=ON", "-DESSENTIALS_NVIDIA_BACKEND=OFF"]
-            arch_flag = f"-DCMAKE_HIP_ARCHITECTURES={arch}"
+    # Gunrock v2.x ("essentials") requires exactly one backend to be ON.
+    if args.backend == "nvidia":
+        backend_flags = ["-DESSENTIALS_NVIDIA_BACKEND=ON", "-DESSENTIALS_AMD_BACKEND=OFF"]
+        arch_flag = f"-DCMAKE_CUDA_ARCHITECTURES={arch}"
+    else:
+        backend_flags = ["-DESSENTIALS_AMD_BACKEND=ON", "-DESSENTIALS_NVIDIA_BACKEND=OFF"]
+        arch_flag = f"-DCMAKE_HIP_ARCHITECTURES={arch}"
 
-        # Unit tests: gunrock defaults to ON for NVIDIA, OFF for AMD.
-        if args.tests:
-            backend_flags.append(
-                f"-DESSENTIALS_BUILD_TESTS={'ON' if args.tests == 'on' else 'OFF'}"
-            )
+    # Unit tests: gunrock defaults to ON for NVIDIA, OFF for AMD.
+    if args.tests:
+        backend_flags.append(f"-DESSENTIALS_BUILD_TESTS={'ON' if args.tests == 'on' else 'OFF'}")
 
-        # AMD: pin the rocm-libraries checkout to a ref matching the installed
-        # ROCm (auto-detected, or --rocm-ref / -DROCM_LIBRARIES_REF override).
-        rocm_ref = resolve_rocm_ref(args) if args.backend == "amd" else None
+    # AMD: pin the rocm-libraries checkout to a ref matching the installed
+    # ROCm (auto-detected, or --rocm-ref / -DROCM_LIBRARIES_REF override).
+    rocm_ref = resolve_rocm_ref(args) if args.backend == "amd" else None
 
-        print(f"Build gunrock ({args.backend} backend) inside {GUNROCK_PATH} directory")
-        print(
-            f"Using env: CC={env.get('CC')} CXX={env.get('CXX')} CUDAHOSTCXX={env.get('CUDAHOSTCXX')}"
-        )
-        cmake_cmd = [
-            "cmake",
-            str(GUNROCK_PATH),
-            "-B",
-            str(bdir),
-            *backend_flags,
-            arch_flag,
-            # Flatten a multi-config (Windows/VS) build's executables into
-            # <bdir>/bin (where the driver looks; gunrock's own
-            # EXECUTABLE_OUTPUT_PATH already points there, but the multi-config
-            # generator appends /<Config> unless the per-config variants are
-            # set). No-op on single-config platforms.
-            *config.runtime_output_flatten_args(str(bdir / "bin")),
-        ]
-        if rocm_ref:
-            cmake_cmd.append(f"-DROCM_LIBRARIES_REF={rocm_ref}")
-        cmake_cmd.extend(args.extra_cmake)
-        subprocess.check_call(cmake_cmd, env=env)
-        if args.backend == "amd":
-            _ensure_rocm_version_headers()
-            if _apply_rocm_nv_if_target_patch() != 0:
-                return 1
-        # --config Release: multi-config generators (Windows/VS) default to
-        # Debug, which is wrong for benchmark binaries; a no-op on
-        # single-config generators (the build type is fixed at configure).
-        subprocess.check_call(
-            ["cmake", "--build", str(bdir), "--config", "Release"]
-            + list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS]))
-            + ["-j", str(args.j)]
-        )
-    except subprocess.CalledProcessError as error:
-        print("Failed to build gunrock. Error:", error)
+    print(f"Build gunrock ({args.backend} backend) inside {GUNROCK_PATH} directory")
+    print(
+        f"Using env: CC={env.get('CC')} CXX={env.get('CXX')} CUDAHOSTCXX={env.get('CUDAHOSTCXX')}"
+    )
+    cmake_cmd = [
+        "cmake",
+        str(GUNROCK_PATH),
+        "-B",
+        str(bdir),
+        *backend_flags,
+        arch_flag,
+        # Flatten a multi-config (Windows/VS) build's executables into
+        # <bdir>/bin (where the driver looks; gunrock's own
+        # EXECUTABLE_OUTPUT_PATH already points there, but the multi-config
+        # generator appends /<Config> unless the per-config variants are
+        # set). No-op on single-config platforms.
+        *config.runtime_output_flatten_args(str(bdir / "bin")),
+    ]
+    if rocm_ref:
+        cmake_cmd.append(f"-DROCM_LIBRARIES_REF={rocm_ref}")
+    cmake_cmd.extend(args.extra_cmake)
+
+    # Stage 1: configure. It gets its own failure report because a configure
+    # death is almost always a dependency-fetch or toolkit problem, not a
+    # compile problem -- the old single "Failed to build gunrock" message
+    # gave no way to tell the stages apart.
+    rc, tail = _run_streaming(cmake_cmd, env)
+    if rc != 0:
+        print(f"\nerror: gunrock ({args.backend}) CMake configure failed (exit {rc}).")
+        if tail:
+            print("Last lines of the configure output:")
+            for line in tail:
+                print(f"  {line}")
+        print(_configure_hint(args.backend))
+        return 1
+
+    if args.backend == "amd":
+        _ensure_rocm_version_headers()
+        if _apply_rocm_nv_if_target_patch() != 0:
+            return 1
+
+    # Stage 2: build. --config Release: multi-config generators (Windows/VS)
+    # default to Debug, which is wrong for benchmark binaries; a no-op on
+    # single-config generators (the build type is fixed at configure).
+    build_cmd = (
+        ["cmake", "--build", str(bdir), "--config", "Release"]
+        + list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS]))
+        + ["-j", str(args.j)]
+    )
+    rc, tail = _run_streaming(build_cmd, env)
+    if rc != 0:
+        print(f"\nerror: gunrock ({args.backend}) build failed (exit {rc}).")
+        if tail:
+            print("Last lines of the build output:")
+            for line in tail:
+                print(f"  {line}")
+        print(_build_hint(args.backend))
         return 1
 
     print("Done!")
