@@ -25,6 +25,7 @@ Usage:
 import argparse
 import json
 import sys
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -298,6 +299,16 @@ def _prepare_graphs(graphs):
                 # e.g. persistent MD5 mismatch after re-fetch: stop the
                 # pipeline with a clear message, not a raw traceback.
                 sys.exit(f"error: failed to download {g.id}: {e}")
+            except (urllib.error.URLError, OSError) as e:
+                # Network failure (DNS, connection, HTTP): an actionable
+                # message with the offline options, not a raw traceback.
+                # (URLError is an OSError subclass; named for clarity.)
+                sys.exit(
+                    f"error: failed to download {g.id}: {e}\n"
+                    f"Looks like a network failure. Offline options:\n"
+                    f"  - graphbench data extract {g.id} (from a local dataset.zip)\n"
+                    f"  - pre-seed dataset/cache/{g.id}.mtx.gz (MD5-verified, no fetch)"
+                )
         elif g.id.startswith(prepare_dataset.SYNTH_PREFIX):
             print(f"  generate: {g.id} (synthetic smoke graph)")
             gen_smoke_graphs.main()

@@ -577,6 +577,28 @@ def test_prepare_graphs_download_failure_exits(tmp_path, monkeypatch):
     assert "MD5 mismatch" in str(exc.value)
 
 
+def test_prepare_graphs_network_failure_exits_actionably(tmp_path, monkeypatch):
+    # A network failure (URLError/OSError) must stop the pipeline with an
+    # actionable message (which graph, the reason, the offline options), not
+    # a raw traceback.
+    import urllib.error
+
+    g = dataset.GRAPHS_DATA["bcsstk08"]
+    monkeypatch.setattr(g, "path_original", lambda: tmp_path / "bcsstk08.mtx", raising=False)
+
+    def boom(gid):
+        raise urllib.error.URLError("Name or service not known")
+
+    monkeypatch.setattr(download, "download_graph", boom)
+    with pytest.raises(SystemExit) as exc:
+        run._prepare_graphs([g])
+    msg = str(exc.value)
+    assert "bcsstk08" in msg
+    assert "Name or service not known" in msg
+    assert "data extract bcsstk08" in msg
+    assert "dataset/cache" in msg
+
+
 def test_run_source_flag_is_int(run_env, monkeypatch):
     captured = {}
     monkeypatch.setattr(
