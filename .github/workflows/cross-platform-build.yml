@@ -87,9 +87,8 @@ jobs:
           # spla links the system OpenCL framework (deprecated since macOS 10.14
           # but still shipped in the SDK); lagraph builds GraphBLAS + LAGraph
           # under AppleClang. No --extra-cmake for spla: the Unix Makefiles
-          # generator is single-config, so spla's test POST_BUILD (flat
-          # build/tests dir) works and the tests build fine (unlike the Windows
-          # VS multi-config generator).
+          # generator is single-config, so spla's unit tests build fine here
+          # (the Windows cell skips them for scoping).
           - tool: spla
             runner: macos-latest
             os: macos
