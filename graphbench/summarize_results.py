@@ -4,9 +4,8 @@ Summarize results/runs.jsonl for the final results document.
 
 Prints (to stdout, markdown):
   1. coverage matrix: host x device x tool -> ok/error counts per algo
-  2. per-host graph coverage (which graphs each host:device:tool covered)
-  3. error inventory (every error record with its reason)
-  4. key comparisons:
+  2. error inventory (every error record with its reason)
+  3. key comparisons:
      - spla-on-GPU vs lagraph-on-CPU speedup per host (median over graphs)
      - spla vs gunrock on the same GPU (median ratio)
      - spla per-core throughput (nnz/s/core) per device, median over graphs
