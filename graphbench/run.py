@@ -49,29 +49,52 @@ from . import (
 # --- build-stage probes (binary presence => already built) ------------------
 
 
+def _spla_target_names():
+    """spla binaries the pipeline needs (mirrors build_spla's target list).
+
+    opencl_enum is gated off on Windows (MSVC), so it is not required there.
+    """
+    return [
+        t + config.EXECUTABLE_EXT
+        for t in build_spla.SPLA_TARGETS
+        if not (t == "opencl_enum" and config.SYSTEM == "windows")
+    ]
+
+
+def _missing_targets(build_dir: Path, names: list[str]) -> list[str]:
+    """Names from *names* that have no binary in *build_dir*."""
+    return [n for n in names if not (build_dir / n).exists()]
+
+
 def spla_built(root=None):
+    """ALL required spla binaries exist. Probing only bfs would report a
+    build that died partway (bfs built, tc not) as "built", and the run
+    would fail later on the missing target."""
     root = Path(root) if root is not None else config.ROOT
-    return (root / "deps" / "spla" / "build" / ("bfs" + config.EXECUTABLE_EXT)).exists()
+    return not _missing_targets(root / "deps" / "spla" / "build", _spla_target_names())
 
 
 def gunrock_built(root=None, backend="nvidia"):
     root = Path(root) if root is not None else config.ROOT
-    return (
-        root / "deps" / "gunrock" / f"build-{backend}" / "bin" / ("bfs" + config.EXECUTABLE_EXT)
-    ).exists()
+    bin_dir = root / "deps" / "gunrock" / f"build-{backend}" / "bin"
+    return not _missing_targets(
+        bin_dir, [t + config.EXECUTABLE_EXT for t in build_gunrock.GUNROCK_TARGETS]
+    )
 
 
 def lagraph_built(root=None):
     root = Path(root) if root is not None else config.ROOT
-    return (
-        root
-        / "deps"
-        / "lagraph"
-        / "build_git"
-        / "src"
-        / "benchmark"
-        / ("bfs_demo" + config.EXECUTABLE_EXT)
-    ).exists()
+    targets_dir = root / "deps" / "lagraph" / "build_git" / "src" / "benchmark"
+    return not _missing_targets(targets_dir, build_lagraph.LAGRAPH_TARGETS)
+
+
+def _note_partial_build(tool: str, build_dir: Path, names: list[str]) -> None:
+    """Notice a build that died partway (some, not all, targets present)."""
+    if not build_dir.is_dir():
+        return
+    missing = _missing_targets(build_dir, names)
+    if missing:
+        print(f"{tool}: partially built (missing: {', '.join(missing)}); rebuilding")
 
 
 def _build_stage(args):
@@ -115,6 +138,7 @@ def _build_stage(args):
                 "(git submodule update --init deps/spla)"
             )
         else:
+            _note_partial_build("spla", config.DEPS / "spla" / "build", _spla_target_names())
             print("== Building spla ==")
             if build_spla.build(SimpleNamespace(j=args.j)):
                 print("WARNING: spla build failed; continuing without spla")
@@ -140,6 +164,11 @@ def _build_stage(args):
                 "(git submodule update --init deps/gunrock)"
             )
             continue
+        _note_partial_build(
+            f"gunrock ({b})",
+            config.DEPS / "gunrock" / f"build-{b}" / "bin",
+            [t + config.EXECUTABLE_EXT for t in build_gunrock.GUNROCK_TARGETS],
+        )
         print(f"== Building gunrock ({b} backend) ==")
         if build_gunrock.build(
             SimpleNamespace(
@@ -167,6 +196,11 @@ def _build_stage(args):
             "(git submodule update --init deps/lagraph)"
         )
     else:
+        _note_partial_build(
+            "lagraph",
+            config.DEPS / "lagraph" / "build_git" / "src" / "benchmark",
+            build_lagraph.LAGRAPH_TARGETS,
+        )
         print("== Building lagraph (clones + builds SuiteSparse:GraphBLAS) ==")
         try:
             build_lagraph.main(["--j", str(args.j)])

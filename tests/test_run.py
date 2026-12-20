@@ -13,6 +13,7 @@ from graphbench import (
     benchmark,
     build_all,
     build_gunrock,
+    build_lagraph,
     build_spla,
     collect,
     config,
@@ -76,26 +77,39 @@ def run_env(tmp_path, monkeypatch):
     return out_file
 
 
-def test_spla_built(tmp_path):
+def test_spla_built_requires_all_targets(tmp_path):
+    # A build that died partway (bfs built, tc not) must NOT count as built:
+    # the run would otherwise fail later on the missing target.
     assert not run.spla_built(tmp_path)
-    (tmp_path / "deps" / "spla" / "build").mkdir(parents=True)
-    (tmp_path / "deps" / "spla" / "build" / "bfs").touch()
+    build = tmp_path / "deps" / "spla" / "build"
+    build.mkdir(parents=True)
+    (build / "bfs").touch()
+    assert not run.spla_built(tmp_path)  # partial
+    for name in run._spla_target_names():
+        (build / name).touch()
     assert run.spla_built(tmp_path)
 
 
-def test_gunrock_built_per_backend(tmp_path):
+def test_gunrock_built_requires_all_targets(tmp_path):
     assert not run.gunrock_built(tmp_path, "nvidia")
-    (tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin").mkdir(parents=True)
-    (tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin" / "bfs").touch()
+    bindir = tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin"
+    bindir.mkdir(parents=True)
+    (bindir / "bfs").touch()
+    assert not run.gunrock_built(tmp_path, "nvidia")  # partial
+    for t in build_gunrock.GUNROCK_TARGETS:
+        (bindir / t).touch()
     assert run.gunrock_built(tmp_path, "nvidia")
     assert not run.gunrock_built(tmp_path, "amd")
 
 
-def test_lagraph_built(tmp_path):
+def test_lagraph_built_requires_all_targets(tmp_path):
     assert not run.lagraph_built(tmp_path)
     d = tmp_path / "deps" / "lagraph" / "build_git" / "src" / "benchmark"
     d.mkdir(parents=True)
     (d / "bfs_demo").touch()
+    assert not run.lagraph_built(tmp_path)  # partial
+    for t in build_lagraph.LAGRAPH_TARGETS:
+        (d / t).touch()
     assert run.lagraph_built(tmp_path)
 
 
@@ -145,6 +159,27 @@ def test_build_stage_best_effort_continues_on_failure(tmp_path, monkeypatch, cap
     available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
     assert available == {"lagraph"}
     assert "spla build failed" in capsys.readouterr().out
+
+
+def test_build_stage_notes_partial_spla_build(tmp_path, monkeypatch, capsys):
+    # A spla build that died partway (only bfs present) is noticed before the
+    # rebuild, so the user knows why the "already built" skip did not apply.
+    deps = tmp_path / "deps"
+    (deps / "spla").mkdir(parents=True)
+    (deps / "spla" / "CMakeLists.txt").touch()
+    (deps / "spla" / "build").mkdir(parents=True)
+    (deps / "spla" / "build" / "bfs").touch()  # partial: only bfs
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(preflight, "missing", lambda tools: {})
+    monkeypatch.setattr(build_all, "detect_backends", lambda: [])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: False)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    monkeypatch.setattr(build_spla, "build", lambda args: 0)
+    run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    out = capsys.readouterr().out
+    assert "partially built" in out
+    assert "tc" in out  # a missing target is named
 
 
 def test_build_stage_skips_missing_toolchain(tmp_path, monkeypatch, capsys):
