@@ -13,8 +13,59 @@ def test_detect_ram_gib_parses_meminfo(tmp_path):
     assert collect.detect_ram_gib(str(meminfo)) == 31  # 32234328 kB ~= 30.75 GiB
 
 
-def test_detect_ram_gib_missing_file():
+def test_detect_ram_gib_missing_file(monkeypatch):
+    # Pinned to Linux: the other platforms have fallbacks that WOULD detect
+    # RAM here.
+    monkeypatch.setattr(collect.platform, "system", lambda: "Linux")
     assert collect.detect_ram_gib("/nonexistent/meminfo") is None
+
+
+def test_detect_ram_gib_macos_fallback(monkeypatch):
+    # macOS: hw.memsize (total RAM) so a new host registers with a number.
+    from graphbench import download
+
+    monkeypatch.setattr(collect.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        download.subprocess,
+        "check_output",
+        lambda cmd, **kw: b"17179869184\n",  # 16 GiB
+    )
+    assert collect.detect_ram_gib("/nonexistent/meminfo") == 16
+
+
+def test_detect_ram_gib_windows_fallback(monkeypatch):
+    # Windows: GlobalMemoryStatusEx's ullTotalPhys (total RAM).
+    from graphbench import download
+
+    class _Byref:
+        def __init__(self, obj):
+            self.obj = obj
+
+    class _Kernel32:
+        def GlobalMemoryStatusEx(self, stat_ref):
+            stat_ref.obj.ullTotalPhys = 16 * 1024**3
+            stat_ref.obj.ullAvailPhys = 8 * 1024**3
+            return True
+
+    class _FakeCtypes:
+        class Structure:
+            _fields_ = []
+
+        class _Windll:
+            kernel32 = _Kernel32()
+
+        windll = _Windll()
+        byref = _Byref
+        c_ulong = int
+        c_ulonglong = int
+
+        @staticmethod
+        def sizeof(cls):
+            return 64
+
+    monkeypatch.setattr(collect.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(download, "ctypes", _FakeCtypes())
+    assert collect.detect_ram_gib("/nonexistent/meminfo") == 16
 
 
 def test_detect_main_prints_entry_and_suggested_id(tmp_path, capsys, monkeypatch):

@@ -1,7 +1,10 @@
 """Unit tests for the run orchestrator (stage-skip, filter passthrough,
 resume, infeasible-graph skipping). Stages are mocked; no hardware/network."""
 
+import http.client
 import json
+import shutil
+import urllib.error
 from types import SimpleNamespace
 
 import pytest
@@ -162,6 +165,24 @@ def test_build_stage_skips_missing_toolchain(tmp_path, monkeypatch, capsys):
     assert available == {"spla", "lagraph"}
     assert built == []  # gunrock never attempted
     assert "hipcc missing" in capsys.readouterr().out
+
+
+def test_build_stage_skips_spla_without_patch(tmp_path, monkeypatch, capsys):
+    # build_spla.build preflights {"cmake", "patch"} and sys.exits when patch
+    # is missing: _build_stage must catch that at the pre-check level (skip
+    # with a warning), honoring the best-effort contract, not die.
+    deps = tmp_path / "deps"
+    (deps / "spla").mkdir(parents=True)
+    (deps / "spla" / "CMakeLists.txt").touch()
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(shutil, "which", lambda t: "/usr/bin/cmake" if t == "cmake" else None)
+    monkeypatch.setattr(run, "spla_built", lambda root=None: False)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    assert available == {"lagraph"}  # spla skipped, not fatal
+    out = capsys.readouterr().out
+    assert "spla:" in out
+    assert "patch" in out
 
 
 def test_run_main_exits_when_no_tools_available(run_env, monkeypatch):
@@ -556,6 +577,42 @@ def test_prepare_graphs_download_failure_exits(tmp_path, monkeypatch):
         run._prepare_graphs([g])
     assert "bcsstk08" in str(exc.value)
     assert "MD5 mismatch" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        pytest.param(
+            urllib.error.URLError("Name or service not known"),
+            id="urlerror-dns",
+        ),
+        pytest.param(OSError(28, "No space left on device"), id="oserror-enospc"),
+        # Mid-stream CDN drop with a declared Content-Length: NOT an OSError,
+        # so it needs the explicit http.client.HTTPException in the catch.
+        pytest.param(
+            http.client.IncompleteRead(b"partial", 6_500_000_000),
+            id="http-incompleteread",
+        ),
+    ],
+)
+def test_prepare_graphs_download_failure_exits_actionably(tmp_path, monkeypatch, exc):
+    # A download failure (network, mid-stream HTTP drop, or disk) must stop
+    # the pipeline with an actionable message (which graph, the reason, the
+    # offline options), not a raw traceback.
+    g = dataset.GRAPHS_DATA["bcsstk08"]
+    monkeypatch.setattr(g, "path_original", lambda: tmp_path / "bcsstk08.mtx", raising=False)
+
+    def boom(gid):
+        raise exc
+
+    monkeypatch.setattr(download, "download_graph", boom)
+    with pytest.raises(SystemExit) as excinfo:
+        run._prepare_graphs([g])
+    msg = str(excinfo.value)
+    assert "bcsstk08" in msg
+    assert str(exc) in msg
+    assert "data extract bcsstk08" in msg
+    assert "dataset/cache" in msg
 
 
 def test_run_source_flag_is_int(run_env, monkeypatch):

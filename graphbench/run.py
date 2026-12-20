@@ -23,8 +23,10 @@ Usage:
 """
 
 import argparse
+import http.client
 import json
 import sys
+import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -97,11 +99,14 @@ def _build_stage(args):
 
     available = set()
 
-    # --- spla (OpenCL; needs cmake) ---
+    # --- spla (OpenCL; needs cmake + patch for the opencl_enum patch) ---
     if spla_built():
         available.add("spla")
     else:
-        missing = preflight.missing({"cmake": "spla build"})
+        # Must mirror build_spla.build's preflight ({"cmake", "patch"}): a
+        # tool missing here would sys.exit inside build_spla.build, violating
+        # the best-effort contract (skip with a warning, never fatal).
+        missing = preflight.missing({"cmake": "spla build", "patch": "spla opencl_enum patch"})
         if missing:
             print(f"spla: {', '.join(missing)} missing; skipping")
         elif not (config.DEPS / "spla" / "CMakeLists.txt").exists():
@@ -295,6 +300,18 @@ def _prepare_graphs(graphs):
                 # e.g. persistent MD5 mismatch after re-fetch: stop the
                 # pipeline with a clear message, not a raw traceback.
                 sys.exit(f"error: failed to download {g.id}: {e}")
+            except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+                # Download failure (DNS, connection, mid-stream HTTP drop,
+                # disk): an actionable message with the offline options, not
+                # a raw traceback. (URLError is an OSError subclass; named
+                # for clarity. HTTPException covers mid-stream drops like
+                # IncompleteRead/BadStatusLine, which are NOT OSErrors.)
+                sys.exit(
+                    f"error: failed to download {g.id}: {e}\n"
+                    f"Looks like a download failure. Offline options:\n"
+                    f"  - graphbench data extract {g.id} (from a local dataset.zip)\n"
+                    f"  - pre-seed dataset/cache/{g.id}.mtx.gz (MD5-verified, no fetch)"
+                )
         elif g.id.startswith(prepare_dataset.SYNTH_PREFIX):
             print(f"  generate: {g.id} (synthetic smoke graph)")
             gen_smoke_graphs.main()
