@@ -466,3 +466,33 @@ def test_known_foreign_host_does_not_trigger_drift(smoke_env, monkeypatch, capsy
     assert "skipping floor on this host" in out
     assert "SMOKE PASSED" in out
     assert "fingerprint drift" not in out
+
+
+def test_bootstrap_opencl_written_atomically(tmp_path, monkeypatch):
+    # The registry write must go through collect.write_atomic (crash-safe),
+    # not a plain write_text.
+    hosts_file = tmp_path / "hosts.json"
+    host = {
+        "id": "runner",
+        "devices": [
+            {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+            {"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GeForce GT 1030"},
+        ],
+    }
+    hosts_file.write_text(json.dumps({"hosts": [dict(host)]}))
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    calls = []
+    monkeypatch.setattr(collect, "write_atomic", lambda p, t: calls.append((p, t)))
+    mapping = [
+        {
+            "platform": 0,
+            "name": "NVIDIA CUDA",
+            "devices": [{"device": 0, "name": "GeForce GT 1030", "vendor": "nvidia"}],
+        }
+    ]
+    smoke.bootstrap_opencl(host, mapping)
+    assert len(calls) == 1
+    path, text = calls[0]
+    assert path == hosts_file
+    saved = json.loads(text)["hosts"][0]
+    assert saved["devices"][1]["opencl"] == {"platform": 0, "device": 0}
