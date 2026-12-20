@@ -108,3 +108,67 @@ def test_render_dashboard_survives_non_object_json_line(patched, capsys):
     assert len(payload["runs"]) == 1
     err = capsys.readouterr().err
     assert "non-object" in err
+
+
+def test_render_dashboard_escapes_script_close_in_registry_strings(patched):
+    # A label containing '</script>' must not unbalance the script tags
+    # (which would swallow the page's JS and blank the published page).
+    hosts = [
+        {
+            "id": "h1",
+            "os": "Linux",
+            "cpu": "Test CPU",
+            "ram_gib": 16,
+            "swap_gib": 0,
+            "devices": [
+                {"id": "host-cpu", "name": "Host CPU (native)", "vendor": "unknown", "type": "cpu"},
+                {
+                    "id": "v100",
+                    "name": "V100</script>",
+                    "vendor": "nvidia",
+                    "type": "gpu",
+                    "label": "Evil</script>Label",
+                    "cores": 5120,
+                    "opencl": {"platform": 0, "device": 0},
+                },
+            ],
+        }
+    ]
+    d = patched(hosts=hosts, runs=[_rec("h1", "v100", "spla", "bfs", "g1")])
+    rd.main([])
+    html = (d / "index.html").read_text()
+    payload_raw = data_script(html)
+    assert "</script>" not in payload_raw
+    # The escaped payload still parses and round-trips to the original label.
+    payload = json.loads(payload_raw)
+    assert payload["hosts"]["h1"]["devices"]["v100"]["label"] == "Evil</script>Label"
+
+
+def test_render_dashboard_subtitle_counts_statuses_explicitly(patched):
+    # 'skipped' records must be counted as skipped, not folded into error.
+    # The subtitle is computed client-side, so pin the counting logic in
+    # the emitted HTML.
+    d = patched(
+        runs=[
+            _rec("h1", "host-cpu", "lagraph", "bfs", "g1"),
+            _rec("h1", "host-cpu", "lagraph", "sssp", "g1", status="skipped", error="infeasible"),
+            _rec("h1", "host-cpu", "lagraph", "pr", "g1", status="error", error="oom"),
+        ]
+    )
+    rd.main([])
+    html = (d / "index.html").read_text()
+    assert 'DATA.runs.filter(r => r.st === "skipped")' in html
+    assert 'DATA.runs.filter(r => r.st === "error")' in html
+    assert "DATA.runs.length - nOk" not in html
+
+
+def test_render_dashboard_empty_registry_shows_no_data(patched):
+    # An empty registry must not throw (hostIds[0] undefined) and blank
+    # the page; the emitted HTML carries the guard and a visible message.
+    d = patched(hosts=[], runs=[])
+    rd.main([])
+    html = (d / "index.html").read_text()
+    assert "No data: results/hosts.json lists no hosts." in html
+    assert "if (hostIds.length)" in html
+    payload = json.loads(data_script(html))
+    assert payload["hosts"] == {}

@@ -351,12 +351,16 @@ for (const [gid] of GROUPS) {
     cpu: null, gpu: null,
   };
 }
-state["gpu-cpu"].cpu = hostIds[0];
-state["gpu-cpu"].gpu = Object.keys(DATA.hosts[hostIds[0]].devices)
-  .find(d => DATA.hosts[hostIds[0]].devices[d].type === "gpu") || null;
-state["igpu-cpu"].cpu = new Set(iGPUHosts);
-state["absolute"].cpu = new Set(hostIds);
-state["absolute"].gpu = new Set(allGPUs);
+// Default selections (need at least one host; an empty registry is
+// handled at the bottom of this script).
+if (hostIds.length) {
+  state["gpu-cpu"].cpu = hostIds[0];
+  state["gpu-cpu"].gpu = Object.keys(DATA.hosts[hostIds[0]].devices)
+    .find(d => DATA.hosts[hostIds[0]].devices[d].type === "gpu") || null;
+  state["igpu-cpu"].cpu = new Set(iGPUHosts);
+  state["absolute"].cpu = new Set(hostIds);
+  state["absolute"].gpu = new Set(allGPUs);
+}
 let activeGroup = "gpu-cpu";
 
 // ---- attribute chips (per group, per (host, device) instance) -----------------
@@ -953,10 +957,18 @@ function renderTable() {
 }
 
 function renderMeta() {
-  const nOk = okRuns.length, nErr = DATA.runs.length - nOk;
+  // Count statuses explicitly: 'skipped' (infeasible graphs) is not an
+  // error. Show a count only when nonzero, to keep the subtitle tidy.
+  const nOk = okRuns.length;
+  const nErr = DATA.runs.filter(r => r.st === "error").length;
+  const nSkip = DATA.runs.filter(r => r.st === "skipped").length;
+  const parts = [];
+  if (nOk) parts.push(`${nOk} ok`);
+  if (nErr) parts.push(`${nErr} error`);
+  if (nSkip) parts.push(`${nSkip} skipped`);
   el("subtitle").textContent =
-    `${DATA.runs.length} records (${nOk} ok${nErr ? `, ${nErr} error` : ""}) · ` +
-    `${hostIds.length} hosts · ${deviceIds.length} devices · generated ${DATA.generated}`;
+    `${DATA.runs.length} records` + (parts.length ? ` (${parts.join(", ")})` : "") +
+    ` · ${hostIds.length} hosts · ${deviceIds.length} devices · generated ${DATA.generated}`;
   el("footer").textContent =
     "Data: results/runs.jsonl + results/hosts.json · smoke graphs are synthetic (mock data) · " +
     "rendered by graphbench render dashboard";
@@ -975,11 +987,21 @@ function renderMain() {
   renderGroupCharts();
 }
 
-buildGroupTabs();
-buildSidebar();
-renderMeta();
-renderMain();
-window.addEventListener("resize", () => instances.forEach(c => c.resize()));
+if (hostIds.length) {
+  buildGroupTabs();
+  buildSidebar();
+  renderMeta();
+  renderMain();
+  window.addEventListener("resize", () => instances.forEach(c => c.resize()));
+} else {
+  // An empty registry would otherwise throw (hostIds[0] is undefined)
+  // and blank the whole page; show a visible no-data message instead.
+  el("subtitle").textContent = "No data: results/hosts.json lists no hosts.";
+  el("group-title").textContent = "No data";
+  el("group-note").textContent =
+    "The host registry is empty — nothing to display. Register a host " +
+    "(graphbench register) and re-render the dashboard.";
+}
 </script>
 </body>
 </html>
@@ -991,7 +1013,11 @@ def main(argv=None):
         print(__doc__)
         return 0
     payload = load_payload()
-    html = TEMPLATE.replace("__DATA__", json.dumps(payload, separators=(",", ":")))
+    # Escape '</' so a registry string containing '</script>' cannot
+    # terminate the data script early and blank the published page
+    # ('\/' is a valid JSON escape for '/', so the payload still parses).
+    data = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
+    html = TEMPLATE.replace("__DATA__", data)
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     OUT_FILE.write_text(html)
     n = len(payload["runs"])
