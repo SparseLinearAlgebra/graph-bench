@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from graphbench import build_all, build_gunrock, build_lagraph, config, preflight
+from graphbench import build_all, build_gunrock, build_lagraph, build_spla, config, preflight
 
 
 def _which(monkeypatch, present):
@@ -1266,3 +1266,71 @@ def test_build_graphblas_fresh_clone_reprobes_and_writes_marker(monkeypatch, tmp
     build_lagraph.build_graphblas(str(out), {}, 4, False)
     assert probes == 2  # initial probe failed, post-clone re-probe succeeded
     assert (out / "build" / "graphblas-source-head").read_text().strip() == "d" * 40
+
+
+# --- spla --undirected wiring (all backends) ---------------------------------
+
+
+def _spla_bfs(tmp_path):
+    examples = tmp_path / "spla" / "examples"
+    examples.mkdir(parents=True)
+    return examples / "bfs.cpp"
+
+
+def test_apply_undirected_patch_skips_when_marker_present(tmp_path, monkeypatch):
+    # Idempotency: bfs.cpp already carries the wired load call (e.g. a
+    # persistent workspace from a prior run) -> the patch is not re-applied,
+    # and the patch file is never even consulted.
+    bfs = _spla_bfs(tmp_path)
+    bfs.write_text("loader.load(p, true, " + build_spla._UNDIRECTED_MARKER + ")\n")
+    monkeypatch.setattr(build_spla, "SPLA_PATH", tmp_path / "spla")
+    monkeypatch.setattr(build_spla, "SPLA_UNDIRECTED_PATCH", tmp_path / "missing.patch")
+    assert build_spla._apply_undirected_patch() == 0
+    assert build_spla._UNDIRECTED_MARKER in bfs.read_text()
+
+
+def test_apply_undirected_patch_skips_when_checkout_absent(tmp_path, monkeypatch):
+    # No spla checkout (e.g. submodule not initialized) -> graceful no-op.
+    monkeypatch.setattr(build_spla, "SPLA_PATH", tmp_path / "spla")
+    monkeypatch.setattr(build_spla, "SPLA_UNDIRECTED_PATCH", tmp_path / "missing.patch")
+    assert build_spla._apply_undirected_patch() == 0
+
+
+def test_apply_undirected_patch_errors_when_patch_missing(tmp_path, monkeypatch, capsys):
+    # bfs.cpp needs the patch but the patch file is absent from the repo ->
+    # fail loudly (return 1) rather than silently build without --undirected.
+    bfs = _spla_bfs(tmp_path)
+    bfs.write_text("loader.load(args[OPT_MTXPATH].as<std::string>())\n")
+    monkeypatch.setattr(build_spla, "SPLA_PATH", tmp_path / "spla")
+    monkeypatch.setattr(build_spla, "SPLA_UNDIRECTED_PATCH", tmp_path / "missing.patch")
+    assert build_spla._apply_undirected_patch() == 1
+    assert "patch not found" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("patch") is None, reason="patch(1) not available")
+def test_apply_undirected_patch_applies(tmp_path, monkeypatch):
+    # A bfs.cpp still on the single-arg load call plus a present patch -> the
+    # patch is applied and the wired load call (the marker) appears.
+    bfs = _spla_bfs(tmp_path)
+    bfs.write_text("line1\n    if (!loader.load(args[OPT_MTXPATH].as<std::string>())) {\nline3\n")
+    wired = (
+        "    if (!loader.load(args[OPT_MTXPATH].as<std::string>(), true, "
+        + build_spla._UNDIRECTED_MARKER
+        + ")) {"
+    )
+    patch_file = tmp_path / "undirected.patch"
+    patch_file.write_text(
+        "--- a/examples/bfs.cpp\n"
+        "+++ b/examples/bfs.cpp\n"
+        "@@ -1,3 +1,3 @@\n"
+        " line1\n"
+        "-    if (!loader.load(args[OPT_MTXPATH].as<std::string>())) {\n"
+        "+" + wired + "\n"
+        " line3\n"
+    )
+    monkeypatch.setattr(build_spla, "SPLA_PATH", tmp_path / "spla")
+    monkeypatch.setattr(build_spla, "SPLA_UNDIRECTED_PATCH", patch_file)
+    assert build_spla._apply_undirected_patch() == 0
+    text = bfs.read_text()
+    assert build_spla._UNDIRECTED_MARKER in text
+    assert "loader.load(args[OPT_MTXPATH].as<std::string>())" not in text

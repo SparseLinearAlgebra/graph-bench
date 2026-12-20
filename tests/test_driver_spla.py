@@ -97,3 +97,26 @@ def test_parse_output_env_device_after_gpu_crlf_parses():
     assert isinstance(res, ExecutionResult)
     assert res.warm_up == 100.5
     assert res.times == [50.25, 51.75, 49.0]
+
+
+def test_argv_passes_undirected_for_all_algos(monkeypatch):
+    # Data contract: spla benchmarks the undirected closure (--undirected=1)
+    # for ALL four algos, matching gunrock/lagraph's .conv input. Pin the argv
+    # so a regression that drops the flag (or makes it conditional) is caught.
+    from graphbench import dataset
+
+    captured = {}
+
+    def fake_check_output(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return _spla_output(env="OpenCL Acc AMD device: AMD Radeon RX 6750 XT vendor:amd")
+
+    monkeypatch.setattr(driver_spla.subprocess, "check_output", fake_check_output)
+
+    drv = driver_spla.DriverSpla()
+    g = dataset.GRAPH_bcsstk08
+    params = {"platform": 0, "device": 0, "timeout": None, "source": 0, "num_iterations": 3}
+
+    for algo in ("bfs", "sssp", "pr", "tc"):
+        drv.run(g, algo, dict(params))
+        assert "--undirected=1" in captured["cmd"], f"{algo}: --undirected=1 missing from argv"

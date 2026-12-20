@@ -3,7 +3,9 @@
 Generate small synthetic undirected graphs used as MOCK data for the smoke bench.
 
 Creates dataset/<id>.mtx (Matrix Market, directed storage, one entry per edge)
-and registers the graphs in metafiles/dataset.json (idempotent).
+and registers the graphs in metafiles/dataset.json. Registration is idempotent
+from the FIRST run: existing entries are updated in place (position preserved),
+so a fresh-checkout run reproduces the committed dataset.json byte-for-byte.
 After running this, run `python3 -m graphbench convert` to produce the .conv files
 (needs a built spla).
 
@@ -36,6 +38,22 @@ def generate(n, m, seed):
         if i != j:
             edges.add((i, j) if i < j else (j, i))
     return sorted(edges)
+
+
+def undirected_closure_count(edges):
+    """Directed-arc count of the undirected closure of ``edges``.
+
+    Mirrors spla's convert/loader: for each stored arc ``(i, j)`` add ``(i, j)``
+    and, when ``i != j``, the reverse ``(j, i)``; self-loops count once and
+    duplicate arcs collapse. This is the entry count of the ``.conv`` edge list
+    that every tool benchmarks (the undirected closure).
+    """
+    arcs = set()
+    for i, j in edges:
+        arcs.add((i, j))
+        if i != j:
+            arcs.add((j, i))
+    return len(arcs)
 
 
 def degree_stats(n, edges):
@@ -79,29 +97,30 @@ def dataset_entry(name, n, edges):
         "meta-info": "synthetic undirected graph (mock data for smoke bench)",
         "link": "synthetic",
         "source-file": f"{name}.mtx",
-        # The MTX stores ONE entry per undirected edge (directed storage, upper
-        # triangle), so the true nnz is len(edges) -- NOT 2*len(edges) as the
-        # real "unordered" (both-directions) graphs use. Declaring the honest
-        # nnz keeps throughput normalization (nnz/s/core) from overcounting the
-        # synth graphs 2x, and "directed" (matching the MTX banner) stops the
-        # dashboard from halving nnz to derive the edge count.
-        "type": "directed",
+        # Every tool benchmarks the UNDIRECTED CLOSURE (spla via --undirected,
+        # gunrock/lagraph via the .conv edge list), so the honest nnz for
+        # normalization is the closure's arc count -- stored ∪ reverse,
+        # self-loops counted once -- NOT the MTX's one-entry-per-edge storage.
+        # "unordered" (both directions) matches the real graphs and lets the
+        # dashboard halve nnz to recover the undirected edge count.
+        "type": "unordered",
         "deg-avg": round(avg, 5),
         "deg-sd": round(sd, 5),
         "deg-min": min(deg),
         "deg-max": max(deg),
         "deg-distribution": deg_distribution(deg),
-        "size": f"{n} {n} {len(edges)}",
+        "size": f"{n} {n} {undirected_closure_count(edges)}",
     }
 
 
-def main(argv=None):
-    if argv and argv[0] in ("-h", "--help"):
-        print(__doc__)
-        return 0
-    dataset_dir = config.DATASET
+def _register(dataset_dir, meta_path):
+    """Generate the synth .mtx files and (re)register them in dataset.json.
+
+    Existing entries are updated IN PLACE (position preserved) so a run on a
+    fresh checkout reproduces the committed dataset.json byte-for-byte; an
+    entry is appended only if it is absent (first-ever registration).
+    """
     dataset_dir.mkdir(parents=True, exist_ok=True)
-    meta_path = config.METAFILES / "dataset.json"
     meta = json.loads(meta_path.read_text())
     graphs = meta["graphs"]
 
@@ -110,15 +129,29 @@ def main(argv=None):
         mtx_path = dataset_dir / f"{name}.mtx"
         write_mtx(mtx_path, n, edges)
         entry = dataset_entry(name, n, edges)
-        graphs[:] = [g for g in graphs if g.get("source-file") != f"{name}.mtx"]
-        graphs.append(entry)
+        source_file = f"{name}.mtx"
+        for idx, g in enumerate(graphs):
+            if g.get("source-file") == source_file:
+                graphs[idx] = entry
+                break
+        else:
+            graphs.append(entry)
         print(f"Generated {mtx_path} ({n} vertices, {len(edges)} edges)")
 
     # indent=2 matches the committed file's style: a different indent would
     # reformat the ENTIRE dataset.json on every regeneration (a huge diff).
     meta_path.write_text(json.dumps(meta, indent=2) + "\n")
+
+
+def main(argv=None):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    meta_path = config.METAFILES / "dataset.json"
+    _register(config.DATASET, meta_path)
     print(f"Updated {meta_path}")
     print("Next: run graphbench convert (needs built spla) to produce .conv files")
+    return 0
 
 
 if __name__ == "__main__":

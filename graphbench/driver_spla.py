@@ -1,4 +1,12 @@
-"""spla driver: invokes the algorithm examples in deps/spla/build/."""
+"""spla driver: invokes the algorithm examples in deps/spla/build/.
+
+Data contract: spla benchmarks the UNDIRECTED CLOSURE for every algorithm
+(``--undirected=1``), matching gunrock/lagraph's ``.conv`` input (which is the
+undirected closure). On symmetric-banner graphs this is a no-op (the loader
+auto-expands the stored half); on general/directed-banner graphs it adds the
+reverse arcs so all three tools measure the same graph. It is unconditional --
+the benchmark's data contract, not a user option.
+"""
 
 import os
 import pathlib
@@ -23,7 +31,9 @@ class DriverSpla(driver.Driver):
         self.spla_sssp = "sssp" + config.EXECUTABLE_EXT
         self.spla_pr = "pr" + config.EXECUTABLE_EXT
         self.spla_tc = "tc" + config.EXECUTABLE_EXT
-        self.undirected = 0
+        # Undirected closure for every algo (the benchmark's data contract; see
+        # the module docstring). Always 1 -- not a user option.
+        self.undirected = 1
         self.run_cpu = False
 
         try:
@@ -78,6 +88,7 @@ class DriverSpla(driver.Driver):
                 f"--mtxpath={graph.path_original()}",
                 f"--run-cpu={self.run_cpu}",
                 f"--niters={num_iterations}",
+                f"--undirected={self.undirected}",
                 self._get_platform(),
                 self._get_device(),
             ],
@@ -92,6 +103,7 @@ class DriverSpla(driver.Driver):
                 f"--mtxpath={graph.path_original()}",
                 f"--run-cpu={self.run_cpu}",
                 f"--niters={num_iterations}",
+                f"--undirected={self.undirected}",
                 self._get_platform(),
                 self._get_device(),
             ],
