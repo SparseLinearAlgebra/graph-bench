@@ -54,6 +54,10 @@ hardware needs **no code changes** — just new records.
 ## The pipeline (golden path)
 
 ```
+Preflight:         python3 -m graphbench doctor
+                   # read-only: what will `run` do on this host (per-device
+                   # tool plan + missing prerequisites); catch gaps early
+
 One command:       python3 -m graphbench run
                    # build (spla/gunrock/lagraph; best-effort - a tool that
                    #       fails to build is skipped, not fatal; skipped when
@@ -228,6 +232,7 @@ files), any `*.csv` or `*.pdf`, `__pycache__/`, `.venv/`,
 | `graphbench run` | One-command pipeline: build (best-effort) → register → data → bench | `--graph`, `--algo`, `--tool`, `--device`, `--num-iterations`, `--source`, `--timeout`, `--out`, `--rerun`, `--skip-build`, `--j`, `--backend`, `--arch`, `--rocm-ref` |
 | `graphbench smoke` | Smoke bench: tiny graphs on every available cell + capability floor | `--expectations`, `--host`, `--num-iterations`, `--source`, `--timeout`, `--verify-timeout`, `--fresh` |
 | `graphbench detect` | Read-only hardware survey; suggests a host id | (none) |
+| `graphbench doctor` | Capability preflight: what will `run` do on this host (read-only) | `--strict` (exit 1 if nothing runnable), `--json` |
 | `graphbench register` | Register this machine (fingerprint-driven) | `--host <slug>` (new machines), `--yes`, `--tool-version TOOL=VER` |
 | `graphbench collect` | Survey host → `hosts.json` (legacy manual path) | `--host <slug>`, `--merge`, `--tool-version TOOL=VER` |
 | `graphbench label` | Set display `label`s | `--host <id>` / `--all`, `--label ID=TEXT`, `--force`, `--yes` |

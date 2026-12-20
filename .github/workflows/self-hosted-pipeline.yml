@@ -91,6 +91,15 @@ jobs:
           version: "0.13.9"
           enable-cache: true
 
+      # Read-only capability preflight: log what `graphbench run` will do on
+      # the runner (per-device tool plan + prerequisites) before the build.
+      # Informational, not a gate: the toolchain check above and the
+      # --enforce-floor smoke below already gate on capability. This validates
+      # that `doctor` runs on real hardware and records the runner's plan in
+      # the CI log for debugging.
+      - name: Capability preflight (doctor)
+        run: uv run --locked python -m graphbench doctor
+
       - name: Build all tools
         run: uv run --locked python -m graphbench build
 
