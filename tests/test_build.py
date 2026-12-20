@@ -3,6 +3,8 @@
 import os
 import shutil
 import subprocess
+import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -1229,6 +1231,119 @@ def test_gb_download_no_warning_on_x86_64(monkeypatch, capsys):
         monkeypatch.setattr(build_lagraph.platform, "machine", lambda m=machine: m)
         assert build_lagraph.warn_if_prebuilt_unsupported() is False
         assert capsys.readouterr().out == ""
+
+
+# --- prebuilt GraphBLAS download robustness (timeout / bz2 / layout) ----------
+
+
+class _FakeResp:
+    def read(self):
+        return b"x"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_tarfile_ok(monkeypatch, out_dir):
+    """tarfile.open that 'unpacks' into the expected layout."""
+
+    def fake_open(path, mode):
+        (Path(out_dir) / "include").mkdir(parents=True, exist_ok=True)
+        lib = Path(out_dir) / "lib"
+        lib.mkdir(parents=True, exist_ok=True)
+        (lib / ("libgraphblas" + config.LIBRARY_EXT)).write_text("x")
+
+        class T:
+            def extractall(self, d):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        return T()
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", fake_open)
+
+
+def test_install_graphblas_download_uses_timeout(monkeypatch, tmp_path):
+    # A stalled CDN connection must raise after the timeout, not wedge the
+    # build forever.
+    out = tmp_path / "grb"
+    seen = {}
+
+    def fake_urlopen(req, timeout=None):
+        seen["timeout"] = timeout
+        return _FakeResp()
+
+    monkeypatch.setattr(build_lagraph.urllib.request, "urlopen", fake_urlopen)
+    _fake_tarfile_ok(monkeypatch, str(out))
+    build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    assert seen["timeout"] == build_lagraph.GRB_FETCH_TIMEOUT
+
+
+def test_install_graphblas_network_failure_clear_error(monkeypatch, tmp_path):
+    # A download failure stops with an actionable message (offline options),
+    # not a raw traceback.
+    out = tmp_path / "grb"
+
+    def fake_urlopen(req, timeout=None):
+        raise urllib.error.URLError("Name or service not known")
+
+    monkeypatch.setattr(build_lagraph.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "failed to download" in msg
+    assert "--gb_build" in msg
+
+
+def test_install_graphblas_bz2_missing_clear_error(monkeypatch, tmp_path):
+    # Minimal systems lack the bz2 module: a clear error naming the fix, not
+    # a raw ImportError.
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    def no_bz2(path, mode):
+        raise ImportError("Can't find a usable libbz2._bz2 module")
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", no_bz2)
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    msg = str(exc.value)
+    assert "failed to unpack" in msg
+    assert "bzip2" in msg
+
+
+def test_install_graphblas_bad_layout_clear_error(monkeypatch, tmp_path):
+    # An archive that does not produce the expected include/lib layout is a
+    # clear error (the old code ignored the check and failed obscurely later).
+    out = tmp_path / "grb"
+    monkeypatch.setattr(
+        build_lagraph.urllib.request, "urlopen", lambda req, timeout=None: _FakeResp()
+    )
+
+    class EmptyTar:
+        def extractall(self, d):
+            pass  # produces nothing
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(build_lagraph.tarfile, "open", lambda path, mode: EmptyTar())
+    with pytest.raises(SystemExit) as exc:
+        build_lagraph.install_graphblas("http://example/x.tar.bz2", str(out), False)
+    assert "expected layout" in str(exc.value)
 
 
 # --- GraphBLAS source-option selection (main-level) ---------------------------

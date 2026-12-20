@@ -11,11 +11,13 @@ the three may be given.
 """
 
 import argparse
+import http.client
 import os
 import platform
 import shutil
 import subprocess
 import tarfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -35,6 +37,9 @@ LAGRAPH_TARGETS = [
 SUITESPARSE_GITHUB = "https://github.com/DrTimothyAldenDavis/GraphBLAS"
 SUITESPRSE_BRANCH = "v10.5.3"
 SUITESPRSE_PATH = config.DEPS / "graphblas"
+# Seconds per socket operation for the prebuilt-tarball download: a stalled
+# connection must raise (not wedge the build forever), like download.fetch.
+GRB_FETCH_TIMEOUT = 60
 
 
 def check_paths_exist(paths: list[str]) -> bool:
@@ -294,16 +299,40 @@ def install_graphblas(grb_url: str, output_directory: str, ignore_cached: bool) 
     grb_download_req = urllib.request.Request(grb_url, headers=headers)
     gb_archive_path = os.path.join(output_directory, "archive")
     print(f"Downloading graphblas: {grb_url}")
-    with urllib.request.urlopen(grb_download_req) as graphblas_tar:
-        content = graphblas_tar.read()
-        with open(gb_archive_path, "wb") as dest_file:
-            dest_file.write(content)
-            print(f"Graphblas archive is downloaded: {gb_archive_path}")
-    with tarfile.open(gb_archive_path, "r:bz2") as gb_unarchived:
-        gb_unarchived.extractall(output_directory)
-        print(f"Graphblas is unarchived: {output_directory}")
+    try:
+        with urllib.request.urlopen(grb_download_req, timeout=GRB_FETCH_TIMEOUT) as graphblas_tar:
+            content = graphblas_tar.read()
+    except (urllib.error.URLError, http.client.HTTPException, OSError) as e:
+        raise SystemExit(
+            f"error: failed to download GraphBLAS from {grb_url}: {e}\n"
+            "Looks like a network failure. Offline options:\n"
+            "  - use the source build instead: graphbench build lagraph (default --gb_build)\n"
+            "  - point --gb_include/--gb_library at a local GraphBLAS install"
+        ) from e
+    with open(gb_archive_path, "wb") as dest_file:
+        dest_file.write(content)
+    print(f"Graphblas archive is downloaded: {gb_archive_path}")
+    try:
+        with tarfile.open(gb_archive_path, "r:bz2") as gb_unarchived:
+            gb_unarchived.extractall(output_directory)
+    except (ImportError, OSError, tarfile.TarError) as e:
+        os.remove(gb_archive_path)
+        raise SystemExit(
+            f"error: failed to unpack the GraphBLAS archive {gb_archive_path}: {e}\n"
+            "The prebuilt tarball is bzip2-compressed; install bzip2 support for "
+            "Python (e.g. 'apt install libbz2-dev' / 'brew install bzip2'), or use "
+            "the source build instead: graphbench build lagraph (default --gb_build)."
+        ) from e
+    print(f"Graphblas is unarchived: {output_directory}")
     os.remove(gb_archive_path)
-    check_paths_exist([graphblas_include, graphblas_library])
+    if not check_paths_exist([graphblas_include, graphblas_library]):
+        raise SystemExit(
+            f"error: the GraphBLAS archive did not produce the expected layout "
+            f"(missing {graphblas_include} or {graphblas_library}); --grb_url may "
+            f"point at a different package layout. Use the source build instead "
+            f"(default --gb_build) or point --gb_include/--gb_library at a local "
+            f"install."
+        )
     return graphblas_include, graphblas_library
 
 

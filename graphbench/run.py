@@ -205,7 +205,7 @@ def _build_stage(args):
         try:
             build_lagraph.main(["--j", str(args.j)])
             available.add("lagraph")
-        except Exception as e:
+        except (SystemExit, Exception) as e:  # best-effort: skip, never fatal
             print(f"WARNING: lagraph build failed ({e}); continuing without lagraph")
 
     return available

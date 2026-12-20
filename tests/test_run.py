@@ -161,6 +161,28 @@ def test_build_stage_best_effort_continues_on_failure(tmp_path, monkeypatch, cap
     assert "spla build failed" in capsys.readouterr().out
 
 
+def test_build_stage_lagraph_system_exit_not_fatal(tmp_path, monkeypatch, capsys):
+    # build_lagraph.main can SystemExit (e.g. the GraphBLAS tarball download
+    # fails offline): best-effort means skip with a warning, never fatal.
+    deps = tmp_path / "deps"
+    (deps / "lagraph").mkdir(parents=True)
+    (deps / "lagraph" / "CMakeLists.txt").touch()
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(preflight, "missing", lambda tools: {})
+    monkeypatch.setattr(build_all, "detect_backends", lambda: [])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: True)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: False)
+
+    def exit_lagraph(argv):
+        raise SystemExit("error: failed to download GraphBLAS: offline")
+
+    monkeypatch.setattr(build_lagraph, "main", exit_lagraph)
+    available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    assert available == {"spla"}
+    assert "lagraph build failed" in capsys.readouterr().out
+
+
 def test_build_stage_notes_partial_spla_build(tmp_path, monkeypatch, capsys):
     # A spla build that died partway (only bfs present) is noticed before the
     # rebuild, so the user knows why the "already built" skip did not apply.
