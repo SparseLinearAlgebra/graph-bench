@@ -672,6 +672,15 @@ def build(args):
             "nvcc" if args.backend == "nvidia" else "hipcc": f"gunrock {args.backend} backend",
         }
     )
+    # An uninitialized submodule is an empty dir: without this check the
+    # failure surfaces as a cryptic CMake error ("does not appear to contain
+    # CMakeLists.txt"), not the obvious cause.
+    if not (GUNROCK_PATH / "CMakeLists.txt").exists():
+        print(
+            f"error: {GUNROCK_PATH} is not a gunrock checkout (no CMakeLists.txt). "
+            f"Initialize the submodule first: git submodule update --init deps/gunrock"
+        )
+        return 1
     if apply_patches() != 0:
         return 1
     if args.backend == "nvidia" and _apply_msvc_stdcxxfs_patch() != 0:

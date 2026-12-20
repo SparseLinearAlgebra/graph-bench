@@ -135,11 +135,15 @@ def test_resolve_arch_explicit_wins_when_detection_fails(monkeypatch):
     assert build_gunrock.resolve_arch("amd", "gfx90a") == "gfx90a"
 
 
-def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys):
+def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys, tmp_path):
     # build() converts the detection failure into a clean error BEFORE
     # invoking CMake (no guessed-arch build that later fails at runtime).
     from types import SimpleNamespace
 
+    gunrock = tmp_path / "gunrock"
+    gunrock.mkdir()
+    (gunrock / "CMakeLists.txt").touch()
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
     monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
     monkeypatch.setattr(build_gunrock, "apply_patches", lambda: 0)
     monkeypatch.setattr(build_gunrock, "_apply_msvc_stdcxxfs_patch", lambda: 0)
@@ -164,6 +168,61 @@ def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "error" in out
     assert "--arch" in out
+
+
+# --- uninitialized submodule (empty deps/<tool> dir) --------------------------
+
+
+def test_build_gunrock_uninitialized_submodule_clear_error(monkeypatch, capsys, tmp_path):
+    # deps/gunrock is an empty dir (uninitialized submodule): a clear
+    # "initialize the submodule" error, not a CMake mystery.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")  # absent
+
+    def no_cmake(*args, **kwargs):
+        raise AssertionError("cmake must not be invoked without a checkout")
+
+    monkeypatch.setattr(build_gunrock.subprocess, "check_call", no_cmake)
+    args = SimpleNamespace(
+        backend="nvidia",
+        arch="61",
+        cc=None,
+        cxx=None,
+        cudacxx=None,
+        tests=None,
+        extra_cmake=[],
+        j=4,
+    )
+    assert build_gunrock.build(args) == 1
+    out = capsys.readouterr().out
+    assert "git submodule update --init deps/gunrock" in out
+
+
+def test_build_spla_uninitialized_submodule_clear_error(monkeypatch, capsys, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_spla, "SPLA_PATH", tmp_path / "spla")  # absent
+
+    def no_cmake(*args, **kwargs):
+        raise AssertionError("cmake must not be invoked without a checkout")
+
+    monkeypatch.setattr(build_spla.subprocess, "check_call", no_cmake)
+    assert build_spla.build(SimpleNamespace(j=4)) == 1
+    out = capsys.readouterr().out
+    assert "git submodule update --init deps/spla" in out
+
+
+def test_build_lagraph_uninitialized_submodule_clear_error(tmp_path):
+    # An uninitialized submodule is an EXISTING empty dir: the plain
+    # "path does not exist" check passes, so the CMakeLists.txt check must
+    # catch it with the obvious cause.
+    lg = tmp_path / "lagraph"
+    lg.mkdir()
+    with pytest.raises(Exception, match="git submodule update --init deps/lagraph"):
+        build_lagraph.main(["--lg", str(lg)])
 
 
 # --- build dir naming (A2 fix) ----------------------------------------------
@@ -1075,6 +1134,7 @@ def test_gb_download_no_warning_on_x86_64(monkeypatch, capsys):
 def _lg_dir(tmp_path):
     lg = tmp_path / "lagraph"
     lg.mkdir(exist_ok=True)
+    (lg / "CMakeLists.txt").touch()  # a real checkout has one
     return str(lg)
 
 

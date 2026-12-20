@@ -91,6 +91,15 @@ def _apply_undirected_patch():
 
 def build(args):
     preflight.check_tools({"cmake": "spla build", "patch": "spla patches"})
+    # An uninitialized submodule is an empty dir: without this check the
+    # failure surfaces as a cryptic CMake error ("does not appear to contain
+    # CMakeLists.txt"), not the obvious cause.
+    if not (SPLA_PATH / "CMakeLists.txt").exists():
+        print(
+            f"error: {SPLA_PATH} is not a spla checkout (no CMakeLists.txt). "
+            f"Initialize the submodule first: git submodule update --init deps/spla"
+        )
+        return 1
     if _apply_opencl_enum_patch() != 0:
         return 1
     if _apply_undirected_patch() != 0:
