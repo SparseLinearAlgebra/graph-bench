@@ -852,7 +852,164 @@ def test_build_all_preflight_failure(monkeypatch, capsys):
     assert "cmake" in capsys.readouterr().out
 
 
+# --- multi-config (Windows) output flattening ---------------------------------
+
+
+def test_runtime_output_flatten_args_empty_off_windows(monkeypatch):
+    # Single-config platforms (Linux/macOS): no flags, so the default layout
+    # (executables in the target's own directory) is untouched.
+    for system in ("linux", "macos"):
+        monkeypatch.setattr(config, "SYSTEM", system)
+        assert config.runtime_output_flatten_args("/b") == []
+
+
+def test_runtime_output_flatten_args_windows_per_config(monkeypatch):
+    # Windows (multi-config VS generator): per-config variants for every
+    # standard config. The base CMAKE_RUNTIME_OUTPUT_DIRECTORY is NOT enough:
+    # the multi-config generator appends /<Config> to it even when set
+    # explicitly (verified with CMake 4.5 / Ninja Multi-Config).
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    assert config.runtime_output_flatten_args("/b") == [
+        f"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY_{cfg}=/b"
+        for cfg in ("RELEASE", "DEBUG", "RELWITHDEBINFO", "MINSIZEREL")
+    ]
+
+
+# --- Windows DLL staging -------------------------------------------------------
+
+
+def test_stage_dlls_for_demos_copies_linked_dlls(monkeypatch, tmp_path):
+    # Windows: the demos link the shared LAGraph/LAGraphX/lagraphtest (emitted
+    # to <build>/dlls by the submodule's CMake) plus GraphBLAS; stage all four
+    # next to the demos so the loader finds them (no build-tree RPATH on
+    # Windows).
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    for name in ("lagraph.dll", "lagraphx.dll", "lagraphtest.dll"):
+        (build / "dlls" / name).write_bytes(b"x")
+    gb_dll = tmp_path / "graphblas" / "build" / "graphblas.dll"
+    gb_dll.parent.mkdir(parents=True)
+    gb_dll.write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(gb_dll), str(targets))
+
+    for name in ("lagraph.dll", "lagraphx.dll", "lagraphtest.dll", "graphblas.dll"):
+        assert (targets / name).is_file()
+
+
+def test_stage_dlls_for_demos_finds_config_suffixed_dll_dir(monkeypatch, tmp_path):
+    # The <build>/dlls dir may carry a multi-config <Config> suffix; the walk
+    # finds the DLLs either way. A non-DLL GraphBLAS (static) is not staged.
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls" / "Release").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    (build / "dlls" / "Release" / "lagraph.dll").write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "graphblas.lib"), str(targets))
+
+    assert (targets / "lagraph.dll").is_file()
+    assert not (targets / "graphblas.lib").exists()
+
+
+def test_stage_dlls_for_demos_noop_off_windows(monkeypatch, tmp_path):
+    # Linux/macOS: the .so/.dylib are found via the build-tree RPATH CMake sets
+    # by default, so nothing is staged.
+    monkeypatch.setattr(config, "SYSTEM", "linux")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    (build / "dlls" / "lagraph.dll").write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "libgraphblas.so"), str(targets))
+
+    assert list(targets.iterdir()) == []
+
+
+def test_stage_dlls_is_idempotent_across_repeated_builds(monkeypatch, tmp_path):
+    # A second build (the already-built shortcut or --force_rebuild_lg) walks
+    # a tree that already carries the staged DLLs in targets_dir; staging must
+    # not die with SameFileError (src == dst) nor duplicate anything.
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    for name in ("lagraph.dll", "lagraphx.dll", "lagraphtest.dll"):
+        (build / "dlls" / name).write_bytes(b"x")
+    gb_dll = tmp_path / "graphblas" / "build" / "graphblas.dll"
+    gb_dll.parent.mkdir(parents=True)
+    gb_dll.write_bytes(b"x")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(gb_dll), str(targets))
+    build_lagraph._stage_dlls_for_demos(str(build), str(gb_dll), str(targets))  # 2nd build
+
+    assert sorted(p.name for p in targets.iterdir()) == [
+        "graphblas.dll",
+        "lagraph.dll",
+        "lagraphtest.dll",
+        "lagraphx.dll",
+    ]
+
+
+def test_stage_dlls_prefers_release_when_both_configs_built(monkeypatch, tmp_path):
+    # Both configs ever built (dlls/Debug + dlls/Release): the build is
+    # --config Release, so the Release copy is the one the demos were linked
+    # against - it must win regardless of os.walk visit order.
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    (build / "dlls" / "Debug").mkdir(parents=True)
+    (build / "dlls" / "Release").mkdir(parents=True)
+    targets.mkdir(parents=True)
+    (build / "dlls" / "Debug" / "lagraph.dll").write_bytes(b"debug")
+    (build / "dlls" / "Release" / "lagraph.dll").write_bytes(b"release")
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "graphblas.lib"), str(targets))
+
+    assert (targets / "lagraph.dll").read_bytes() == b"release"
+
+
+def test_stage_dlls_warns_when_no_lagraph_dlls_found(monkeypatch, tmp_path, capsys):
+    # A layout change that hides the LAGraph DLLs must not pass silently: the
+    # failure would otherwise surface at RUN time as "'lagraph.dll' was not
+    # found". (A missing graphblas.dll is fine - static GraphBLAS needs no
+    # staging - so the warning is about the LAGraph trio only.)
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    build = tmp_path / "build_git"
+    targets = build / "src" / "benchmark"
+    build.mkdir(parents=True)
+    targets.mkdir(parents=True)
+
+    build_lagraph._stage_dlls_for_demos(str(build), str(tmp_path / "graphblas.lib"), str(targets))
+
+    out = capsys.readouterr().out
+    assert "WARNING" in out
+    assert "lagraph" in out.lower()
+    assert list(targets.iterdir()) == []
+
+
 # --- GraphBLAS configure ------------------------------------------------------
+
+
+def test_gb_library_candidates_accept_msvc_name_on_windows(monkeypatch):
+    # The MSVC generator drops the 'lib' prefix (graphblas.dll); on Windows
+    # both names are accepted, on other platforms only libgraphblas.<ext>.
+    # (LIBRARY_EXT is fixed at import time, so patch it alongside SYSTEM.)
+    monkeypatch.setattr(config, "SYSTEM", "windows")
+    monkeypatch.setattr(config, "LIBRARY_EXT", ".dll")
+    assert build_lagraph._gb_library_candidates("/b") == [
+        "/b/libgraphblas.dll",
+        "/b/graphblas.dll",
+    ]
+    monkeypatch.setattr(config, "SYSTEM", "linux")
+    monkeypatch.setattr(config, "LIBRARY_EXT", ".so")
+    assert build_lagraph._gb_library_candidates("/b") == ["/b/libgraphblas.so"]
 
 
 def test_build_graphblas_configures_compact(monkeypatch, tmp_path):
@@ -875,14 +1032,18 @@ def test_build_graphblas_configures_compact(monkeypatch, tmp_path):
 
     def fake_check_call(cmd, **kw):
         calls.append(list(cmd))
-        if cmd[0] == "make":
+        if cmd[0] == "cmake" and cmd[1] == "--build":
             state["built"] = True
 
     monkeypatch.setattr(build_lagraph.os.path, "exists", fake_exists)
     monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
     build_lagraph.build_graphblas(str(out), {}, 4, False)
-    cmake_calls = [c for c in calls if c[0] == "cmake"]
-    assert cmake_calls == [["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"]]
+    configure_calls = [c for c in calls if c[0] == "cmake" and c[1] != "--build"]
+    build_calls = [c for c in calls if c[0] == "cmake" and c[1] == "--build"]
+    assert configure_calls == [["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"]]
+    # The build is driven by cmake --build (generator-agnostic: Unix Makefiles
+    # on Linux, Visual Studio on the Windows CI), not a bare `make`.
+    assert build_calls == [["cmake", "--build", ".", "--config", "Release", "--parallel=4"]]
 
 
 # --- prebuilt GraphBLAS download guard (x86-64 only) --------------------------
@@ -1067,7 +1228,7 @@ def test_build_graphblas_writes_marker_after_build(monkeypatch, tmp_path):
     (out / "Include").mkdir(parents=True)  # "cloned" but not built yet
 
     def fake_check_call(cmd, **kw):
-        if cmd[0] == "make":
+        if cmd[0] == "cmake" and cmd[1] == "--build":
             (out / "build" / "libgraphblas.so").write_text("x")
 
     monkeypatch.setattr(build_lagraph.subprocess, "check_call", fake_check_call)
@@ -1087,7 +1248,7 @@ def test_build_graphblas_fresh_clone_reprobes_and_writes_marker(monkeypatch, tmp
     probes = 0
 
     def fake_check_call(cmd, **kw):
-        if cmd[0] == "make":
+        if cmd[0] == "cmake" and cmd[1] == "--build":
             (out / "build" / "libgraphblas.so").write_text("x")
 
     def fake_check_output(cmd, **kw):

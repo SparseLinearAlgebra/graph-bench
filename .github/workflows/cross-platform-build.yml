@@ -49,10 +49,10 @@ jobs:
           - tool: spla
             runner: windows-latest
             os: windows
-            # -DSPLA_BUILD_TESTS=OFF: skip spla's unit tests. Their POST_BUILD
-            # step copies the spla DLL into build/tests assuming a flat output
-            # dir, which the multi-config VS generator breaks (it builds into
-            # build/<config>/). The six benchmark targets are unaffected.
+            # -DSPLA_BUILD_TESTS=OFF: compile-test the six benchmark targets,
+            # not spla's own unit tests (scoping, not a workaround: build_spla's
+            # per-config flatten flags also fix the flat-output layout their
+            # POST_BUILD DLL copy assumes).
             # The '=' form is required: --extra-cmake is action=append, and a
             # space-separated '-D...' value would be parsed as a new option.
             build_args: "spla --extra-cmake=-DSPLA_BUILD_TESTS=OFF"
@@ -87,9 +87,8 @@ jobs:
           # spla links the system OpenCL framework (deprecated since macOS 10.14
           # but still shipped in the SDK); lagraph builds GraphBLAS + LAGraph
           # under AppleClang. No --extra-cmake for spla: the Unix Makefiles
-          # generator is single-config, so spla's test POST_BUILD (flat
-          # build/tests dir) works and the tests build fine (unlike the Windows
-          # VS multi-config generator).
+          # generator is single-config, so spla's unit tests build fine here
+          # (the Windows cell skips them for scoping).
           - tool: spla
             runner: macos-latest
             os: macos
@@ -145,28 +144,27 @@ jobs:
           }
           Write-Host "cuda.lib present at $env:CUDA_PATH\lib\x64\cuda.lib"
 
-      # lagraph (Windows): provide `make` + GraphBLAS (built from source by
-      # default).
-      #   - `make` is preinstalled (MinGW-w64) on windows-latest; assert it.
-      #   - Force CMAKE_GENERATOR=MinGW Makefiles: build_lagraph.py drives both
-      #     the GraphBLAS and LAGraph builds with `make` (not `cmake --build`),
-      #     and MinGW gcc emits libgraphblas.dll -- the `lib`-prefixed name the
-      #     script expects -- whereas the default VS/MSVC generator would emit
-      #     graphblas.dll plus a .sln the script cannot drive.
-      #   - GraphBLAS is built from source (the default path). The --gb_download
-      #     conda-forge tarball is not used: its 10.5.3 win-64 build is now a
-      #     .conda (zip) package, which build_lagraph.py's bz2-only extractor
-      #     (tarfile.open(..., "r:bz2")) cannot read.
-      - name: Set up make + GraphBLAS (Windows / lagraph)
+      # lagraph (Windows): no toolchain setup needed. cmake + the Visual
+      # Studio generator are preinstalled on windows-latest, and
+      # build_lagraph.py drives both the GraphBLAS and LAGraph builds with
+      # `cmake --build --config Release` (generator-agnostic). The multi-config
+      # VS output is flattened by the per-config CMAKE_RUNTIME_OUTPUT_DIRECTORY
+      # flags the script passes, it accepts both the MinGW (libgraphblas.dll)
+      # and MSVC (graphblas.dll) library names, and it stages the DLLs the
+      # demos link against next to the demos. GraphBLAS is built from source
+      # (the default path); the --gb_download conda-forge tarball is not used:
+      # its 10.5.3 win-64 build is now a .conda (zip) package, which
+      # build_lagraph.py's bz2-only extractor (tarfile.open(..., "r:bz2"))
+      # cannot read.
+      - name: Show lagraph toolchain (Windows / lagraph)
         if: matrix.os == 'windows' && matrix.tool == 'lagraph'
         shell: pwsh
         run: |
-          make --version
-          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=MinGW Makefiles"
-          Write-Host "lagraph toolchain: MinGW make + CMAKE_GENERATOR=MinGW Makefiles"
+          cmake --version | Select-Object -First 1
 
       # macOS: Xcode Command Line Tools (clang, make) are preinstalled on hosted
-      # macOS runners; confirm they resolve (lagraph builds with `make`). spla
+      # macOS runners; confirm they resolve (lagraph's `cmake --build` drives
+      # make). spla
       # links the system OpenCL framework (find_package(OpenCL REQUIRED) in
       # deps/spla/CMakeLists.txt). Apple deprecated OpenCL in macOS 10.14
       # (Mojave) but the SDK still ships it; report whether the framework is

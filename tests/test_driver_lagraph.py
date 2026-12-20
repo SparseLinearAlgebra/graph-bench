@@ -11,10 +11,24 @@ The fixture texts reproduce the exact printf formats of the LAGraph demos
         token 3)
 """
 
+import tempfile
+from pathlib import Path
+
 import pytest
 
 from graphbench import driver_lagraph
 from graphbench.driver import ExecutionResult
+
+
+def test_temporary_sources_file_roundtrip():
+    # The sources file is created in the system temp dir (not the CWD, whose
+    # name used to embed time.ctime() -- ':' is illegal in Windows file
+    # names), holds the serialized sources, and is removed on exit.
+    with driver_lagraph.TemporarySourcesFile([1, 2, 3]) as f:
+        assert f.name.endswith(".mtx")
+        assert Path(f.name).parent == Path(tempfile.gettempdir())
+        assert Path(f.name).read_bytes() == driver_lagraph.make_sources_content([1, 2, 3])
+    assert not Path(f.name).exists()
 
 
 def test_parse_bfs(fixture_dir):

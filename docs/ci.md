@@ -115,7 +115,11 @@ gunrock backends, real GPUs). This workflow adds the OSes it cannot reach —
 **Windows** and **macOS** — by *compiling* every buildable tool on hosted
 runners. Hosted runners have **no GPUs**, so this is a compile test (toolkits
 present, no device): it proves the build scripts work cross-platform, not that
-the algorithms run.
+the algorithms run. The **runtime** path (drivers launching the built
+binaries) is therefore not exercised in CI on Windows or macOS — the Windows
+runtime specifics (multi-config output flattening, DLL staging) are pinned by
+unit tests and by the build itself, but an end-to-end run on a Windows machine
+is their first real validation.
 
 Both OSes live in a **single workflow** (`cross-platform-build.yml`), one
 matrix cell per (os, tool). macOS runners are Apple Silicon (arm64) and
@@ -139,10 +143,10 @@ one cell's failure doesn't mask the others).
 - **Matrix:** spla, gunrock-nvidia, lagraph. Excluded: gunrock-amd (ROCm is
   Linux-only). Runners: spla + lagraph on `windows-latest`; gunrock-nvidia on
   `windows-2022` (see below).
-- **spla:** `-DSPLA_BUILD_TESTS=OFF` skips spla's unit tests, whose `POST_BUILD`
-  step copies the spla DLL into `build/tests` assuming a flat output dir — which
-  the multi-config VS generator breaks (it builds into `build/<config>/`). The
-  six benchmark targets are unaffected.
+- **spla:** `-DSPLA_BUILD_TESTS=OFF` compile-tests the six benchmark targets,
+  not spla's own unit tests (scoping, not a workaround: `build_spla`'s
+  per-config flatten flags also fix the flat-output layout their `POST_BUILD`
+  DLL copy assumes).
 - **gunrock-nvidia:** pinned to **`windows-2022`** (VS 2022, stable) — unlike
   the other cells, which use `windows-latest`. `windows-latest` now ships
   **VS 2026 (MSVC 14.52)**, and CUDA's `cudafe++` **crashes** (`0xC0000005`) on
@@ -170,10 +174,13 @@ one cell's failure doesn't mask the others).
   which otherwise conflicts with the `WinSock2.h` that gunrock's `sysinfo.hxx`
   includes (a `winsock.h`/`WinSock2.h` redeclaration error, ~94 errors in
   `bfs.cu`). `--tests off` skips gunrock's googletest fetch.
-- **lagraph:** `make` is preinstalled (MinGW-w64); the build forces
-  `CMAKE_GENERATOR=MinGW Makefiles` because `build_lagraph.py` drives both the
-  GraphBLAS and LAGraph builds with `make` (not `cmake --build`), and MinGW gcc
-  emits the `lib`-prefixed `libgraphblas.dll` the script expects. GraphBLAS is
+- **lagraph:** no toolchain setup — `cmake` + the Visual Studio generator are
+  preinstalled, and `build_lagraph.py` drives both the GraphBLAS and LAGraph
+  builds with `cmake --build --config Release` (generator-agnostic). The
+  multi-config VS output is flattened by per-config
+  `CMAKE_RUNTIME_OUTPUT_DIRECTORY` flags the script passes, it accepts both
+  the MinGW (`libgraphblas.dll`) and MSVC (`graphblas.dll`) library names, and
+  it stages the DLLs the demos link against next to the demos. GraphBLAS is
   built from source (the `--gb_download` conda-forge tarball is a `.conda` zip
   the script's bz2-only extractor can't read).
 
@@ -185,8 +192,8 @@ one cell's failure doesn't mask the others).
   framework is present so a missing-framework failure is unambiguous. If it
   proves unavailable, the macOS spla cell is dropped (a data change in the
   matrix).
-- **lagraph:** builds with `make` from the preinstalled Xcode Command Line
-  Tools.
+- **lagraph:** driven by `cmake --build` (Unix Makefiles) from the preinstalled
+  Xcode Command Line Tools.
 - **Reading a red run:** a cancelled job carrying "capacity constraints" /
   "not acquired by Runner" annotations is GitHub runner scarcity, **not** a
   build failure — re-run when capacity frees up before investigating the code.

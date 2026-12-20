@@ -35,10 +35,10 @@ class DriverGunrock(driver.Driver):
             raise ValueError(f"Unsupported gunrock backend: {backend}")
         self.backend = backend
         self.exec_dir = config.DEPS / "gunrock" / f"build-{backend}" / "bin"
-        self.bfs = "bfs"
-        self.sssp = "sssp"
-        self.pr = "pr"
-        self.tc = "tc"
+        self.bfs = "bfs" + config.EXECUTABLE_EXT
+        self.sssp = "sssp" + config.EXECUTABLE_EXT
+        self.pr = "pr" + config.EXECUTABLE_EXT
+        self.tc = "tc" + config.EXECUTABLE_EXT
 
     def name(self):
         return "gunrock"

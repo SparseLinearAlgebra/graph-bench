@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from graphbench import driver_gunrock
+from graphbench import config, driver_gunrock
 
 
 class _FakeGraph:
@@ -17,6 +17,15 @@ class _FakeGraph:
 
     def path(self):
         return self._path
+
+
+def test_exe_names_follow_platform_extension(monkeypatch):
+    # On Windows the gunrock examples are <name>.exe; the driver must append
+    # the platform extension (empty on Linux/macOS) or every run is a
+    # FileNotFoundError.
+    monkeypatch.setattr(config, "EXECUTABLE_EXT", ".exe")
+    d = driver_gunrock.DriverGunrock()
+    assert (d.bfs, d.sssp, d.pr, d.tc) == ("bfs.exe", "sssp.exe", "pr.exe", "tc.exe")
 
 
 def test_parse_time_happy_path(fixture_dir):

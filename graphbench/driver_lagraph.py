@@ -3,7 +3,7 @@
 import os
 import pathlib
 import subprocess
-import time
+import tempfile
 
 from . import config, dataset, driver
 
@@ -101,19 +101,19 @@ def tokenize(line: str) -> list[str]:
 
 class TemporarySourcesFile:
     def __init__(self, sources: list[int]):
-        self.name = f"sources_{str(time.ctime())}_.mtx"
-        self.freeze = False
-        self.fd = None
         self.sources = sources
 
     def __enter__(self):
-        with open(self.name, "wb") as sources_file:
+        # mkstemp: a unique, atomically created file in the system temp dir.
+        # The old name (sources_<time.ctime()>_.mtx) contained ':' -- illegal
+        # in Windows file names -- and lived in the CWD.
+        fd, self.name = tempfile.mkstemp(suffix=".mtx", prefix="lagraph_sources_")
+        with os.fdopen(fd, "wb") as sources_file:
             sources_file.write(make_sources_content(self.sources))
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
-        if not self.freeze:
-            os.remove(self.name)
+        os.remove(self.name)
 
 
 def make_sources_content(sources: list[int]):

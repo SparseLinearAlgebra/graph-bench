@@ -1,12 +1,24 @@
-"""Unit tests for verify.main: the OpenCL mapping is verified (against what
-the spla binary actually sees) before any spla check runs on an unverified
-device - the one command whose job is catching wrong-device runs."""
+"""Unit tests for verify.py.
+
+Two concerns:
+
+- The OpenCL mapping is verified (against what the spla binary actually
+  sees) before any spla check runs on an unverified device - the one
+  command whose job is catching wrong-device runs.
+- The check_* functions look tool binaries up with the platform executable
+  extension: on Windows the binaries carry a .exe suffix, and without it
+  every cell is a false SKIP ("no binary") even though the tool is built.
+"""
+
+from types import SimpleNamespace
 
 import pytest
 
-from graphbench import benchmark, verify
+from graphbench import benchmark, config, verify
 
 I7_4790 = "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz"
+
+CONV = b"%%MatrixMarket matrix coordinate pattern general\n4 4 3\n1 2\n2 3\n3 4\n"
 
 # A host with a CPU device (lagraph) and an OpenCL/spla device: the mapping
 # check applies to the spla device, and --device/--tool filtering must shrink
@@ -136,3 +148,98 @@ def test_verify_tool_filter_strips_whitespace(monkeypatch):
     with pytest.raises(SystemExit):
         verify.main(["--host", "testhost", "--tool", "spla, gunrock"])
     assert calls == [{"spla", "gunrock"}]
+
+
+# --- executable lookup (platform extension) ----------------------------------
+
+
+class _FakeGraph:
+    """Minimal stand-in for dataset.Graph: only the path methods are used."""
+
+    def __init__(self, conv_path, mtx_path=None):
+        self.id = "tiny"
+        self._conv = conv_path
+        self._mtx = mtx_path
+
+    def path(self):
+        return self._conv
+
+    def path_original(self):
+        return self._mtx
+
+
+def _fake_run(monkeypatch, calls, stdout):
+    """Monkeypatch verify.subprocess.run to record argv and return `stdout`."""
+
+    def fake_run(cmd, **kw):
+        calls.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(verify.subprocess, "run", fake_run)
+
+
+def test_check_spla_uses_platform_exe_ext(tmp_path, monkeypatch):
+    build = tmp_path / "spla_build"
+    build.mkdir()
+    (build / "bfs.exe").touch()
+    monkeypatch.setattr(verify, "SPLA_BUILD", build)
+    monkeypatch.setattr(config, "EXECUTABLE_EXT", ".exe")
+    mtx = tmp_path / "g.mtx"
+    mtx.touch()
+    g = _FakeGraph(None, mtx)
+    calls = []
+    _fake_run(monkeypatch, calls, "CHECK acc\n")
+    st, msg = verify.check_spla(g, "bfs", 0, 0, 1, 0, None)
+    assert st == "PASS"
+    assert calls[0][0] == str(build / "bfs.exe")
+
+
+def test_check_spla_skips_when_only_extless_binary(tmp_path, monkeypatch):
+    # With EXECUTABLE_EXT=".exe" an extension-less binary is not the one the
+    # lookup wants: the cell is SKIP ("no binary"), not executed.
+    build = tmp_path / "spla_build"
+    build.mkdir()
+    (build / "bfs").touch()
+    monkeypatch.setattr(verify, "SPLA_BUILD", build)
+    monkeypatch.setattr(config, "EXECUTABLE_EXT", ".exe")
+    mtx = tmp_path / "g.mtx"
+    mtx.touch()
+    g = _FakeGraph(None, mtx)
+    calls = []
+    _fake_run(monkeypatch, calls, "")
+    st, msg = verify.check_spla(g, "bfs", 0, 0, 1, 0, None)
+    assert (st, msg) == ("SKIP", "no binary")
+    assert calls == []  # never invoked
+
+
+def test_check_gunrock_uses_platform_exe_ext(tmp_path, monkeypatch):
+    gr = tmp_path / "gunrock"
+    bindir = gr / "build-nvidia" / "bin"
+    bindir.mkdir(parents=True)
+    (bindir / "bfs.exe").touch()
+    monkeypatch.setattr(verify, "GR_ROOT", gr)
+    monkeypatch.setattr(config, "EXECUTABLE_EXT", ".exe")
+    conv = tmp_path / "g.conv"
+    conv.write_bytes(CONV)
+    g = _FakeGraph(conv)
+    calls = []
+    _fake_run(monkeypatch, calls, "Number of errors : 0\n")
+    st, msg = verify.check_gunrock(g, "bfs", "nvidia", 1, 0, None)
+    assert st == "PASS"
+    assert calls[0][0] == str(bindir / "bfs.exe")
+
+
+def test_check_lagraph_uses_platform_exe_ext(tmp_path, monkeypatch):
+    lb = tmp_path / "lagraph_bench"
+    lb.mkdir()
+    (lb / "bfs_demo.exe").touch()
+    monkeypatch.setattr(verify, "LAGRAPH_BUILD", lb)
+    monkeypatch.setattr(config, "EXECUTABLE_EXT", ".exe")
+    conv = tmp_path / "g.conv"
+    conv.write_bytes(CONV)
+    g = _FakeGraph(conv)
+    calls = []
+    _fake_run(monkeypatch, calls, "check: 1.234 sec\n")
+    st, msg = verify.check_lagraph(g, "bfs", 1, 0, None)
+    assert st == "PASS"
+    assert calls[0][0] == str(lb / "bfs_demo.exe")
