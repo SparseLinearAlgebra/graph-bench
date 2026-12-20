@@ -1,6 +1,6 @@
 """Convert dataset .mtx graphs to .conv edge lists via spla's convert tool.
 
-spla reads the raw 0-based .mtx; Gunrock and LAGraph read the 1-based
+spla reads the raw 1-based .mtx; Gunrock and LAGraph read the 1-based
 .conv edge list. Requires a built spla (deps/spla/build/convert).
 
 This module is the single conversion path for the whole pipeline: the

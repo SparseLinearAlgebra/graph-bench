@@ -131,6 +131,6 @@ python3 -m graphbench validate
 ## Summarize
 
 `graphbench summarize` prints a markdown summary of `runs.jsonl`: coverage
-matrix (host × device × tool → ok/error per algo), per-host graph coverage,
-an error inventory, and key comparisons (spla-on-GPU vs lagraph-on-CPU
-speedup, spla vs gunrock on the same GPU, spla per-core throughput).
+matrix (host × device × tool → ok/error per algo), an error inventory, and
+key comparisons (spla-on-GPU vs lagraph-on-CPU speedup, spla vs gunrock on
+the same GPU, spla per-core throughput).

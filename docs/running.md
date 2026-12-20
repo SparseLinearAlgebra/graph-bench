@@ -27,7 +27,7 @@ python3 -m graphbench run
 | `--timeout` | `3600` | Per-run timeout in seconds; a hung tool then records an error instead of stalling the pipeline. `0` = no timeout. |
 | `--out` | `results/runs_<host>.jsonl` | Jsonl file to append results to. |
 | `--rerun` | off | Re-run cells that already have an `ok` record in the target file. |
-| `--j` | `4` | Threads used to build. |
+| `--j` | `nproc` | Threads used to build (logical CPU count; 4 only when the CPU count is undeterminable). |
 | `--backend` | auto-detect | gunrock backend: `nvidia` or `amd` (default: from `nvcc`/`hipcc` on PATH). |
 | `--arch` | auto-detect | gunrock target arch (default: `nvidia-smi` / `rocminfo`). |
 | `--skip-build` | off | Skip the build stage entirely (tools already built). |

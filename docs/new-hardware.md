@@ -131,6 +131,13 @@ python3 -m graphbench smoke
 python3 -m graphbench smoke --enforce-floor
 ```
 
+> **On the runner (or with `--enforce-floor`):** the floor requires lagraph
+> **verify-PASS**, which needs the answer-check instrumentation
+> (`LG_CHECK_RESULT=1`). A plain `graphbench build` does not apply it, so the
+> lagraph floor cell fails with `verify WARN`. Run
+> `scripts/lagraph_verify.sh <host-id>` (patch + rebuild) before the smoke —
+> CI does this in a dedicated step (see [CI](ci.md#track-3-self-hosted-pipeline)).
+
 ## Pitfalls
 
 | Pitfall | What happens | Fix |

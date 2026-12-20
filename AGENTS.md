@@ -11,7 +11,7 @@ frameworks — **spla** (OpenCL; runs on GPUs *and* PoCL CPU), **Gunrock**
 (CUDA/HIP; NVIDIA/AMD GPUs), and **LAGraph** (SuiteSparse:GraphBLAS, OpenMP;
 the CPU baseline) — across five diverse hosts (x86-64 Intel, x86-64 AMD, and
 a RISC-V board). It measures four algorithms (**bfs, sssp, pr, tc**) on 18
-real-world sparse graphs.
+sparse graphs (15 real-world + 3 synthetic).
 
 Outputs:
 - `results/runs.jsonl` — the canonical append-only results dataset (one JSON
@@ -193,7 +193,7 @@ One JSON object per line:
    `deps/lagraph/build_git/src/benchmark` (use `build_lagraph.py`'s default
    `--gb_build` to get `build_git`). The CMake cache encodes the source dir; if
    the tree moves, `rm -f CMakeCache.txt` before reconfiguring.
-6. **Two input formats.** spla reads the raw 0-based `.mtx`; Gunrock and
+6. **Two input formats.** spla reads the raw 1-based `.mtx`; Gunrock and
    LAGraph read the 1-based `.conv` edge list (produced by spla's `convert`).
    Building spla is a prerequisite for dataset prep.
 7. **Memory hazards.** `spla convert` on `twitter7` peaks ~47 GB RAM;

@@ -1,8 +1,9 @@
 # Dataset
 
-The benchmark graphs are 18 real-world sparse matrices (plus three tiny
-synthetic smoke graphs, `synth1k`/`synth10k`/`synth100k`, generated locally
-by `graphbench synth` — no download).
+The benchmark graphs are 18 sparse matrices — 15 real-world + 3 synthetic
+(`mycielskian19`, `rgg_n_2_22_s0`, `rgg_n_2_23_s0`) — plus three tiny
+synthetic smoke graphs (`synth1k`/`synth10k`/`synth100k`), generated locally
+by `graphbench synth` (no download).
 
 ## The Zenodo dataset
 
@@ -52,11 +53,11 @@ python3 -m graphbench data status              # presence + sizes + free disk
 
 ## The graphs
 
-| Name | Vertices | Edges | Avg Deg | Sd Deg | Min Deg | Max Deg | Source |
+| Name | Vertices | Entries (converted) | Avg Deg | Sd Deg | Min Deg | Max Deg | Source |
 |:-----|---------:|------:|--------:|-------:|--------:|--------:|:-------|
-| bcsstk08 | 1.1K | 5.9K | 11.1 | 21.1 | 0.0 | 338.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk08.tar.gz) |
-| 1138_bus | 1.1K | 1.5K | 2.6 | 1.8 | 1.0 | 17.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/HB/1138_bus.tar.gz) |
-| bcsstk33 | 8.7K | 291.6K | 66.7 | 16.1 | 19.0 | 140.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk33.tar.gz) |
+| bcsstk08 | 1.1K | 11.9K | 11.1 | 21.1 | 0.0 | 338.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk08.tar.gz) |
+| 1138_bus | 1.1K | 2.9K | 2.6 | 1.8 | 1.0 | 17.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/HB/1138_bus.tar.gz) |
+| bcsstk33 | 8.7K | 583.2K | 66.7 | 16.1 | 19.0 | 140.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/HB/bcsstk33.tar.gz) |
 | coAuthorsCiteseer | 227.3K | 1.6M | 7.2 | 10.6 | 0.0 | 1372.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/DIMACS10/coAuthorsCiteseer.tar.gz) |
 | mycielskian19 | 393.2K | 903.2M | 2296.4 | 3950.8 | 0.0 | 196606.0 | [Matrix Market](http://sparse.tamu.edu/Mycielski/mycielskian19) |
 | coPapersDBLP | 540.5K | 30.5M | 56.4 | 66.2 | 0.0 | 3299.0 | [SuiteSparse](https://suitesparse-collection-website.herokuapp.com/MM/DIMACS10/coPapersDBLP.tar.gz) |
@@ -73,6 +74,10 @@ python3 -m graphbench data status              # presence + sizes + free disk
 | road_central | 14.1M | 33.9M | 2.4 | 0.9 | 0.0 | 8.0 | [Matrix Market](http://sparse.tamu.edu/DIMACS10/road_central) |
 | twitter7 | 41.7M | 2405.0M | 57.7 | 401.5 | 0.0 | 2997490.0 | [Matrix Market](http://sparse.tamu.edu/SNAP/twitter7) |
 
+"Entries (converted)" is the entry count of the converted `.conv` edge list
+(both directions stored), i.e. 2× the undirected edge count for these
+symmetric graphs (e.g. `coAuthorsCiteseer` has ≈ 814K undirected edges).
+
 Per-algorithm coverage: bfs and sssp run on all 18; pr on 17 (no
 indochina-2004); tc on 13.
 
@@ -80,7 +85,7 @@ indochina-2004); tc on 13.
 
 The tools do not all read the same file:
 
-- **spla** reads the raw 0-based `.mtx` (`dataset/<id>.mtx`).
+- **spla** reads the raw 1-based `.mtx` (`dataset/<id>.mtx`).
 - **Gunrock and LAGraph** read the 1-based `.conv` edge list
   (`dataset/<id>.conv`), produced by spla's `convert` tool:
 
