@@ -146,9 +146,10 @@ def _clinfo_diagnostic() -> dict:
             f"{k}={os.environ.get(k, '<unset>')}"
             for k in ("XDG_DATA_DIRS", "OCL_ICD_VENDORS", "LD_LIBRARY_PATH")
         )
+        clinfo_path = shutil.which("clinfo") or "<not on PATH>"
         summary = (
             f"exit {proc.returncode}; captured {len(lines)} line(s), {plats} platform(s); "
-            f"first: {first}; {env}"
+            f"first: {first}; clinfo={clinfo_path}; {env}"
         )
         return {"summary": summary, "raw": raw}
     except Exception as e:  # noqa: BLE001 - diagnostic must never crash doctor
