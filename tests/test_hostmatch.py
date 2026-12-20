@@ -156,6 +156,23 @@ def test_identity_match_rejects_different_models():
     assert not hostmatch._identity_match("Vega 8", "Vega 10")
 
 
+def test_identity_match_rejects_different_skus():
+    # Same model number, different SKU/memory: NOT the same card (the old
+    # token-INTERSECTION accepted these: {100,16} & {100,32} = {100}).
+    assert not hostmatch._identity_match(
+        "NVIDIA Tesla V100-SXM2-16GB", "NVIDIA Tesla V100-PCIe-32GB"
+    )
+    # Same model number, product qualifier: NOT the same card.
+    assert not hostmatch._identity_match("NVIDIA GeForce RTX 4060", "NVIDIA GeForce RTX 4060 Ti")
+    assert not hostmatch._identity_match("NVIDIA GeForce GTX 1050", "NVIDIA GeForce GTX 1050 Ti")
+
+
+def test_identity_match_rejects_bare_brand_vs_numbered_model():
+    # Exactly one side carries a model number: a bare brand name cannot
+    # prove identity with a numbered model.
+    assert not hostmatch._identity_match("AMD Radeon Graphics", "AMD Radeon RX 6750 XT")
+
+
 def test_identity_match_accepts_same_model_variants():
     assert hostmatch._identity_match("AMD Radeon RX 6750 XT", "AMD Radeon RX 6750 XT (gfx1031)")
     assert hostmatch._identity_match("NVIDIA Tesla V100", "NVIDIA Tesla V100-SXM2-32GB")

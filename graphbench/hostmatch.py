@@ -77,6 +77,17 @@ def _numeric_tokens(name: str) -> set:
     return set(re.findall(r"\d+", name.lower()))
 
 
+# Product qualifiers: when the numeric model tokens AGREE, a name differing
+# only by one of these is a different product ('RTX 4060' vs 'RTX 4060 Ti',
+# 'GTX 1050' vs 'GTX 1050 Ti').
+_QUALIFIER_TOKENS = frozenset({"ti", "max", "super", "ultra"})
+
+
+def _significant_tokens(name: str) -> set:
+    """Lowercase alphanumeric tokens of a GPU name, minus generic filler."""
+    return set(re.findall(r"[a-z0-9]+", name.lower())) - {"graphics", "gpu"}
+
+
 def _identity_match(a: str, b: str) -> bool:
     """Identity-grade GPU name match for fingerprint RESOLUTION.
 
@@ -84,14 +95,32 @@ def _identity_match(a: str, b: str) -> bool:
     device-name MERGING in the registry, a different job): in addition to
     the fuzzy name match, the numeric model tokens must agree, so different
     models sharing brand tokens do not match ('RX 6750 XT' != 'RX 580',
-    'GT 1030' != 'GTX 1050'). Names without numeric tokens on either side
-    fall back to the fuzzy match alone.
+    'GT 1030' != 'GTX 1050', 'V100-SXM2-16GB' != 'V100-PCIe-32GB').
+
+    Numeric-token rules:
+      * both sides numbered: the smaller set must be a SUBSET of the larger
+        (conflicting model numbers reject; a proper subset is a same-model
+        variant - 'RX 6750 XT' ~ 'RX 6750 XT (gfx1031)', 'V100' ~
+        'V100-SXM2-32GB');
+      * exactly one side numbered: reject (a bare brand name cannot prove
+        identity with a numbered model - 'AMD Radeon Graphics' !=
+        'AMD Radeon RX 6750 XT').
+
+    When the numeric sets are EQUAL, a differing product qualifier
+    ('RTX 4060' vs 'RTX 4060 Ti') is a different product; other token
+    differences are marketing variants of the same chip ('PowerVR
+    B-Series BXE-2-32' ~ 'PowerVR BXE-2-32').
     """
     if not collect._names_match(a, b):
         return False
     ta, tb = _numeric_tokens(a), _numeric_tokens(b)
     if ta and tb:
-        return bool(ta & tb)
+        if not (ta <= tb or tb <= ta):
+            return False
+        if ta == tb and (_significant_tokens(a) ^ _significant_tokens(b)) & _QUALIFIER_TOKENS:
+            return False
+    elif ta or tb:
+        return False
     return True
 
 
