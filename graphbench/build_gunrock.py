@@ -99,12 +99,13 @@ def build_dir(backend: str):
     return GUNROCK_PATH / f"build-{backend}"
 
 
-def detect_cuda_arch():
-    """Highest CUDA compute capability on this host as 'NN' (e.g. '61' for a
-    GT 1030), or None when nvidia-smi is unavailable/has no GPU."""
+def detect_cuda_archs():
+    """All distinct CUDA compute capabilities on this host as 'NN' strings
+    (e.g. ['61', '86']), sorted ascending by capability, or [] when
+    nvidia-smi is unavailable/has no GPU."""
     out = _run_cmd(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"])
     if not out:
-        return None
+        return []
     caps = []
     for line in out.splitlines():
         line = line.strip()
@@ -115,22 +116,40 @@ def detect_cuda_arch():
         except ValueError:
             continue  # malformed line (e.g. "N/A"): skip, don't crash the max()
         caps.append((cap, line))
-    if not caps:
-        return None
-    return "".join(max(caps, key=lambda c: c[0])[1].split("."))
+    # Distinct (by capability), sorted numerically (not lexicographically:
+    # 10.0 > 9.0).
+    by_cap = {cap: line for cap, line in caps}
+    return ["".join(line.split(".")) for cap, line in sorted(by_cap.items())]
 
 
-def detect_hip_arch():
-    """First AMD gfx target reported by rocminfo (e.g. 'gfx1031'), or None.
+def detect_cuda_arch():
+    """Highest CUDA compute capability on this host as 'NN' (e.g. '61' for a
+    GT 1030), or None when nvidia-smi is unavailable/has no GPU."""
+    archs = detect_cuda_archs()
+    return archs[-1] if archs else None
+
+
+def detect_hip_archs():
+    """All distinct AMD gfx targets reported by rocminfo (e.g. ['gfx1031',
+    'gfx90a']), in first-seen order, or [] when rocminfo is unavailable.
 
     Gfx targets are hex and may end in a letter (gfx90a on MI100/MI200,
     gfx90c on MI250), so the pattern accepts [0-9a-f], not just digits.
     """
     out = _run_cmd(["rocminfo"])
     if not out:
-        return None
-    m = re.search(r"\bgfx[0-9a-f]+\b", out)
-    return m.group(0) if m else None
+        return []
+    seen = []
+    for m in re.finditer(r"\bgfx[0-9a-f]+\b", out):
+        if m.group(0) not in seen:
+            seen.append(m.group(0))
+    return seen
+
+
+def detect_hip_arch():
+    """First AMD gfx target reported by rocminfo (e.g. 'gfx1031'), or None."""
+    archs = detect_hip_archs()
+    return archs[0] if archs else None
 
 
 def detect_rocm_root():
@@ -216,6 +235,28 @@ class ArchDetectionError(Exception):
     """
 
 
+def _multi_arch_warning(backend: str, archs, chosen: str) -> str:
+    """Warn when auto-detection sees several distinct GPU archs: the build
+    targets only *chosen*, and kernels are not forward-compatible, so the
+    other GPU(s) would fail at runtime with 'no kernel image is available
+    for execution on the device' -- a confusing error far from its cause."""
+    all_archs = ", ".join(archs)
+    pick = "the highest" if backend == "nvidia" else "the first"
+    gpu = (
+        "NVIDIA GPUs with different compute capabilities"
+        if backend == "nvidia"
+        else "AMD GPUs with different gfx targets"
+    )
+    return (
+        f"warning: multiple {gpu} detected: {all_archs}. Building for {pick} "
+        f"({chosen}) only; kernels are not forward-compatible, so the other "
+        f"GPU(s) will fail at runtime with 'no kernel image is available for "
+        f"execution on the device'. Build for all of them with "
+        f'--arch "{";".join(archs)}" (semicolon-separated), or pass the arch '
+        f"of the GPU you benchmark."
+    )
+
+
 def resolve_arch(backend: str, arch):
     """Resolve the gunrock target arch. An explicit *arch* always wins;
     otherwise auto-detect (nvidia-smi / rocminfo). When detection fails and
@@ -223,11 +264,16 @@ def resolve_arch(backend: str, arch):
     (e.g. sm_70) compiles but cannot run on a newer GPU (no forward
     compatibility), so the user would later hit a confusing 'no kernel image
     is available for execution on the device' runtime error instead of a
-    clear build-time failure."""
+    clear build-time failure. A host with several distinct GPU archs gets a
+    warning: the build targets one arch, and the others would fail at
+    runtime."""
     if arch:
         return arch
     detected = detect_cuda_arch() if backend == "nvidia" else detect_hip_arch()
     if detected:
+        archs = detect_cuda_archs() if backend == "nvidia" else detect_hip_archs()
+        if len(archs) > 1:
+            print(_multi_arch_warning(backend, archs, detected))
         print(f"Auto-detected {backend} arch: {detected}")
         return detected
     raise ArchDetectionError(

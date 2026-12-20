@@ -137,6 +137,58 @@ def test_resolve_arch_explicit_wins_when_detection_fails(monkeypatch):
     assert build_gunrock.resolve_arch("amd", "gfx90a") == "gfx90a"
 
 
+def test_detect_cuda_archs_distinct_sorted(monkeypatch):
+    # Duplicate GPUs collapse; the sort is numeric (10.0 > 9.0), not
+    # lexicographic.
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: "6.1\n8.6\n6.1\n9.0\n10.0\n")
+    assert build_gunrock.detect_cuda_archs() == ["61", "86", "90", "100"]
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: None)
+    assert build_gunrock.detect_cuda_archs() == []
+
+
+def test_detect_hip_archs_distinct_first_seen(monkeypatch):
+    rocminfo = (
+        "Agent 1\n  Name: gfx1031\n  Target: gfx1031\n"
+        "Agent 2\n  Name: gfx90a\n  Target: gfx90a\n"
+        "Agent 3\n  Name: gfx1031\n  Target: gfx1031\n"
+    )
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: rocminfo)
+    assert build_gunrock.detect_hip_archs() == ["gfx1031", "gfx90a"]
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: None)
+    assert build_gunrock.detect_hip_archs() == []
+
+
+def test_resolve_arch_multi_arch_warns_nvidia(monkeypatch, capsys):
+    # A host with GPUs of different compute capabilities: the build targets
+    # the highest only, and the warning names the consequence (runtime
+    # 'no kernel image' on the other GPU) and the fix (--arch "61;86").
+    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: "86")
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: ["61", "86"])
+    assert build_gunrock.resolve_arch("nvidia", None) == "86"
+    out = capsys.readouterr().out
+    assert "warning" in out
+    assert "61, 86" in out
+    assert '--arch "61;86"' in out
+    assert "no kernel image" in out
+
+
+def test_resolve_arch_multi_arch_warns_amd(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: "gfx1031")
+    monkeypatch.setattr(build_gunrock, "detect_hip_archs", lambda: ["gfx1031", "gfx90a"])
+    assert build_gunrock.resolve_arch("amd", None) == "gfx1031"
+    out = capsys.readouterr().out
+    assert "warning" in out
+    assert "gfx1031, gfx90a" in out
+    assert '--arch "gfx1031;gfx90a"' in out
+
+
+def test_resolve_arch_single_arch_no_warning(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: "86")
+    monkeypatch.setattr(build_gunrock, "detect_cuda_archs", lambda: ["86"])
+    assert build_gunrock.resolve_arch("nvidia", None) == "86"
+    assert "warning" not in capsys.readouterr().out
+
+
 def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys, tmp_path):
     # build() converts the detection failure into a clean error BEFORE
     # invoking CMake (no guessed-arch build that later fails at runtime).
