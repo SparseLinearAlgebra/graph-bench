@@ -329,6 +329,7 @@ def test_run_bench_opencl_check_exits_on_mapping_mismatch(tmp_path, monkeypatch)
     from graphbench import opencl_enum
 
     monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "find_enum_bin", lambda root: "/fake/opencl_enum")
     monkeypatch.setattr(opencl_enum, "enumerate", lambda root: [])  # no devices found
     out = tmp_path / "runs.jsonl"
     graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
@@ -403,6 +404,7 @@ def test_verify_opencl_mapping_repairs_stale(monkeypatch, capsys):
     from graphbench import opencl_enum
 
     monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "find_enum_bin", lambda root: "/fake/opencl_enum")
     monkeypatch.setattr(opencl_enum, "enumerate", lambda root: _amd_mapping())
     devices = [_stale_spla_device()]
     benchmark.verify_opencl_mapping(devices, None, {"spla"})  # no SystemExit
@@ -429,12 +431,73 @@ def test_verify_opencl_mapping_exits_when_unresolvable(monkeypatch):
         }
     ]
     monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "find_enum_bin", lambda root: "/fake/opencl_enum")
     monkeypatch.setattr(opencl_enum, "enumerate", lambda root: ambiguous)
     devices = [_stale_spla_device()]
     devices[0]["opencl"] = {"platform": 0, "device": 5}  # stale (non-existent)
     with pytest.raises(SystemExit):
         benchmark.verify_opencl_mapping(devices, None, {"spla"})
     assert devices[0]["opencl"] == {"platform": 0, "device": 5}  # untouched
+
+
+def test_verify_opencl_mapping_skips_when_enum_bin_missing(monkeypatch, capsys):
+    # The spla binary is built but the opencl_enum tool is not (Windows/MSVC
+    # gates the target off): the check is skipped with a note that the mapping
+    # is UNVERIFIED, NOT a hard-exit (spla can still run on the stored
+    # indices). The stored mapping is left untouched.
+    from graphbench import opencl_enum
+
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+
+    def no_enum(root):
+        raise opencl_enum.OpenCLEnumError("opencl_enum binary not found")
+
+    monkeypatch.setattr(opencl_enum, "find_enum_bin", no_enum)
+    devices = [_stale_spla_device()]
+    benchmark.verify_opencl_mapping(devices, None, {"spla"})  # no SystemExit
+    out = capsys.readouterr().out
+    assert "skipping OpenCL mapping check" in out
+    assert "UNVERIFIED" in out
+    assert "graphbench opencl --audit" in out
+    assert devices[0]["opencl"] == {"platform": 5, "device": 9}  # untouched
+
+
+def test_run_bench_proceeds_when_enum_bin_missing(tmp_path, monkeypatch, capsys):
+    # End-to-end: spla built but opencl_enum not (Windows/MSVC) -> the check
+    # is skipped with a note and the bench proceeds (spla runs on the stored
+    # indices), instead of hard-exiting before any record is written.
+    from graphbench import opencl_enum
+
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+
+    def no_enum(root):
+        raise opencl_enum.OpenCLEnumError("opencl_enum binary not found")
+
+    monkeypatch.setattr(opencl_enum, "find_enum_bin", no_enum)
+
+    class _OkDriver:
+        def exceptions(self):
+            return {}
+
+        def run(self, *a, **k):
+            return driver.ExecutionResult(warm_up=1.0, times=[1.0, 1.0, 1.0])
+
+    monkeypatch.setattr(benchmark, "drivers_for", lambda: {"spla": _OkDriver()})
+    out = tmp_path / "runs.jsonl"
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    benchmark.run_bench(
+        SPLA_HOST,
+        SPLA_HOST["devices"],
+        ["bfs"],
+        None,
+        graphs,
+        params,
+        str(out),
+        available_tools={"spla", "lagraph"},
+    )
+    assert "skipping OpenCL mapping check" in capsys.readouterr().out
+    assert any(r["tool"] == "spla" and r["status"] == "ok" for r in _read(out))
 
 
 def test_run_bench_opencl_check_repairs_stale_and_proceeds(tmp_path, monkeypatch):
@@ -444,6 +507,7 @@ def test_run_bench_opencl_check_repairs_stale_and_proceeds(tmp_path, monkeypatch
     from graphbench import opencl_enum
 
     monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "find_enum_bin", lambda root: "/fake/opencl_enum")
     monkeypatch.setattr(opencl_enum, "enumerate", lambda root: _amd_mapping())
 
     class _OkDriver:

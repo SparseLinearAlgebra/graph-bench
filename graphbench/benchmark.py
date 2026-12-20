@@ -94,6 +94,12 @@ def verify_opencl_mapping(
     spla not in ``available_tools`` (best-effort build). A *missing* spla
     binary means spla cannot run at all (no wrong-device risk), so the check is
     skipped too - the spla cells then error individually in the bench loop.
+
+    A *missing* opencl_enum binary (the enumeration tool was not built - e.g.
+    Windows/MSVC, where the target is gated off) also skips the check, with a
+    note that the mapping is UNVERIFIED on this host and ``graphbench opencl
+    --audit`` is unavailable; spla then runs on the stored indices as-is. A
+    failed enumeration *run* (timeout, non-zero exit) still hard-exits.
     """
     spla_devices = [d for d in devices if "opencl" in d]
     spla_will_run = (tool_filter is None or "spla" in tool_filter) and (
@@ -107,6 +113,20 @@ def verify_opencl_mapping(
         opencl_enum.find_spla_bin(config.ROOT)
     except opencl_enum.OpenCLEnumError as e:
         print(f"note: skipping OpenCL mapping check ({e})")
+        return
+    try:
+        opencl_enum.find_enum_bin(config.ROOT)
+    except opencl_enum.OpenCLEnumError as e:
+        # The enumeration tool is not built (e.g. Windows/MSVC gates the
+        # opencl_enum target off): the mapping cannot be verified on this
+        # host, so skip with a loud note instead of hard-exiting - spla
+        # itself can run, on the stored indices as-is.
+        print(
+            f"note: skipping OpenCL mapping check ({e}); the OpenCL device "
+            "mapping is UNVERIFIED on this host and `graphbench opencl "
+            "--audit` is unavailable. spla will run on the indices stored in "
+            "results/hosts.json as-is."
+        )
         return
     try:
         mapping = opencl_enum.enumerate(config.ROOT)
