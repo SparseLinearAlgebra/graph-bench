@@ -67,3 +67,33 @@ def test_parse_output_no_env_line_parses():
     assert isinstance(res, ExecutionResult)
     assert res.warm_up == 100.5
     assert res.times == [50.25, 51.75, 49.0]
+
+
+def _spla_output_env_after_crlf(env):
+    """spla output with the env line AFTER the gpu(ms) line and CRLF endings
+    (Windows). The parser must handle both the position and the line endings."""
+    lines = [
+        "Loading graph from /tmp/tiny.mtx",
+        "n=1000 m=2000",
+        "gpu(ms): 100.5, 50.25, 51.75, 49.0,",
+        f"env: {env}",
+        "done",
+    ]
+    return ("\r\n".join(lines)).encode("ASCII")
+
+
+def test_parse_output_env_none_after_gpu_crlf_raises():
+    # A CPU fallback (env: none) still raises when the env line comes after
+    # the gpu(ms) line and the output uses CRLF line endings.
+    out = _spla_output_env_after_crlf("none")
+    with pytest.raises(ValueError, match="CPU fallback"):
+        driver_spla.DriverSpla._parse_output(out)
+
+
+def test_parse_output_env_device_after_gpu_crlf_parses():
+    # Same position/endings with a real accelerator parses normally.
+    out = _spla_output_env_after_crlf("OpenCL Acc AMD device: AMD Radeon RX 6750 XT vendor:amd")
+    res = driver_spla.DriverSpla._parse_output(out)
+    assert isinstance(res, ExecutionResult)
+    assert res.warm_up == 100.5
+    assert res.times == [50.25, 51.75, 49.0]
