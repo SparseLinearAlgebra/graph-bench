@@ -240,7 +240,13 @@ def main(argv=None):
     ap.add_argument(
         "--graph", help="Comma separated graph ids to verify (default: all graphs of each algo)"
     )
-    ap.add_argument("--niters", type=int, default=1, help="Runs per cell (default 1)")
+    ap.add_argument(
+        "--niters",
+        type=int,
+        default=1,
+        help="Runs per cell for spla (default 1); gunrock and lagraph run their "
+        "demos' fixed trial counts and ignore this",
+    )
     ap.add_argument(
         "--source",
         type=int,
