@@ -269,21 +269,25 @@ def resolve_arch(backend: str, arch):
     runtime."""
     if arch:
         return arch
-    detected = detect_cuda_arch() if backend == "nvidia" else detect_hip_arch()
-    if detected:
-        archs = detect_cuda_archs() if backend == "nvidia" else detect_hip_archs()
-        if len(archs) > 1:
-            print(_multi_arch_warning(backend, archs, detected))
-        print(f"Auto-detected {backend} arch: {detected}")
-        return detected
-    raise ArchDetectionError(
-        f"could not auto-detect the {backend} target arch (nvidia-smi / "
-        f"rocminfo unavailable or no GPU found). Pass --arch explicitly, e.g. "
-        f"'--arch 121' for NVIDIA Blackwell (sm_121) or '--arch gfx90a' for "
-        f"AMD: a guessed arch compiles but cannot run on a newer GPU (no "
-        f"forward compatibility), surfacing later as 'no kernel image is "
-        f"available for execution on the device'."
-    )
+    # One detector call (nvidia-smi / rocminfo are not free): the plural list
+    # is the primitive, the chosen arch is derived from it.
+    archs = detect_cuda_archs() if backend == "nvidia" else detect_hip_archs()
+    if not archs:
+        raise ArchDetectionError(
+            f"could not auto-detect the {backend} target arch (nvidia-smi / "
+            f"rocminfo unavailable or no GPU found). Pass --arch explicitly, e.g. "
+            f"'--arch 121' for NVIDIA Blackwell (sm_121) or '--arch gfx90a' for "
+            f"AMD: a guessed arch compiles but cannot run on a newer GPU (no "
+            f"forward compatibility), surfacing later as 'no kernel image is "
+            f"available for execution on the device'."
+        )
+    # nvidia: the highest capability (no forward compatibility); amd: the
+    # first-seen target.
+    detected = archs[-1] if backend == "nvidia" else archs[0]
+    if len(archs) > 1:
+        print(_multi_arch_warning(backend, archs, detected))
+    print(f"Auto-detected {backend} arch: {detected}")
+    return detected
 
 
 def apply_patches():
