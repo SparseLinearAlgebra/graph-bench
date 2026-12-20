@@ -272,11 +272,14 @@ def test_build_spla_uninitialized_submodule_clear_error(monkeypatch, capsys, tmp
 def test_build_lagraph_uninitialized_submodule_clear_error(tmp_path):
     # An uninitialized submodule is an EXISTING empty dir: the plain
     # "path does not exist" check passes, so the CMakeLists.txt check must
-    # catch it with the obvious cause.
+    # catch it with the obvious cause -- as a SystemExit (clean one-line
+    # error on the direct CLI path), not a bare Exception (traceback).
     lg = tmp_path / "lagraph"
     lg.mkdir()
-    with pytest.raises(Exception, match="git submodule update --init deps/lagraph"):
+    with pytest.raises(SystemExit) as exc:
         build_lagraph.main(["--lg", str(lg)])
+    assert "error:" in str(exc.value)
+    assert "git submodule update --init deps/lagraph" in str(exc.value)
 
 
 # --- gunrock configure/build failure diagnostics ------------------------------

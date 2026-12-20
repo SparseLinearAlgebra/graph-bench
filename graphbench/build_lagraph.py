@@ -545,10 +545,12 @@ def main(argv=None):
         raise Exception(f"LaGraph path does not exist: {args.lg}")
     # An uninitialized submodule is an existing EMPTY dir: without this check
     # the failure surfaces as a cryptic CMake error ("does not appear to
-    # contain CMakeLists.txt"), not the obvious cause.
+    # contain CMakeLists.txt"), not the obvious cause. SystemExit (not a bare
+    # Exception): the direct CLI path must print a clean one-line error, not
+    # a traceback.
     if not os.path.exists(os.path.join(args.lg, "CMakeLists.txt")):
-        raise Exception(
-            f"LaGraph path is not a LaGraph checkout (no CMakeLists.txt): {args.lg}. "
+        raise SystemExit(
+            f"error: {args.lg} is not a lagraph checkout (no CMakeLists.txt). "
             f"Initialize the submodule first: git submodule update --init deps/lagraph"
         )
 
