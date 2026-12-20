@@ -123,18 +123,28 @@ def _parse_enum_output(text: str):
         if not parts or not parts[0]:
             continue
         if parts[0] == "P" and len(parts) >= 3:
-            pidx = int(parts[1])
+            try:
+                pidx = int(parts[1])
+            except ValueError:
+                # A malformed index (truncated output, future format drift)
+                # is a hard error, not a silently-skipped line: the mapping
+                # would be incomplete and every consumer would mis-resolve.
+                raise OpenCLEnumError(f"malformed platform line: {line!r}") from None
             if pidx not in platforms:
                 platforms[pidx] = {"platform": pidx, "name": parts[2], "devices": []}
                 order.append(pidx)
         elif parts[0] == "D" and len(parts) >= 5:
-            pidx = int(parts[1])
+            try:
+                pidx = int(parts[1])
+                didx = int(parts[2])
+            except ValueError:
+                raise OpenCLEnumError(f"malformed device line: {line!r}") from None
             plat = platforms.get(pidx)
             if plat is None:  # defensive: a D line with no preceding P line
                 plat = {"platform": pidx, "name": "", "devices": []}
                 platforms[pidx] = plat
                 order.append(pidx)
-            plat["devices"].append({"device": int(parts[2]), "name": parts[3], "vendor": parts[4]})
+            plat["devices"].append({"device": didx, "name": parts[3], "vendor": parts[4]})
     return [platforms[p] for p in order if platforms[p]["devices"]]
 
 

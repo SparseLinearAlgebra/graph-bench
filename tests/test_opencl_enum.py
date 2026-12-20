@@ -76,6 +76,21 @@ def test_parse_enum_output_ignores_malformed_lines():
     ]
 
 
+def test_parse_enum_output_bad_platform_index_raises():
+    # A non-integer platform index (truncation, format drift) is a hard
+    # error - the mapping would be incomplete and silently mis-resolve.
+    with pytest.raises(opencl_enum.OpenCLEnumError) as exc:
+        opencl_enum._parse_enum_output("P\tx\tNVIDIA CUDA\n")
+    assert "malformed platform line" in str(exc.value)
+
+
+def test_parse_enum_output_bad_device_index_raises():
+    # Same for the device indices: OpenCLEnumError, not a raw ValueError.
+    with pytest.raises(opencl_enum.OpenCLEnumError) as exc:
+        opencl_enum._parse_enum_output("P\t0\tNVIDIA CUDA\nD\t0\ty\tTesla V100\tnvidia\n")
+    assert "malformed device line" in str(exc.value)
+
+
 # --- find_enum_bin / _run_enum ------------------------------------------------
 
 
