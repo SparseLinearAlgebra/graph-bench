@@ -179,8 +179,19 @@ def test_identity_match_accepts_same_model_variants():
     # Numeric tokens present and agreeing (2, 32): same model, different
     # marketing strings.
     assert hostmatch._identity_match("PowerVR B-Series BXE-2-32", "PowerVR BXE-2-32")
-    # Truly no numeric tokens on either side: the fuzzy match alone decides.
+    # No numeric tokens on either side: significant token sets agree
+    # ('graphics' is generic filler).
     assert hostmatch._identity_match("Intel UHD", "Intel UHD Graphics")
+
+
+def test_identity_match_rejects_digitless_product_variants():
+    # No numeric tokens on either side: the significant token sets must be
+    # EQUAL, so a product qualifier is a different product (the fuzzy match
+    # alone accepted these).
+    assert not hostmatch._identity_match("Intel Iris Xe", "Intel Iris Xe Max")
+    assert not hostmatch._identity_match("Intel Iris Xe Graphics", "Intel Iris Plus Graphics")
+    # Identical names still match.
+    assert hostmatch._identity_match("Intel Iris Xe Graphics", "Intel Iris Xe Graphics")
 
 
 def test_gpu_set_mismatch_different_gpu_model():

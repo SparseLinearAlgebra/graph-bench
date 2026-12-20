@@ -110,6 +110,11 @@ def _identity_match(a: str, b: str) -> bool:
     ('RTX 4060' vs 'RTX 4060 Ti') is a different product; other token
     differences are marketing variants of the same chip ('PowerVR
     B-Series BXE-2-32' ~ 'PowerVR BXE-2-32').
+
+    Names without numeric tokens on EITHER side: the significant token
+    sets (generic filler 'graphics'/'gpu' aside) must be EQUAL, so a
+    product qualifier is a different product ('Intel Iris Xe' !=
+    'Intel Iris Xe Max') while 'Intel UHD' ~ 'Intel UHD Graphics'.
     """
     if not collect._names_match(a, b):
         return False
@@ -121,6 +126,9 @@ def _identity_match(a: str, b: str) -> bool:
             return False
     elif ta or tb:
         return False
+    else:
+        if _significant_tokens(a) != _significant_tokens(b):
+            return False
     return True
 
 
