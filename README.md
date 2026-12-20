@@ -100,11 +100,17 @@ To add results from your own hardware:
 
 ## Tools
 
-| Name | What it is | Platform | Technology |
-|:-----|:-----------|:---------|:-----------|
-| [spla](https://github.com/JetBrains-Research/spla) | Generalized sparse linear algebra for multi-GPU computation | GPU + CPU (PoCL) | OpenCL |
-| [Gunrock](https://github.com/gunrock/gunrock) | High-performance graph primitives | GPU | CUDA / HIP |
-| [LAGraph](https://github.com/GraphBLAS/LAGraph) | Graph algorithms on SuiteSparse:GraphBLAS | CPU | OpenMP |
+| Name | What it is | Platform | Technology | Needs |
+|:-----|:-----------|:---------|:-----------|:------|
+| [spla](https://github.com/JetBrains-Research/spla) | Generalized sparse linear algebra for multi-GPU computation | GPU + CPU (PoCL) | OpenCL | `cmake`, `patch`; an OpenCL ICD at runtime (a vendor GPU driver or [PoCL](https://pocl.org) for the CPU) |
+| [Gunrock](https://github.com/gunrock/gunrock) | High-performance graph primitives | GPU | CUDA / HIP | `cmake`, `patch`, `nvcc` (CUDA) and/or `hipcc` (ROCm); network access at configure time (fetches its dependencies) |
+| [LAGraph](https://github.com/GraphBLAS/LAGraph) | Graph algorithms on SuiteSparse:GraphBLAS | CPU | OpenMP | `cmake`, a C/C++ compiler (SuiteSparse:GraphBLAS is cloned + built on first run) |
+
+All three also need `git` (the tools are pinned submodules) and Python ≥ 3.10
+(the pipeline itself is pure stdlib — no install step). A tool whose
+requirements are missing is skipped with a warning, not fatal (Scenario A).
+Per-tool build details:
+[Building tools](https://sparselinearalgebra.github.io/graph-bench/docs/building/).
 
 ## What's here
 
