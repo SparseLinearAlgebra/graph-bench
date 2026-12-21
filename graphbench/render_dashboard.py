@@ -134,7 +134,12 @@ TEMPLATE = r"""<!DOCTYPE html>
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { padding: 16px 24px 0; background: var(--panel);
            border-bottom: 1px solid var(--border); }
+  header .head { display: flex; align-items: baseline; justify-content: space-between;
+                 gap: 12px; }
   header h1 { margin: 0 0 2px; font-size: 20px; font-weight: 650; }
+  header .doclink { color: var(--dim); font-size: 12.5px; text-decoration: none;
+                    white-space: nowrap; }
+  header .doclink:hover { color: var(--accent); text-decoration: underline; }
   header .sub { color: var(--dim); font-size: 12.5px; padding-bottom: 10px; }
 
   .gtabs { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -201,7 +206,11 @@ TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>graph-bench — results dashboard</h1>
+  <div class="head">
+    <h1>graph-bench — results dashboard</h1>
+    <!-- Relative: the dashboard deploys at the site root, docs at /docs/ -->
+    <a class="doclink" href="docs/">Documentation</a>
+  </div>
   <div class="sub" id="subtitle"></div>
   <nav class="gtabs" id="gtabs"></nav>
 </header>
