@@ -49,6 +49,38 @@ def test_bare_build_dispatches_to_build_all(monkeypatch):
     assert calls == [[]]
 
 
+def test_build_flags_dispatch_to_build_all(monkeypatch):
+    # Flags after `build` are build_all's flags, not subcommands:
+    # `graphbench build --tool spla` must reach build_all with the full args.
+    from graphbench import build_all
+
+    calls = []
+    monkeypatch.setattr(build_all, "main", lambda argv: calls.append(argv) or 0)
+    assert cli.main(["build", "--tool", "spla", "--j", "8"]) == 0
+    assert calls == [["--tool", "spla", "--j", "8"]]
+
+
+def test_build_tool_dispatches_to_single_tool_module(monkeypatch):
+    # `build <tool>` still routes to the single-tool module, not build_all:
+    # the flag-dispatch change must not swallow the subcommand path.
+    from graphbench import build_spla
+
+    calls = []
+    monkeypatch.setattr(build_spla, "main", lambda argv: calls.append(argv) or 0)
+    assert cli.main(["build", "spla", "--j", "2"]) == 0
+    assert calls == [["--j", "2"]]
+
+
+def test_build_help_shows_build_all_flags(capsys):
+    # `build --help` shows build_all's flag listing, not the subcommand list.
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["build", "--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "--tool" in out
+    assert "--backend" in out
+
+
 @pytest.mark.parametrize("cmd", ["detect", "register", "run", "smoke"])
 def test_new_subcommand_help_exits_zero(cmd):
     with pytest.raises(SystemExit) as exc:

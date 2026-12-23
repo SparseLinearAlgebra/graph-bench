@@ -64,5 +64,11 @@ jobs:
                    -DGRAPHBLAS_LIBRARY=../../graphblas/build/libgraphblas.so
           cmake --build . --target bfs_demo sssp_demo tc_demo gappagerank_demo -j"$(nproc)"
 
+      # results/smoke_*.jsonl is gitignored but PERSISTS on the self-hosted
+      # runner: without cleaning it, the 2nd run resumes from the 1st run's
+      # records and the bench stage exercises almost nothing.
+      - name: Clean stale smoke results
+        run: rm -f results/smoke_*.jsonl
+
       - name: Smoke bench
-        run: uv run --locked python -m graphbench smoke
+        run: uv run --locked python -m graphbench smoke --fresh

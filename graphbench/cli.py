@@ -94,14 +94,15 @@ def main(argv=None) -> int:
         _root_parser().print_help(sys.stderr)
         return 2
     if ns.command in _GROUPS:
-        if not rest:
-            # Bare `build` builds every tool this host can build (build_all);
-            # the other groups just show their subcommand help.
-            if ns.command == "build":
-                module = "build_all"
-            else:
-                _group_parser(ns.command).print_help(sys.stderr)
-                return 2
+        if ns.command == "build" and (not rest or rest[0].startswith("-")):
+            # Bare `build` (or `build --flag ...`) builds every tool this
+            # host can build (build_all, which owns the flags); `build <tool>`
+            # is a single-tool subcommand.
+            module = "build_all"
+        elif not rest:
+            # The other groups just show their subcommand help.
+            _group_parser(ns.command).print_help(sys.stderr)
+            return 2
         elif rest[0] in ("-h", "--help"):
             _group_parser(ns.command).print_help(sys.stdout)
             return 0
