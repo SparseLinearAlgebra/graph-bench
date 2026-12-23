@@ -1,6 +1,6 @@
 {
-  "runner": "jbLabSelfHostedCI",
-  "comment": "Expected-capability floor for the self-hosted smoke runner (i7-4790, GT 1030 CC6.1, RX 6750 XT gfx1031, PoCL; CUDA AND HIP both supported). Every (tool, device) pair in 'floor' must produce ok-timings AND verify-PASS during `graphbench smoke`; other available cells are informational (warn-skip). Runner changes are a data change here, not a code change.",
+  "runner": "i7-4790-gt1030-rx6750xt",
+  "comment": "Expected-capability floor for the self-hosted smoke runner (i7-4790, GT 1030 CC6.1, RX 6750 XT gfx1031, PoCL; CUDA AND HIP both supported). Every (tool, device) pair in 'floor' must produce ok-timings AND verify-PASS during `graphbench smoke`; other available cells are informational (warn-skip). 'runner' is the registry host id (hardware slug) the floor was authored for: the floor is enforced only when the resolved host id (or the machine hostname) matches it, and skipped on any other host. Runner changes are a data change here, not a code change.",
   "graphs": ["synth1k", "synth10k"],
   "floor": [
     {"tool": "spla", "device": "gt1030"},

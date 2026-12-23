@@ -1,0 +1,38 @@
+{
+  "gb10": {
+    "cores": 6144,
+    "memory_gb": 128,
+    "form_factor": "integrated",
+    "note": "NVIDIA DGX Spark (Grace-Blackwell SoC, unified memory)"
+  },
+  "gt 1030": {
+    "cores": 384,
+    "memory_gb": 2,
+    "form_factor": "discrete"
+  },
+  "6750 xt": {
+    "cores": 2560,
+    "memory_gb": 12,
+    "form_factor": "discrete"
+  },
+  "v100": {
+    "cores": 5120,
+    "form_factor": "discrete",
+    "note": "memory_gb omitted: V100 ships in 16 GB and 32 GB variants"
+  },
+  "a100": {
+    "cores": 6912,
+    "form_factor": "discrete",
+    "note": "memory_gb omitted: A100 ships in 40 GB and 80 GB variants"
+  },
+  "rtx 3090": {
+    "cores": 10496,
+    "memory_gb": 24,
+    "form_factor": "discrete"
+  },
+  "7900 xtx": {
+    "cores": 6144,
+    "memory_gb": 24,
+    "form_factor": "discrete"
+  }
+}

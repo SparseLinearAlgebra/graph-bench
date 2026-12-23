@@ -201,6 +201,50 @@ def test_verify_device_without_opencl_is_skipped():
     assert opencl_enum.verify_device(FAKE_MAPPING, entry) is None
 
 
+def test_verify_device_same_vendor_swap_caught():
+    # Two same-vendor GPUs: a stale/swapped index resolves to the OTHER card,
+    # which shares the vendor. The identity-grade name check must catch this
+    # (a vendor-only check would pass it and silently benchmark the wrong GPU).
+    mapping = [
+        {
+            "platform": 0,
+            "name": "NVIDIA CUDA",
+            "devices": [
+                {"device": 0, "name": "GeForce GT 1030", "vendor": "nvidia"},
+                {"device": 1, "name": "Tesla V100 SXM2 32GB", "vendor": "nvidia"},
+            ],
+        },
+    ]
+    # Correct index: the resolved device identity-matches the entry name -> OK.
+    ok = {
+        "id": "gt1030",
+        "vendor": "nvidia",
+        "type": "gpu",
+        "name": "GeForce GT 1030",
+        "opencl": {"platform": 0, "device": 0},
+    }
+    assert opencl_enum.verify_device(mapping, ok) is None
+    # Swapped index: resolves to the V100 (same vendor) -> caught.
+    swapped = {
+        "id": "gt1030",
+        "vendor": "nvidia",
+        "type": "gpu",
+        "name": "GeForce GT 1030",
+        "opencl": {"platform": 0, "device": 1},
+    }
+    err = opencl_enum.verify_device(mapping, swapped)
+    assert err is not None
+    assert "swap" in err
+    # An entry with no name falls back to vendor-only (no identity check).
+    unnamed = {
+        "id": "gt1030",
+        "vendor": "nvidia",
+        "type": "gpu",
+        "opencl": {"platform": 0, "device": 1},
+    }
+    assert opencl_enum.verify_device(mapping, unnamed) is None
+
+
 # --- opencl bootstrap (match_device / populate_opencl) ------------------------
 #
 # Fake mapping shaped like the self-hosted smoke runner: platform 0 = NVIDIA

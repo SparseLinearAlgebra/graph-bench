@@ -48,18 +48,59 @@ def detect_os():
     return platform.platform()
 
 
+def _cpuinfo_lines(path="/proc/cpuinfo"):
+    """Lines of /proc/cpuinfo, or [] when unreadable."""
+    try:
+        return Path(path).read_text().splitlines()
+    except Exception:
+        return []
+
+
+def _arm_cpu_name(lines):
+    """Stable, descriptive CPU name for ARM cores from /proc/cpuinfo lines.
+
+    ARM cpuinfo has no 'model name' line; assemble one from the board
+    'Hardware' line (when present) and the core's implementer/part ids,
+    prefixed with the machine architecture, e.g.
+    'aarch64 (Hardware: nvidia, implementer 0x41, part 0xd0c)' or
+    'aarch64 (implementer 0x41, part 0xd82)'. None when nothing usable is
+    found (the caller falls back to platform.processor()).
+    """
+    fields = {}
+    for line in lines:
+        key, sep, value = line.partition(":")
+        if sep:
+            fields[key.strip().lower()] = value.strip()
+    bits = []
+    if fields.get("hardware"):
+        bits.append(f"Hardware: {fields['hardware']}")
+    if fields.get("cpu implementer") and fields.get("cpu part"):
+        bits.append(f"implementer {fields['cpu implementer']}, part {fields['cpu part']}")
+    if not bits:
+        return None
+    return f"{platform.machine()} ({', '.join(bits)})"
+
+
 def detect_cpu():
+    """CPU model string for the registry.
+
+    x86: lscpu's 'Model name', then /proc/cpuinfo's 'model name' (behavior
+    unchanged). ARM: neither source has a model name, so assemble a stable
+    name from /proc/cpuinfo's ARM fields (_arm_cpu_name). Last resort:
+    platform.processor().
+    """
     out = run_cmd(["lscpu"])
     if out:
         for line in out.splitlines():
             if line.lower().startswith("model name"):
                 return line.split(":", 1)[1].strip()
-    try:
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
-            if line.lower().startswith("model name"):
-                return line.split(":", 1)[1].strip()
-    except Exception:
-        pass
+    lines = _cpuinfo_lines()
+    for line in lines:
+        if line.lower().startswith("model name"):
+            return line.split(":", 1)[1].strip()
+    arm = _arm_cpu_name(lines)
+    if arm:
+        return arm
     return platform.processor() or "unknown"
 
 
@@ -137,6 +178,7 @@ def detect_opencl():
                 "name": d["name"],
                 "opencl": {"platform": d["platform"], "device": d["device"]},
                 **device_attrs(d["name"], d["type"]),
+                **gpu_spec_attrs(d["name"], d["type"]),
             }
             for d in clinfo_devices
         ]
@@ -155,6 +197,7 @@ def detect_opencl():
                     "name": d["name"],
                     "opencl": {"platform": p["platform"], "device": d["device"]},
                     **device_attrs(d["name"], dev_type),
+                    **gpu_spec_attrs(d["name"], dev_type),
                 }
             )
             if is_pocl_cpu:
@@ -199,6 +242,13 @@ DEVICE_ALIAS = (
 )
 POCL_CPU_ID = "pocl-cpu"
 
+# Curated per-GPU specs (cores / memory_gb / form_factor), keyed by lowercase
+# device-name substring (same idea as DEVICE_ALIAS; the first matching key
+# wins, so put more specific keys first). Lives in metafiles/gpu_specs.json;
+# a missing or malformed table degrades to "no specs", never a crash.
+GPU_SPECS_FILE = config.METAFILES / "gpu_specs.json"
+SPEC_FIELDS = ("cores", "memory_gb", "form_factor")
+
 
 def derive_id(name, is_pocl_cpu=False):
     """Deterministic device id: canonical PoCL id, alias-table match, or slug."""
@@ -237,6 +287,15 @@ INTEGRATED_MARKERS = (
     "mali",
     "apple m",
     "apple a",
+    # SoC / embedded: the GPU is part of a system-on-chip (known SoCs also
+    # carry form_factor in the spec table; this catches unknown ones by name)
+    "gb10",
+    "spark",
+    "jetson",
+    "orin",
+    "xavier",
+    "tegra",
+    "dgx",
 )
 DISCRETE_MARKERS = (
     "geforce",
@@ -251,6 +310,45 @@ DISCRETE_MARKERS = (
     "gt ",
 )
 MOBILE_MARKERS = ("laptop", "mobile", "max-q", "max q")
+
+
+def load_gpu_specs(path=None):
+    """Load the GPU spec table (metafiles/gpu_specs.json): a mapping of
+    lowercase device-name substrings to spec dicts (cores / memory_gb /
+    form_factor, plus free-form notes). Returns {} when the file is missing
+    or malformed - a broken table must never break detection."""
+    if path is None:
+        path = GPU_SPECS_FILE
+    try:
+        table = json.loads(Path(path).read_text())
+    except Exception:
+        print(
+            f"warning: GPU spec table {path} missing or unreadable; continuing without it",
+            file=sys.stderr,
+        )
+        return {}
+    if not isinstance(table, dict):
+        print(
+            f"warning: GPU spec table {path} is not a JSON object; continuing without it",
+            file=sys.stderr,
+        )
+        return {}
+    return table
+
+
+def gpu_spec_attrs(name, dev_type, path=None):
+    """Spec-table attributes (cores / memory_gb / form_factor) for a GPU name:
+    the first table key that appears in the lowercased name, or {} for CPUs
+    and unknown names. The table is curated data: it overrides the
+    name-marker heuristics (device_attrs) but never curated values in
+    hosts.json (build_entry keeps those on merge)."""
+    if dev_type != "gpu":
+        return {}
+    nl = name.lower()
+    for key, spec in load_gpu_specs(path).items():
+        if key in nl and isinstance(spec, dict):
+            return {k: v for k, v in spec.items() if k in SPEC_FIELDS}
+    return {}
 
 
 def device_attrs(name, dev_type):
@@ -294,10 +392,17 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
         detected = detect_opencl()
 
     if existing is not None:
+        # Lazy import: hostmatch imports collect at module level, so a
+        # module-level import here would be circular.
+        from . import hostmatch
+
         # Idempotent merge: keep curated device ids AND names, refresh the
         # opencl mapping (it can drift - the spla probe is authoritative),
         # add newly detected devices with slug ids, keep curated devices the
         # probe does not see (e.g. GPUs invisible to spla's ICD loader).
+        # GPU devices match by identity-grade name (hostmatch._identity_match,
+        # not the fuzzier collect._names_match) so a same-vendor sibling model
+        # (e.g. RX 580 vs RX 6750 XT) cannot absorb another entry's opencl index.
         devices = [dict(d) for d in existing.get("devices", [])]
         for d in detected:
             match = None
@@ -314,7 +419,8 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
                     (
                         m
                         for m in devices
-                        if m.get("type") == "gpu" and _names_match(m.get("name", ""), d["name"])
+                        if m.get("type") == "gpu"
+                        and hostmatch._identity_match(m.get("name", ""), d["name"])
                     ),
                     None,
                 )
@@ -329,7 +435,7 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
                         for m in devices
                         if "opencl" not in m
                         and m.get("type") == "gpu"
-                        and _names_match(m.get("name", ""), d["name"])
+                        and hostmatch._identity_match(m.get("name", ""), d["name"])
                     ),
                     None,
                 )
@@ -353,8 +459,8 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
                 # curated name is kept; only fill in when missing
                 if not match.get("name"):
                     match["name"] = d["name"]
-                # curated form_factor/mobile win; fill in from detection
-                for attr in ("form_factor", "mobile"):
+                # curated values win; fill in the rest from detection
+                for attr in ("form_factor", "mobile", "cores", "memory_gb"):
                     if attr not in match and attr in d:
                         match[attr] = d[attr]
             else:
@@ -442,7 +548,30 @@ def main(argv=None):
 
     doc = load_hosts_doc()
     existing = next((h for h in doc["hosts"] if h.get("id") == host_id), None)
-    entry = build_entry(host_id, tool_versions, existing=existing)
+
+    # Survey the local machine once and reuse it for both the fingerprint guard
+    # and the entry build (avoids a double survey and keeps them consistent).
+    from . import hostmatch  # lazy: hostmatch imports collect (circular at module level)
+
+    cpu = detect_cpu()
+    devices = detect_opencl()
+
+    # Refuse to refresh an EXISTING entry from a machine whose fingerprint does
+    # not match it (mirrors register.py): surveying the local machine and
+    # merging it into another host's record would clobber that host's devices.
+    if args.merge and existing is not None:
+        gpu_names = [d["name"] for d in devices if d.get("type") == "gpu"]
+        matches = hostmatch.match_hosts(doc["hosts"], cpu, gpu_names)
+        if existing not in matches:
+            where = f" (it matches {[h['id'] for h in matches]})" if matches else ""
+            sys.exit(
+                f"error: this machine's fingerprint does not match host '{host_id}' "
+                f"in {HOSTS_FILE}{where}. Refusing to overwrite another machine's "
+                "record; re-run on the matching machine, or use --host=<new-slug> "
+                "to register this machine separately."
+            )
+
+    entry = build_entry(host_id, tool_versions, existing=existing, detected=devices)
 
     if args.merge:
         doc["hosts"] = [h for h in doc["hosts"] if h.get("id") != host_id]

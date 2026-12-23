@@ -63,10 +63,12 @@ Each backend builds into its own directory, `deps/gunrock/build-<backend>/`
 rename step.
 
 **Arch auto-detection:** nvidia → highest compute capability from
-`nvidia-smi` (e.g. `61` for a GT 1030); amd → first `gfx*` target from
-`rocminfo` (e.g. `gfx1031`). When detection is impossible it falls back to a
-built-in default (`70` / `gfx90a`) with a warning; pass `--arch` to
-override.
+`nvidia-smi` (e.g. `61` for a GT 1030, `121` for Blackwell `sm_121`); amd →
+first `gfx*` target from `rocminfo` (e.g. `gfx1031`). When detection is
+impossible and no `--arch` is given, the build **fails with a clear error**
+rather than guessing an arch — a guessed arch compiles but cannot run on a
+newer GPU (no forward compatibility). Pass `--arch` to set it explicitly
+(e.g. `--arch 70` on a GPU-less build box).
 
 The build automatically applies
 [`patches/gunrock-v2.2.0-atomic-fix.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-v2.2.0-atomic-fix.patch)

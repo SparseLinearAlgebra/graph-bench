@@ -351,6 +351,52 @@ def test_run_main_passthrough_and_resume(run_env, monkeypatch):
     assert captured["completed"] == {("testhost", "host-cpu", "lagraph", "bfs", "synth1k")}
 
 
+def test_run_main_default_respects_per_algo_catalog(run_env, monkeypatch):
+    # Without --graph, run must bench each algo only on ITS catalog's graphs.
+    # The catalog deliberately excludes OOM-prone cells (e.g. tc on twitter7 /
+    # mycielskian19); flattening the union onto every algo would bench them.
+    captured = {}
+    monkeypatch.setattr(
+        benchmark,
+        "run_bench",
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
+            captured.update(graphs=graphs, algos=algos)
+        ),
+    )
+    rc = run.main(["--device", "host-cpu", "--tool", "lagraph", "--algo", "all"])
+    assert rc == 0
+    for algo in captured["algos"]:
+        catalog_ids = {g.id for g in dataset.GRAPHS[algo]}
+        benched = {g.id for g in captured["graphs"][algo]}
+        assert benched <= catalog_ids, (
+            f"{algo}: benched {sorted(benched - catalog_ids)} outside its catalog"
+        )
+    # The catalogs differ per algo, so the per-algo lists must too: tc's list
+    # is a strict subset of bfs's (tc excludes graphs bfs includes).
+    assert {g.id for g in captured["graphs"]["tc"]} < {g.id for g in captured["graphs"]["bfs"]}
+
+
+def test_run_main_explicit_graph_overrides_catalog(run_env, monkeypatch):
+    # An explicit --graph is honored for every requested algo even when it is
+    # outside that algo's catalog (the user asked for that specific cell),
+    # matching `bench`'s behavior.
+    captured = {}
+    monkeypatch.setattr(
+        benchmark,
+        "run_bench",
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
+            captured.update(graphs=graphs, algos=algos)
+        ),
+    )
+    # twitter7 is in bfs's catalog but NOT tc's; requesting it explicitly for tc
+    # must still run tc on it.
+    rc = run.main(
+        ["--device", "host-cpu", "--tool", "lagraph", "--algo", "tc", "--graph", "twitter7"]
+    )
+    assert rc == 0
+    assert {g.id for g in captured["graphs"]["tc"]} == {"twitter7"}
+
+
 def test_run_main_rerun_clears_completed(run_env, monkeypatch):
     captured = {}
     monkeypatch.setattr(

@@ -32,6 +32,25 @@ to match the table (or re-run the audit after changing the ICD
 configuration). Never take the indices from `clinfo`. See [Verifying
 correctness](verifying.md#opencl-index-stability).
 
+## OpenCL on NVIDIA (spla)
+
+NVIDIA's OpenCL driver path is de-maintained: new NVIDIA GPUs (and new
+drivers) may not expose a conformant OpenCL device at all, and the runtime
+that does exist may be incomplete. Symptoms of a broken/non-conformant
+runtime:
+
+- the GPU is missing from `graphbench opencl` (spla's enumeration) even
+  though `nvidia-smi` sees it;
+- spla cells record `status:"error"` (crashes, timeouts, init failures);
+- spla answers fail verification (`verify` FAIL/WARN) — a non-conformant
+  runtime can produce wrong results, not just failures.
+
+What to do: accept that spla cells may be **absent or suspect** on new
+NVIDIA hardware — that is honest data, not a bug in your setup. The error
+records document it automatically; **note it in the PR** so the dataset
+records the gap. The other tools (gunrock via CUDA, lagraph on the CPU) are
+unaffected.
+
 ## OOM on big graphs
 
 Symptoms: a cell records `status:"error"` with an OOM/kill message, or the
@@ -86,13 +105,46 @@ The CMake cache encodes the source directory. If `deps/lagraph` or
 (`deps/lagraph/build_git`, `deps/graphblas/build`) before reconfiguring, or
 pass `--force_rebuild_lg` / `--force_rebuild_gb`.
 
-## gunrock arch fallback warning
+## gunrock arch detection failure
 
-`warning: could not auto-detect the nvidia arch; falling back to '70'`
-means `nvidia-smi` reported no usable compute capability (driver/GPU
-mismatch, or no GPU visible). Check `nvidia-smi` works, then pass
-`--arch` explicitly (e.g. `--arch 61` for a GT 1030, `--arch gfx1031` for
-an RX 6750 XT).
+When the target arch cannot be auto-detected (`nvidia-smi` / `rocminfo`
+reported no usable compute capability — driver/GPU mismatch, or no GPU
+visible) and no `--arch` is passed, the build **fails** with a clear error
+telling you to pass `--arch` — it no longer silently falls back to an old
+arch. Check `nvidia-smi` works, then pass `--arch` explicitly (e.g.
+`--arch 61` for a GT 1030, `--arch 121` for a Blackwell `sm_121`,
+`--arch gfx1031` for an RX 6750 XT).
+
+## New GPU architecture (e.g. Blackwell sm_121)
+
+Software support for a brand-new GPU architecture may be immature. Three
+distinct failure modes — tell them apart before fixing the wrong thing:
+
+1. **Arch misdetection** — the build targeted the wrong arch. Symptom: the
+   build succeeds, but the binary fails at runtime with "no kernel image is
+   available for execution on the device" (`cudaErrorNoKernelImageForDevice`).
+   How to tell: compare the arch the build used (printed as "Auto-detected
+   nvidia arch: NN", or your `--arch`) against the GPU's actual compute
+   capability (`nvidia-smi --query-gpu=compute_cap --format=csv,noheader`).
+   A mismatch means detection saw a different/older GPU, or `nvidia-smi`
+   misreports. Fix: make `nvidia-smi` report the right GPU, or pass `--arch`
+   explicitly (e.g. `--arch 121` for `sm_121`).
+2. **Kernel won't run** — the arch is supported by the toolkit and the build
+   targeted it, but the tool's kernels still fail to compile or launch for
+   it (arch-specific code paths, missing PTX, …). Symptom: a build failure
+   mentioning the arch, or a launch/runtime error despite a matching arch.
+   Fix: usually a tool/toolkit version problem — try a newer CUDA toolkit
+   and/or a newer tool revision; if it persists, it is a genuine gap (see
+   below).
+3. **Genuinely unsupported arch** — the installed CUDA toolkit predates the
+   arch. Symptom: the build fails because nvcc does not recognize the arch
+   (e.g. "unsupported gpu architecture 'compute_121'"). Fix: upgrade the
+   CUDA toolkit to a release that supports the arch (e.g. CUDA 13.x for
+   Blackwell `sm_121`).
+
+In all three cases the first things to check are the same: `nvidia-smi`
+works and reports the expected compute capability, and the build's target
+arch matches it (pass `--arch` to be explicit).
 
 ## Driver mismatch (GPU visible to the OS but not to the tool)
 
@@ -130,3 +182,27 @@ Two distinct causes, both handled automatically by `graphbench build gunrock`:
   (pinned by `gunrock-rocm-libraries-ref.patch`) must match the installed ROCm
   runtime; a mismatch surfaces as `__hip_assert` / `__hip_bfloat162` errors.
   Align the pin (`-DROCM_LIBRARIES_REF=rocm-X.Y.Z`) with the installed ROCm.
+
+## ARM64 notes
+
+Anything architecture-specific a contributor on an ARM64 host (e.g. the
+DGX Spark / GB10 Grace-Blackwell SoC) should know:
+
+- **lagraph:** use the default source build. `--gb_download` (the prebuilt
+  conda-forge GraphBLAS tarball) is **x86-64 only** — on ARM the build warns
+  loudly and steers you to the source build, which clones and builds
+  GraphBLAS automatically.
+- **gunrock:** arch auto-detection relies on `nvidia-smi`. On a new
+  ARM64 + GPU SoC (e.g. GB10, Blackwell `sm_121`), make sure `nvidia-smi`
+  works and reports the compute capability; otherwise the build fails asking
+  for `--arch` (pass `--arch 121` for `sm_121`). See [gunrock arch detection
+  failure](#gunrock-arch-detection-failure).
+- **CPU detection:** ARM64 hosts are detected properly — the registry `cpu`
+  field carries the real model string, not `"unknown"`.
+- **Unified memory (SoCs):** the feasibility planner plans against system
+  RAM, which on a SoC is the same pool the GPU draws from — expect more
+  `status:"skipped"` records for the biggest graphs than on a host with
+  separate GPU memory.
+- **spla:** needs an OpenCL ICD — the vendor's GPU driver (see [OpenCL on
+  NVIDIA](#opencl-on-nvidia-spla)) and/or [PoCL](https://portablecl.org/) for
+  the CPU device.
