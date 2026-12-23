@@ -1,6 +1,7 @@
 """Unit + integration tests for the read-only `graphbench doctor` preflight."""
 
 import json
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -261,6 +262,48 @@ def test_opencl_info_clinfo_empty_has_diagnostic(on_path, monkeypatch):
     assert info["available"] is False and info["source"] == "clinfo"
     assert "exit 1" in info["note"] and "driver (null)" in info["note"]
     assert "/etc/OpenCL/vendors/nvidia.icd" in info["note"]
+
+
+# --- _find_icd_files (per-OS ICD dirs) ----------------------------------------
+
+
+def _remap_icd_dirs(monkeypatch, tmp_path, dirs):
+    """Remap the absolute ICD vendor dirs to tmp_path (they don't exist on a
+    Linux test box); /etc/OpenCL/vendors is remapped to an absent dir so the
+    result is deterministic."""
+    remap = {"/etc/OpenCL/vendors": tmp_path / "absent-etc"}
+    for i, d in enumerate(dirs):
+        target = tmp_path / f"icd-dir-{i}"
+        target.mkdir(parents=True, exist_ok=True)
+        remap[d] = target
+    real_path = Path
+    monkeypatch.setattr(doctor, "Path", lambda s: real_path(remap.get(s, s)))
+    monkeypatch.delenv("OCL_ICD_VENDORS", raising=False)
+    return remap
+
+
+def test_find_icd_files_macos_scans_system_dirs(monkeypatch, tmp_path):
+    # On macOS the ICDs live under /System/Library (and /Library); without
+    # clinfo those dirs must be scanned or doctor false-reports "no OpenCL
+    # ICD found" (matters: CI builds spla on macOS).
+    monkeypatch.setattr(doctor.config, "SYSTEM", "macos")
+    remap = _remap_icd_dirs(
+        monkeypatch,
+        tmp_path,
+        ["/System/Library/OpenCL/vendors", "/Library/OpenCL/vendors"],
+    )
+    (remap["/System/Library/OpenCL/vendors"] / "Apple.icd").touch()
+    (remap["/Library/OpenCL/vendors"] / "PoCL.icd").touch()
+    files = doctor._find_icd_files()
+    assert str(remap["/System/Library/OpenCL/vendors"] / "Apple.icd") in files
+    assert str(remap["/Library/OpenCL/vendors"] / "PoCL.icd") in files
+
+
+def test_find_icd_files_linux_ignores_macos_dirs(monkeypatch, tmp_path):
+    # On Linux the macOS dirs are not scanned (they don't exist there).
+    monkeypatch.setattr(doctor.config, "SYSTEM", "linux")
+    _remap_icd_dirs(monkeypatch, tmp_path, ["/System/Library/OpenCL/vendors"])
+    assert doctor._find_icd_files() == []
 
 
 # --- _detect_devices dedup/merge --------------------------------------------

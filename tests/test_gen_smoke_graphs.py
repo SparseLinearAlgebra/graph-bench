@@ -1,11 +1,14 @@
-"""Tests for gen_smoke_graphs: the synthetic smoke graph metadata must match
-the MTX file it emits.
+"""Tests for gen_smoke_graphs: the synthetic smoke graph metadata must be
+honest about what the benchmark actually measures.
 
-The declared nnz (3rd field of "size") must equal the number of entries
-actually written to the MTX, and the declared "type" must describe that
-storage. This guards against the metadata drifting from the file again (the
-old bug declared nnz = 2*edges with type "unordered" while the MTX held only
-one entry per edge, a 2x overcount in throughput normalization).
+Every tool benchmarks the UNDIRECTED CLOSURE (spla via --undirected,
+gunrock/lagraph via the .conv edge list), so the declared nnz (3rd field of
+"size") must equal the closure's arc count -- stored ∪ reverse, self-loops
+counted once -- NOT the MTX's one-entry-per-edge storage. The declared "type"
+must be "unordered" (both directions) so the dashboard halves nnz to recover
+the undirected edge count. This guards against the metadata drifting from the
+measured problem (the old bug declared nnz = len(edges) with type "directed"
+while the tools measured the 2x closure, a 2x undercount in normalization).
 """
 
 import json
@@ -24,27 +27,32 @@ def _count_mtx_entries(path):
     return len(_mtx_lines(path)) - 1  # lines[0] is the "rows cols nnz" dims line
 
 
-def test_declared_nnz_equals_actual_mtx_entries(tmp_path):
-    # For every synth graph, the declared nnz must equal the number of entries
-    # actually written to the MTX, and the declared type must describe that
-    # storage (one entry per edge -> "directed", NOT the both-directions
-    # "unordered" convention that would make the dashboard halve the nnz).
+def test_declared_nnz_equals_undirected_closure(tmp_path):
+    # For every synth graph: the MTX stores ONE entry per undirected edge
+    # (directed banner, upper triangle), but the declared nnz is the
+    # UNDIRECTED CLOSURE arc count (what every tool benchmarks) -- stored ∪
+    # reverse, self-loops counted once. The synth generator emits unique,
+    # loop-free, one-direction edges, so the closure is exactly 2*m arcs.
     for name, (n, m) in gsg.GRAPHS.items():
         edges = gsg.generate(n, m, gsg.SEED)
         mtx = tmp_path / f"{name}.mtx"
         gsg.write_mtx(mtx, n, edges)
 
-        actual = _count_mtx_entries(mtx)
+        # The MTX stores one entry per edge (directed banner); its dims line
+        # reflects the stored count, not the closure.
+        mtx_entries = _count_mtx_entries(mtx)
+        assert mtx_entries == len(edges) == m
+        dims = _mtx_lines(mtx)[0]
+        assert dims == f"{n} {n} {mtx_entries}"
+
+        # The declared nnz is the undirected-closure arc count, and the type is
+        # "unordered" (both directions) so the dashboard halves it to recover
+        # the undirected edge count.
         entry = gsg.dataset_entry(name, n, edges)
         declared_nnz = int(entry["size"].split()[2])
-
-        assert declared_nnz == actual, f"{name}: declared nnz {declared_nnz} != actual {actual}"
-        assert declared_nnz == len(edges) == m
-        assert entry["type"] == "directed"
-
-        # The MTX dims line must agree with the declared nnz too.
-        dims = _mtx_lines(mtx)[0]
-        assert dims == f"{n} {n} {actual}"
+        assert declared_nnz == gsg.undirected_closure_count(edges)
+        assert declared_nnz == 2 * m
+        assert entry["type"] == "unordered"
 
 
 def test_committed_dataset_json_synth_entries_consistent():
@@ -57,3 +65,20 @@ def test_committed_dataset_json_synth_entries_consistent():
         expected = gsg.dataset_entry(name, n, edges)
         committed = by_file[f"{name}.mtx"]
         assert committed == expected, f"{name}: committed dataset.json entry drifted from generator"
+
+
+def test_register_is_idempotent_from_first_run(tmp_path):
+    # Simulate `graphbench synth` on a fresh checkout: run the registration
+    # against a copy of the committed dataset.json. The FIRST run must
+    # reproduce it byte-for-byte (order + content) -- the in-place update
+    # preserves each synth entry's position -- and a second run is a no-op.
+    committed = (config.METAFILES / "dataset.json").read_bytes()
+    meta_copy = tmp_path / "dataset.json"
+    meta_copy.write_bytes(committed)
+    dataset_dir = tmp_path / "dataset"
+
+    gsg._register(dataset_dir, meta_copy)
+    assert meta_copy.read_bytes() == committed, "first synth run rewrote dataset.json"
+
+    gsg._register(dataset_dir, meta_copy)
+    assert meta_copy.read_bytes() == committed, "second synth run rewrote dataset.json"

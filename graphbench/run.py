@@ -49,29 +49,52 @@ from . import (
 # --- build-stage probes (binary presence => already built) ------------------
 
 
+def _spla_target_names():
+    """spla binaries the pipeline needs (mirrors build_spla's target list).
+
+    opencl_enum is gated off on Windows (MSVC), so it is not required there.
+    """
+    return [
+        t + config.EXECUTABLE_EXT
+        for t in build_spla.SPLA_TARGETS
+        if not (t == "opencl_enum" and config.SYSTEM == "windows")
+    ]
+
+
+def _missing_targets(build_dir: Path, names: list[str]) -> list[str]:
+    """Names from *names* that have no binary in *build_dir*."""
+    return [n for n in names if not (build_dir / n).exists()]
+
+
 def spla_built(root=None):
+    """ALL required spla binaries exist. Probing only bfs would report a
+    build that died partway (bfs built, tc not) as "built", and the run
+    would fail later on the missing target."""
     root = Path(root) if root is not None else config.ROOT
-    return (root / "deps" / "spla" / "build" / ("bfs" + config.EXECUTABLE_EXT)).exists()
+    return not _missing_targets(root / "deps" / "spla" / "build", _spla_target_names())
 
 
 def gunrock_built(root=None, backend="nvidia"):
     root = Path(root) if root is not None else config.ROOT
-    return (
-        root / "deps" / "gunrock" / f"build-{backend}" / "bin" / ("bfs" + config.EXECUTABLE_EXT)
-    ).exists()
+    bin_dir = root / "deps" / "gunrock" / f"build-{backend}" / "bin"
+    return not _missing_targets(
+        bin_dir, [t + config.EXECUTABLE_EXT for t in build_gunrock.GUNROCK_TARGETS]
+    )
 
 
 def lagraph_built(root=None):
     root = Path(root) if root is not None else config.ROOT
-    return (
-        root
-        / "deps"
-        / "lagraph"
-        / "build_git"
-        / "src"
-        / "benchmark"
-        / ("bfs_demo" + config.EXECUTABLE_EXT)
-    ).exists()
+    targets_dir = root / "deps" / "lagraph" / "build_git" / "src" / "benchmark"
+    return not _missing_targets(targets_dir, build_lagraph.LAGRAPH_TARGETS)
+
+
+def _note_partial_build(tool: str, build_dir: Path, names: list[str]) -> None:
+    """Notice a build that died partway (some, not all, targets present)."""
+    if not build_dir.is_dir():
+        return
+    missing = _missing_targets(build_dir, names)
+    if missing:
+        print(f"{tool}: partially built (missing: {', '.join(missing)}); rebuilding")
 
 
 def _build_stage(args):
@@ -115,6 +138,7 @@ def _build_stage(args):
                 "(git submodule update --init deps/spla)"
             )
         else:
+            _note_partial_build("spla", config.DEPS / "spla" / "build", _spla_target_names())
             print("== Building spla ==")
             if build_spla.build(SimpleNamespace(j=args.j)):
                 print("WARNING: spla build failed; continuing without spla")
@@ -140,6 +164,11 @@ def _build_stage(args):
                 "(git submodule update --init deps/gunrock)"
             )
             continue
+        _note_partial_build(
+            f"gunrock ({b})",
+            config.DEPS / "gunrock" / f"build-{b}" / "bin",
+            [t + config.EXECUTABLE_EXT for t in build_gunrock.GUNROCK_TARGETS],
+        )
         print(f"== Building gunrock ({b} backend) ==")
         if build_gunrock.build(
             SimpleNamespace(
@@ -167,11 +196,16 @@ def _build_stage(args):
             "(git submodule update --init deps/lagraph)"
         )
     else:
+        _note_partial_build(
+            "lagraph",
+            config.DEPS / "lagraph" / "build_git" / "src" / "benchmark",
+            build_lagraph.LAGRAPH_TARGETS,
+        )
         print("== Building lagraph (clones + builds SuiteSparse:GraphBLAS) ==")
         try:
             build_lagraph.main(["--j", str(args.j)])
             available.add("lagraph")
-        except Exception as e:
+        except (SystemExit, Exception) as e:  # best-effort: skip, never fatal
             print(f"WARNING: lagraph build failed ({e}); continuing without lagraph")
 
     return available
@@ -230,6 +264,15 @@ def resolve_or_register(args):
         # A brand-new machine (zero matches): auto-register it under its
         # derived hardware slug, then resolve again.
         cpu, _gpu_names = hostmatch.live_fingerprint()
+        if hostmatch.cpu_key_degenerate(cpu):
+            # A degenerate key must never silently auto-register: it would
+            # make the entry indistinguishable from other unknown-CPU
+            # machines (and later merge into one of them).
+            sys.exit(
+                f"error: could not determine a reliable CPU model for this machine "
+                f"(detected: {cpu!r}); refusing to auto-register with a degenerate "
+                "fingerprint. Pass --host=<id> explicitly."
+            )
         devices = collect.detect_opencl()
         gpu_ids = [d["id"] for d in devices if d.get("type") == "gpu"]
         slug = hostmatch.derive_host_slug(cpu, gpu_ids)
@@ -325,13 +368,27 @@ def _prepare_graphs(graphs):
         prepare_dataset.cmd_convert(need_conv)
 
 
-def skipped_records(host, devices, algos, tool_filter, graph_id, reason):
+def _cell_tool_available(tool, device, available):
+    """Device-aware availability: a gunrock cell on an AMD device needs the
+    amd backend built (gunrock is keyed per backend in the available set).
+    Mirrors benchmark._tool_available, which run_bench uses for the same
+    purpose."""
+    if tool == "gunrock":
+        return f"gunrock:{device.get('vendor')}" in available
+    return tool in available
+
+
+def skipped_records(host, devices, algos, tool_filter, graph_id, reason, available=None):
     """status:"skipped" records for every (device, tool, algo) cell of an
-    infeasible graph (respecting the tool filter)."""
+    infeasible graph (respecting the tool filter, and -- when *available* is
+    given -- only the tools that actually built: a tool that didn't build
+    gets no records at all, mirroring run_bench's 'Skip (not built)')."""
     recs = []
     for device in devices:
         for tool in benchmark.applicable_tools(device):
             if tool_filter is not None and tool not in tool_filter:
+                continue
+            if available is not None and not _cell_tool_available(tool, device, available):
                 continue
             for algo in algos:
                 recs.append(
@@ -417,6 +474,9 @@ def main(argv=None):
         "--skip-build", action="store_true", help="Skip the build stage (tools already built)"
     )
     args = ap.parse_args(argv)
+    # -j only matters when a build will actually run; --skip-build runs none.
+    if not args.skip_build:
+        preflight.check_jobs(args.j)
 
     # 1. Build (best-effort; skipped per-tool when the binaries already exist).
     available = _available_from_binaries() if args.skip_build else _build_stage(args)
@@ -480,7 +540,13 @@ def main(argv=None):
     for g, reason in infeasible:
         print(f"infeasible: {g.id} ({reason}) - recording skipped cells")
         for rec in skipped_records(
-            host, devices, algos, tool_filter, g.id, f"infeasible on this host: {reason}"
+            host,
+            devices,
+            algos,
+            tool_filter,
+            g.id,
+            f"infeasible on this host: {reason}",
+            available=available,
         ):
             cell = (rec["host"], rec["device"], rec["tool"], rec["algo"], rec["graph"])
             if cell not in existing:

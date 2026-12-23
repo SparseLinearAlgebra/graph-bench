@@ -1,0 +1,52 @@
+diff --git a/examples/bfs.cpp b/examples/bfs.cpp
+index e51dad8..fda7ae5 100644
+--- a/examples/bfs.cpp
++++ b/examples/bfs.cpp
+@@ -49,7 +49,7 @@ int main(int argc, const char* const* argv) {
+ 
+     timer.start();
+ 
+-    if (!loader.load(args[OPT_MTXPATH].as<std::string>())) {
++    if (!loader.load(args[OPT_MTXPATH].as<std::string>(), true, args["undirected"].as<bool>())) {
+         std::cerr << "failed to load graph";
+         return 1;
+     }
+diff --git a/examples/pr.cpp b/examples/pr.cpp
+index 3cf9c76..02ccc28 100644
+--- a/examples/pr.cpp
++++ b/examples/pr.cpp
+@@ -49,7 +49,7 @@ int main(int argc, const char* const* argv) {
+ 
+     timer.start();
+ 
+-    if (!loader.load(args[OPT_MTXPATH].as<std::string>())) {
++    if (!loader.load(args[OPT_MTXPATH].as<std::string>(), true, args["undirected"].as<bool>())) {
+         std::cerr << "failed to load graph";
+         return 1;
+     }
+diff --git a/examples/sssp.cpp b/examples/sssp.cpp
+index 7a5b402..0688f42 100644
+--- a/examples/sssp.cpp
++++ b/examples/sssp.cpp
+@@ -47,7 +47,7 @@ int main(int argc, const char* const* argv) {
+ 
+     timer.start();
+ 
+-    if (!loader.load(args[OPT_MTXPATH].as<std::string>())) {
++    if (!loader.load(args[OPT_MTXPATH].as<std::string>(), true, args["undirected"].as<bool>())) {
+         std::cerr << "failed to load graph";
+         return 1;
+     }
+diff --git a/examples/tc.cpp b/examples/tc.cpp
+index 9ab8ce4..0db1505 100644
+--- a/examples/tc.cpp
++++ b/examples/tc.cpp
+@@ -51,7 +51,7 @@ int main(int argc, const char* const* argv) {
+ 
+     timer.start();
+ 
+-    if (!loader.load(args[OPT_MTXPATH].as<std::string>())) {
++    if (!loader.load(args[OPT_MTXPATH].as<std::string>(), true, args["undirected"].as<bool>())) {
+         std::cerr << "failed to load graph";
+         return 1;
+     }

@@ -70,6 +70,45 @@ def test_cpu_model_key_fallback_full_string():
     assert hostmatch._cpu_model_key("Spacemit(R) X60") == "spacemit x60"
 
 
+def test_cpu_model_key_ryzen_ai_variants_differ():
+    # Modern AMD names put the model AFTER a qualifier word; the old regex
+    # degraded them all to bare 'ryzen' (two different machines -> identical
+    # fingerprint -> results silently attributed to the wrong box).
+    k1 = hostmatch._cpu_model_key("AMD Ryzen AI 9 HX 370")
+    k2 = hostmatch._cpu_model_key("AMD Ryzen AI 7 350")
+    assert k1 != k2
+    assert k1 != "ryzen" and k2 != "ryzen"
+
+
+def test_cpu_model_key_threadripper_not_bare_ryzen():
+    assert hostmatch._cpu_model_key("AMD Ryzen Threadripper 3960X") != "ryzen"
+
+
+def test_cpu_model_key_ryzen_existing_keys_unchanged():
+    # Names the old regex already handled must keep their keys.
+    assert (
+        hostmatch._cpu_model_key("AMD Ryzen 7 PRO 5755G with Radeon Graphics")
+        == "ryzen-7-pro-5755g"
+    )
+    assert hostmatch._cpu_model_key("AMD Ryzen 5 5600G") == "ryzen-5-5600g"
+    assert hostmatch._cpu_model_key("AMD Ryzen 9 7950X") == "ryzen-9-7950x"
+
+
+def test_cpu_model_key_fallback_spacing_insensitive():
+    # Superficial lscpu wording differences (extra spaces) must not change
+    # the key of the SAME machine (a miss here auto-registers a duplicate
+    # entry for a machine that is already in the registry).
+    a = hostmatch._cpu_model_key("Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz")
+    b = hostmatch._cpu_model_key("Intel(R) Xeon(R)        CPU E5-2680 v4 @ 2.40GHz")
+    assert a == b == "intel xeon e5-2680 v4"
+
+
+def test_cpu_model_key_fallback_collapses_repeated_vendor():
+    a = hostmatch._cpu_model_key("Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz")
+    b = hostmatch._cpu_model_key("Intel Intel Xeon E5-2680 v4")
+    assert a == b
+
+
 def test_cpu_matches_same_model_different_clock():
     assert hostmatch.cpu_matches(I7_4790, "Intel(R) Core(TM) i7-4790 CPU @ 3.20GHz")
 
@@ -81,6 +120,13 @@ def test_cpu_matches_trademark_markers_absent():
 def test_cpu_mismatch_different_model():
     assert not hostmatch.cpu_matches(I7_4790, "13th Gen Intel(R) Core(TM) i5-1340P")
     assert not hostmatch.cpu_matches(I7_4790, "AMD Ryzen 7 PRO 5755G with Radeon Graphics")
+
+
+def test_cpu_key_degenerate():
+    assert hostmatch.cpu_key_degenerate("unknown")
+    assert hostmatch.cpu_key_degenerate("")
+    assert not hostmatch.cpu_key_degenerate(I7_4790)
+    assert not hostmatch.cpu_key_degenerate("AMD Ryzen AI 9 HX 370")
 
 
 def test_gpu_set_matches_exact():
@@ -132,14 +178,42 @@ def test_identity_match_rejects_different_models():
     assert not hostmatch._identity_match("Vega 8", "Vega 10")
 
 
+def test_identity_match_rejects_different_skus():
+    # Same model number, different SKU/memory: NOT the same card (the old
+    # token-INTERSECTION accepted these: {100,16} & {100,32} = {100}).
+    assert not hostmatch._identity_match(
+        "NVIDIA Tesla V100-SXM2-16GB", "NVIDIA Tesla V100-PCIe-32GB"
+    )
+    # Same model number, product qualifier: NOT the same card.
+    assert not hostmatch._identity_match("NVIDIA GeForce RTX 4060", "NVIDIA GeForce RTX 4060 Ti")
+    assert not hostmatch._identity_match("NVIDIA GeForce GTX 1050", "NVIDIA GeForce GTX 1050 Ti")
+
+
+def test_identity_match_rejects_bare_brand_vs_numbered_model():
+    # Exactly one side carries a model number: a bare brand name cannot
+    # prove identity with a numbered model.
+    assert not hostmatch._identity_match("AMD Radeon Graphics", "AMD Radeon RX 6750 XT")
+
+
 def test_identity_match_accepts_same_model_variants():
     assert hostmatch._identity_match("AMD Radeon RX 6750 XT", "AMD Radeon RX 6750 XT (gfx1031)")
     assert hostmatch._identity_match("NVIDIA Tesla V100", "NVIDIA Tesla V100-SXM2-32GB")
     # Numeric tokens present and agreeing (2, 32): same model, different
     # marketing strings.
     assert hostmatch._identity_match("PowerVR B-Series BXE-2-32", "PowerVR BXE-2-32")
-    # Truly no numeric tokens on either side: the fuzzy match alone decides.
+    # No numeric tokens on either side: significant token sets agree
+    # ('graphics' is generic filler).
     assert hostmatch._identity_match("Intel UHD", "Intel UHD Graphics")
+
+
+def test_identity_match_rejects_digitless_product_variants():
+    # No numeric tokens on either side: the significant token sets must be
+    # EQUAL, so a product qualifier is a different product (the fuzzy match
+    # alone accepted these).
+    assert not hostmatch._identity_match("Intel Iris Xe", "Intel Iris Xe Max")
+    assert not hostmatch._identity_match("Intel Iris Xe Graphics", "Intel Iris Plus Graphics")
+    # Identical names still match.
+    assert hostmatch._identity_match("Intel Iris Xe Graphics", "Intel Iris Xe Graphics")
 
 
 def test_gpu_set_mismatch_different_gpu_model():

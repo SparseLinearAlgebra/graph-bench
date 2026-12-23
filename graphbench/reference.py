@@ -5,8 +5,9 @@ reference answers with plain Python (networkx-free, stdlib only):
 
   * bfs  : shortest-hop distances from the source (int, -1 if unreachable)
   * sssp : same as bfs for these unweighted graphs
-  * pr   : PageRank (power iteration, damping 0.85, tol 1e-10)
-  * tc   : total triangle count (and per-vertex counts)
+  * pr   : PageRank (leak model, power iteration, damping 0.85) -- matches
+           spla + LAGraph GAP on the undirected-closure input; see pagerank()
+  * tc   : total triangle count (and per-vertex containment counts)
 
 Also compares a tool's dumped answer file against the reference.
 
@@ -15,11 +16,32 @@ Usage:
   python3 -m graphbench reference sssp <graph.conv> [source]
   python3 -m graphbench reference pr   <graph.conv>
   python3 -m graphbench reference tc   <graph.conv>
-  python3 -m graphbench reference compare <kind> <graph.conv> <dumpfile> [source]
+  python3 -m graphbench reference compare <kind> <graph.conv> <dumpfile> [source] [tool]
+
+``compare`` maps a tool's dumped answer onto the reference convention before
+comparing. ``tool`` (spla | gunrock | lagraph) selects that convention. It is
+REQUIRED for ``sssp`` (the unreachable sentinel is tool-specific: spla dumps
+FLT_MAX, gunrock dumps INT_MIN) and optional for bfs/pr/tc (default: no
+convention shift).
 """
 
 import collections
 import sys
+
+# Tools whose answer dumps `compare` knows how to normalize. "raw" (the
+# default when no tool is given) means "no convention shift".
+VALID_TOOLS = ("spla", "gunrock", "lagraph")
+
+# PageRank damping factor: all three tools use 0.85.
+DAMPING = 0.85
+# Base normalized-L1 tolerance for PR comparison. It must exceed the tools'
+# convergence residual (the loosest is lagraph GAP's L1 tol of 1e-4, whose
+# distance to the true fixed point is <= ~1e-4/(1-0.85) ~= 7e-4) yet stay far
+# below any real discrepancy (a wrong answer differs by O(1) in normalized
+# L1). On graphs with isolated vertices the tolerance is widened by
+# DAMPING*m/n to also cover gunrock's dangling-redistribution variant (see
+# pagerank's docstring).
+PR_BASE_TOL = 1e-3
 
 
 def load_conv(path):
@@ -58,17 +80,44 @@ def bfs(n, adj, source=0):
     return dist
 
 
-def pagerank(n, adj, damping=0.85, tol=1e-10, max_iter=1000):
-    out_deg = [max(len(adj[i]), 1) for i in range(n)]
+def pagerank(n, adj, damping=DAMPING, tol=1e-12, max_iter=1000):
+    """PageRank by power iteration, modelling what the tools actually compute.
+
+    Leak model (NO dangling redistribution):
+
+        p <- (1 - damping)/n  +  damping * D^-1 p
+
+    where D^-1 has a 1/deg(i) row for each non-isolated vertex i and a ZERO
+    row for isolated (degree-0) vertices, so rank mass LEAKS at isolated
+    vertices. This is exactly what the tools compute:
+
+      * spla (examples/pr.cpp): builds A[i][j] = alpha/indeg(j) with no
+        redistribution, then iterates p = A p + (1-alpha)/n.
+      * LAGraph GAP (LAGr_PageRankGAP.c): documented to "ignore dangling
+        nodes"; iterates p = (1-alpha)/n + A'(alpha p ./ outdeg) with outdeg
+        clamped to >= 1, so sinks contribute nothing.
+
+    On the benchmark's data contract -- the undirected closure (.conv input)
+    -- spla's G^T formulation equals the forward one, so both tools match
+    this model. Initialization is the uniform 1/n and damping is 0.85, as in
+    all three tools. Iterates to a tight L1 residual so the reference is far
+    more accurate than any tool's converged output.
+
+    Note: gunrock's PR instead REDISTRIBUTES dangling mass (p <-
+    (1-d+dsum)/n + d*D^-1 p, dsum = d * total rank on isolated vertices). On
+    a graph with m isolated vertices its answer differs from this leak
+    reference by exactly damping*m/n in normalized L1 (the leaked mass,
+    recycled); `compare` widens its tolerance by that amount so a correct
+    gunrock answer still passes.
+    """
     pr = [1.0 / n] * n
     for _ in range(max_iter):
-        new = [(1 - damping) / n] * n
-        dangling = sum(pr[i] for i in range(n) if len(adj[i]) == 0)
+        new = [(1.0 - damping) / n] * n
         for i in range(n):
-            contrib = damping * pr[i] / out_deg[i]
-            for v in adj[i]:
-                new[v] += contrib
-        new = [x + damping * dangling / n for x in new]
+            if adj[i]:
+                contrib = damping * pr[i] / len(adj[i])
+                for v in adj[i]:
+                    new[v] += contrib
         diff = sum(abs(new[i] - pr[i]) for i in range(n))
         pr = new
         if diff < tol:
@@ -77,8 +126,17 @@ def pagerank(n, adj, damping=0.85, tol=1e-10, max_iter=1000):
 
 
 def triangle_count(n, adj):
-    """Return (total, per_vertex). O(sum over edges of min(deg)) via orientation."""
-    # orient edges from lower degree (tie-break by id) to higher
+    """Return (total, per_vertex).
+
+    ``per_vertex[v]`` is the number of triangles CONTAINING ``v`` (each
+    triangle is credited to all 3 of its vertices) -- the standard
+    per-vertex convention that gunrock's per-vertex tc dump uses. ``total``
+    is the number of triangles.
+
+    O(sum over edges of min(deg)) via a (degree, id) orientation: edges point
+    from lower to higher, so every triangle is discovered exactly once, at its
+    orientation-source (lowest) vertex.
+    """
     deg = [len(adj[i]) for i in range(n)]
     oriented: list[set[int]] = [set() for _ in range(n)]
     for u in range(n):
@@ -86,24 +144,16 @@ def triangle_count(n, adj):
             if (deg[u] < deg[v]) or (deg[u] == deg[v] and u < v):
                 oriented[u].add(v)
     per = [0] * n
-    total_pairs = 0
+    total = 0
     for u in range(n):
-        common: set[int] = set()
-        for v in oriented[u]:
-            common &= adj[v]
-        # triangles containing u as the lowest-oriented vertex
-        tri_u = 0
-        for v in oriented[u]:
-            tri_u += len(common & oriented[v]) if False else 0
-        # simpler: count triangles where u is the source of orientation to both
         for v in oriented[u]:
             for w in oriented[v]:
                 if w in adj[u]:
-                    tri_u += 1
-        per[u] = tri_u
-        total_pairs += tri_u
-    # each triangle counted once (at its orientation-source vertex)
-    total = total_pairs
+                    # triangle {u, v, w}, found once (u is the source)
+                    total += 1
+                    per[u] += 1
+                    per[v] += 1
+                    per[w] += 1
     return total, per
 
 
@@ -125,7 +175,8 @@ def normalize(kind, tool, vals):
       * spla    bfs : source=1, unreachable=0        -> v-1 (0 becomes -1)
       * spla    sssp: source=0, unreachable=INF(float)-> INF becomes -1
       * gunrock bfs : source=0, unreachable=INT_MAX  -> INT_MAX becomes -1
-      * gunrock sssp: source=0, unreachable=large    -> large becomes -1
+      * gunrock sssp: source=0, unreachable=INT_MIN  -> |v|>1e8 becomes -1
+        (its dump converts the FLT_MAX sentinel to int -> INT_MIN)
     * pr / tc : no convention shift (compared directly)
     """
     if kind not in ("bfs", "sssp"):
@@ -142,7 +193,12 @@ def normalize(kind, tool, vals):
             else:
                 out.append(iv)
         else:  # sssp (float distances; unweighted graphs -> integer hops)
-            if tool in ("spla", "gunrock") and fv >= 1e30:
+            # Unreachable sentinel: spla dumps FLT_MAX (a huge positive
+            # float); gunrock's dump converts that FLT_MAX to int, which
+            # yields INT_MIN (-2147483648). No legitimate hop distance
+            # exceeds 1e8 (max < n <= ~46M for every catalog graph), so any
+            # |v| > 1e8 is a sentinel -> -1. (Subsumes the old fv >= 1e30.)
+            if tool in ("spla", "gunrock") and abs(fv) > 1e8:
                 out.append(-1)
             else:
                 out.append(int(round(fv)))
@@ -150,6 +206,12 @@ def normalize(kind, tool, vals):
 
 
 def compare(kind, conv_path, dump_path, source=0, tool="raw"):
+    if kind == "sssp" and tool not in VALID_TOOLS:
+        raise ValueError(
+            f"sssp comparison requires the tool argument (one of "
+            f"{', '.join(VALID_TOOLS)}); the raw sssp unreachable sentinel is "
+            f"tool-specific (got {tool!r})"
+        )
     n, adj = load_conv(conv_path)
     dump = read_dump(dump_path)
     if kind in ("bfs", "sssp"):
@@ -174,14 +236,22 @@ def compare(kind, conv_path, dump_path, source=0, tool="raw"):
     if kind in ("bfs", "sssp"):
         dump = normalize(kind, tool, dump)
     if kind == "pr":
-        bad = 0
-        for i, (d, r) in enumerate(zip(dump, ref_str, strict=True)):
-            if abs(float(d) - float(r)) > 1e-4:
-                bad += 1
-                if bad <= 5:
-                    print(f"  PR diff at {i}: dump={d} ref={r}")
-        print(f"PR: {bad}/{len(dump)} values differ > 1e-4")
-        return 1 if bad else 0
+        # Scale-invariant comparison: normalized L1 distance. The old
+        # absolute 1e-4 tolerance was vacuous on large graphs, where typical
+        # ranks are ~1/n (e.g. 2.4e-8 on twitter7) -- a completely wrong
+        # vector passed. The tolerance covers the tools' convergence residual
+        # (PR_BASE_TOL) plus, on graphs with m isolated vertices, the exact
+        # damping*m/n gap to gunrock's dangling-redistribution variant.
+        m = sum(1 for i in range(n) if not adj[i])
+        tol = PR_BASE_TOL + DAMPING * m / n
+        diffs = [abs(float(d) - r) for d, r in zip(dump, ref, strict=True)]
+        norm = sum(diffs) / max(1.0, sum(ref))
+        for i in sorted(range(n), key=lambda i: -diffs[i])[:5]:
+            if diffs[i] > 0:
+                print(f"  PR diff at {i}: dump={dump[i]} ref={ref[i]:.6g}")
+        ok = norm <= tol
+        print(f"PR: normalized L1 = {norm:.3e} (tol {tol:.3e}; {m} isolated)")
+        return 0 if ok else 1
     else:
         bad = 0
         for i, (d, r) in enumerate(zip(dump, ref_str, strict=True)):
@@ -207,7 +277,11 @@ def main(argv=None):
         kind, conv, dump = argv[1], argv[2], argv[3]
         src = int(argv[4]) if len(argv) > 4 else 0
         tool = argv[5] if len(argv) > 5 else "raw"
-        return compare(kind, conv, dump, src, tool)
+        try:
+            return compare(kind, conv, dump, src, tool)
+        except ValueError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
     kind = argv[0]
     conv = argv[1]
     n, adj = load_conv(conv)

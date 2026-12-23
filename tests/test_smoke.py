@@ -243,9 +243,16 @@ def smoke_env(tmp_path, monkeypatch):
     a stale ok record pre-seeds the per-host smoke file."""
     (tmp_path / "results").mkdir()
     monkeypatch.setattr(config, "ROOT", tmp_path)
+    # The host carries a GPU (gt1030) in addition to the native CPU: floor
+    # tests that expect a "bench missing" failure for a GPU cell rely on the
+    # device being REGISTERED (an unregistered floor device is a stale
+    # expectation and is skipped, not failed).
     host = {
         "id": "testhost",
-        "devices": [{"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"}],
+        "devices": [
+            {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"},
+            {"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GeForce GT 1030"},
+        ],
     }
     # A registry that already knows "testhost": the fingerprint-drift guard
     # must not fire for a host that was NOT newly auto-registered this run.
@@ -330,6 +337,31 @@ def test_foreign_host_skips_floor_still_benches(smoke_env, monkeypatch, capsys):
     assert "bench ok: lagraph/host-cpu" in out
     assert "SMOKE PASSED" in out
     assert "SMOKE FAILED" not in out
+
+
+def test_stale_ok_record_unregistered_device_not_floor_fail(smoke_env, monkeypatch, capsys):
+    # A resumed smoke file may hold an ok-record for a device that is no
+    # longer in the registry (removed by a later curation). The cell must be
+    # treated as not-run, not bench-ok/verify-missing (a spurious floor
+    # FAIL "verify missing").
+    captured, exp = smoke_env
+    stale = _stale_ok_rec()
+    stale["device"] = "oldgpu"  # not in the registry's devices
+    stale["tool"] = "spla"
+    out_file = Path(config.ROOT) / "results" / "smoke_testhost.jsonl"
+    out_file.write_text(json.dumps(stale) + "\n")
+    _rewrite_exp(exp, [{"tool": "spla", "device": "oldgpu"}])
+    monkeypatch.setattr(socket, "gethostname", lambda: "t")
+    rc = smoke.main(["--expectations", exp])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "SMOKE PASSED" in out
+    assert "verify missing" not in out
+    # The stale record is surfaced, not silent.
+    assert "ignoring stale record for unregistered device: spla/oldgpu" in out
+    assert "skipping floor cell spla/oldgpu: device not in registry" in out
+    # The probe and bench stages still ran (the stale record did not abort).
+    assert len(captured["completed"]) == 2
 
 
 def test_matching_runner_enforces_floor_missing(smoke_env, monkeypatch, capsys):
@@ -434,3 +466,33 @@ def test_known_foreign_host_does_not_trigger_drift(smoke_env, monkeypatch, capsy
     assert "skipping floor on this host" in out
     assert "SMOKE PASSED" in out
     assert "fingerprint drift" not in out
+
+
+def test_bootstrap_opencl_written_atomically(tmp_path, monkeypatch):
+    # The registry write must go through collect.write_atomic (crash-safe),
+    # not a plain write_text.
+    hosts_file = tmp_path / "hosts.json"
+    host = {
+        "id": "runner",
+        "devices": [
+            {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+            {"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GeForce GT 1030"},
+        ],
+    }
+    hosts_file.write_text(json.dumps({"hosts": [dict(host)]}))
+    monkeypatch.setattr(collect, "HOSTS_FILE", hosts_file)
+    calls = []
+    monkeypatch.setattr(collect, "write_atomic", lambda p, t: calls.append((p, t)))
+    mapping = [
+        {
+            "platform": 0,
+            "name": "NVIDIA CUDA",
+            "devices": [{"device": 0, "name": "GeForce GT 1030", "vendor": "nvidia"}],
+        }
+    ]
+    smoke.bootstrap_opencl(host, mapping)
+    assert len(calls) == 1
+    path, text = calls[0]
+    assert path == hosts_file
+    saved = json.loads(text)["hosts"][0]
+    assert saved["devices"][1]["opencl"] == {"platform": 0, "device": 0}

@@ -1,6 +1,8 @@
 # Results pipeline CI.
 #
-#   pull_request      -> validate results/ (hosts.json + runs.jsonl)
+#   pull_request      -> validate results/ (hosts.json + runs.jsonl) and
+#                        render the dashboard (catches publish-path
+#                        regressions before merge)
 #   push main         -> validate, build the COMBINED site (dashboard at /,
 #                        docs at /docs/), upload the dashboard as an Actions
 #                        artifact, and deploy the combined site to GitHub
@@ -44,6 +46,23 @@ jobs:
           enable-cache: true
       - name: Validate results
         run: uv run --locked graphbench validate
+      # The PR path must exercise the publish path: a PR that breaks
+      # render_dashboard.py (Python) or the inline JS used to pass CI,
+      # merge, deploy, and could blank the public site. Mirrors the
+      # deploy job's render invocation (pure stdlib, ~1 s; dashboard/
+      # is gitignored, so nothing is committed).
+      - name: Render dashboard
+        run: uv run --locked graphbench render dashboard
+      - name: Check inlined dashboard data parses
+        run: |
+          uv run --locked python - <<'PY'
+          import json, re
+          html = open("dashboard/index.html").read()
+          m = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
+          assert m, "data script not found"
+          json.loads(m.group(1))
+          print("dashboard data script parses OK")
+          PY
 
   dashboard:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

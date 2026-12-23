@@ -9,7 +9,19 @@ DATASET = ROOT / "dataset"
 DEPS = ROOT / "deps"
 METAFILES = ROOT / "metafiles"
 
-SYSTEM = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}[platform.system()]
+
+def _detect_system() -> str:
+    """Canonical OS name, or an actionable SystemExit on an unsupported OS
+    (FreeBSD, ...) - not a raw KeyError from the dict lookup."""
+    system = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system())
+    if system is None:
+        raise SystemExit(
+            f"graphbench: unsupported OS {platform.system()!r} (supported: linux, darwin, windows)"
+        )
+    return system
+
+
+SYSTEM = _detect_system()
 EXECUTABLE_EXT = {"macos": "", "windows": ".exe", "linux": ""}[SYSTEM]
 LIBRARY_EXT = {"macos": ".dylib", "linux": ".so", "windows": ".dll"}[SYSTEM]
 DATASET_SUFFIX = ".conv"

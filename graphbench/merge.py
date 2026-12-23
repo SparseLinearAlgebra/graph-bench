@@ -43,10 +43,7 @@ Usage:
 
 import argparse
 import json
-import os
-import re
 import sys
-import tempfile
 from pathlib import Path
 from typing import cast
 
@@ -58,12 +55,6 @@ RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
 
 REQUIRED = ("ts", "host", "device", "tool", "algo", "graph", "status")
 NUMERIC_FIELDS = ("warmup_ms", "avg_ms", "sd_ms", "min_ms", "max_ms")
-
-# Publish-safe host id: lowercase letters/digits separated by single dashes
-# (e.g. 'ryzen-v100'). The format check cannot enforce publish-safety itself:
-# a slug like 'someuser-pc' passes the regex but must never be published
-# (no usernames or local hostnames).
-SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def record_key(r: RunRecord) -> tuple[str, str, str, str, str]:
@@ -156,7 +147,7 @@ def _is_interactive() -> bool:
 
 
 def _slug_ok(s: str) -> bool:
-    return bool(SLUG_RE.match(s))
+    return bool(validate.SLUG_RE.match(s))
 
 
 def _confirm(prompt: str) -> bool:
@@ -254,25 +245,6 @@ def merge_hosts_entry(hosts_doc: HostsDoc, target_id: str) -> HostsDoc:
     hosts_doc["hosts"].append(entry)
     hosts_doc["hosts"].sort(key=lambda h: h["id"])
     return hosts_doc
-
-
-def write_atomic(path: Path, text: str) -> None:
-    """Write text to path via a unique same-directory temp file
-    (tempfile.mkstemp) + os.replace, so a crash or a concurrent merge never
-    leaves a torn or half-written canonical file. The temp file is removed if
-    the write fails."""
-    path = Path(path)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -395,10 +367,12 @@ def main(argv: list[str] | None = None) -> int:
         sys.exit(1)
 
     # 7. Write: hosts.json first (additive), then runs.jsonl; both atomic.
-    write_atomic(hosts_path, json.dumps(hosts_doc, indent=2) + "\n")
+    collect.write_atomic(hosts_path, json.dumps(hosts_doc, indent=2) + "\n")
     runs_path = Path(args.runs)
     runs_path.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(runs_path, "\n".join(json.dumps(r) for r in merged) + ("\n" if merged else ""))
+    collect.write_atomic(
+        runs_path, "\n".join(json.dumps(r) for r in merged) + ("\n" if merged else "")
+    )
 
     # Summary.
     canon_keys = {record_key(r) for r in canonical}

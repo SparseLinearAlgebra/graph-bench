@@ -29,6 +29,25 @@ def detect_backends() -> list:
     return backends
 
 
+def _build_tool(name: str, fn) -> int:
+    """Best-effort wrapper: a tool that fails to build FOR ANY REASON (patch
+    application, CMake configure, the build itself, or an unexpected
+    exception such as a failed git clone) is reported and skipped, not
+    fatal -- `build all` continues with the remaining tools (per
+    AGENTS.md). Returns a non-zero rc on failure."""
+    try:
+        return fn() or 0
+    except (
+        SystemExit,
+        Exception,
+    ) as e:  # best-effort by design; KeyboardInterrupt still propagates
+        # Collapse newlines: a caught SystemExit can carry a multi-line
+        # message (e.g. install_graphblas's), and the WARNING stays one line.
+        reason = " ".join(str(e).split()) or type(e).__name__
+        print(f"WARNING: {name} failed to build: {reason} -- continuing")
+        return 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="graphbench build", description=__doc__)
     ap.add_argument(
@@ -57,6 +76,7 @@ def main(argv=None):
         "(default: auto-detect from the installed ROCm version)",
     )
     args = ap.parse_args(argv)
+    preflight.check_jobs(args.j)
 
     tools = ["spla", "gunrock", "lagraph"] if args.tool == "all" else [args.tool]
     backends = [args.backend] if args.backend else detect_backends()
@@ -73,7 +93,7 @@ def main(argv=None):
 
     rc = 0
     if "spla" in tools:
-        rc |= build_spla.build(SimpleNamespace(j=args.j))
+        rc |= _build_tool("spla", lambda: build_spla.build(SimpleNamespace(j=args.j)))
     if "gunrock" in tools:
         if not backends:
             print(
@@ -81,21 +101,24 @@ def main(argv=None):
             )
         else:
             for b in backends:
-                rc |= build_gunrock.build(
-                    SimpleNamespace(
-                        backend=b,
-                        arch=args.arch,
-                        j=args.j,
-                        cc=None,
-                        cxx=None,
-                        cudacxx=None,
-                        tests=None,
-                        extra_cmake=[],
-                        rocm_ref=args.rocm_ref,
-                    )
+                rc |= _build_tool(
+                    f"gunrock ({b})",
+                    lambda b=b: build_gunrock.build(
+                        SimpleNamespace(
+                            backend=b,
+                            arch=args.arch,
+                            j=args.j,
+                            cc=None,
+                            cxx=None,
+                            cudacxx=None,
+                            tests=None,
+                            extra_cmake=[],
+                            rocm_ref=args.rocm_ref,
+                        )
+                    ),
                 )
     if "lagraph" in tools:
-        rc |= build_lagraph.main(["--j", str(args.j)]) or 0
+        rc |= _build_tool("lagraph", lambda: build_lagraph.main(["--j", str(args.j)]))
     return rc
 
 
