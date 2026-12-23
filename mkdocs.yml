@@ -1,6 +1,7 @@
 # Documentation site (Material theme). Built in CI with
 # `uv run --extra docs mkdocs build --site-dir site/docs` and deployed to
-# GitHub Pages under /docs/ alongside the dashboard at /.
+# GitHub Pages under /docs/ alongside the hub at / and the dashboard at
+# /dashboard/.
 site_name: graph-bench
 site_description: >-
   Reproducible cross-hardware benchmark of graph frameworks

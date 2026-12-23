@@ -43,9 +43,9 @@ hardware needs **no code changes** — just new records.
 | `docs/` | MkDocs site sources (advanced topics) + `figures/` — static publication figures (generated). |
 | `mkdocs.yml` | Docs site config (Material theme; built with the `docs` extra). |
 | `dashboard/` | Generated dashboard (**gitignored**). |
-| `site/` | Combined Pages site build dir: dashboard at `/`, docs at `/docs/` (**gitignored**). |
+| `site/` | Combined Pages site build dir: hub at `/`, dashboard at `/dashboard/`, docs at `/docs/` (**gitignored**). |
 | `.github/workflows/ci.yml` | CI: unit tests (3.10/3.15 matrix) + lint (ruff, mypy) + `mkdocs build --strict` on PRs. |
-| `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (dashboard at `/`, docs at `/docs/`) to Pages on push-main. |
+| `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (hub at `/`, dashboard at `/dashboard/`, docs at `/docs/`) to Pages on push-main. |
 | `.github/workflows/self-hosted-pipeline.yml` | CI: full-pipeline regression on the **self-hosted** runner (real GPUs) — push to main/dev + PRs (`graphbench smoke --fresh`; incremental builds via the persistent workspace, no cache). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
 | `.github/workflows/cross-platform-build.yml` | CI: compile every buildable tool on **hosted** runners — Windows (spla, gunrock-nvidia, lagraph) + macOS (spla, lagraph) — on push to main/dev + manual. Compile test only (hosted runners have no GPUs). macOS cells can be cancelled by GitHub runner capacity (arm64 scarcity); re-run when it frees up. |
 | `.github/dependabot.yml` | Dependabot (weekly): gitsubmodule (`deps/`), `uv` (`uv.lock`), github-actions. |
@@ -84,6 +84,7 @@ Step by step:
 6. Verify correctness python3 -m graphbench verify --host <slug> --device <dev> --tool <tool>
 7. Validate           python3 -m graphbench validate                 # MUST pass before committing
 8. Render             python3 -m graphbench render dashboard         # -> dashboard/index.html
+                      python3 -m graphbench render hub               # -> hub/index.html (site landing page)
                       python3 -m graphbench render figures           # -> docs/figures/
 ```
 
