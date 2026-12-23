@@ -38,6 +38,10 @@ _ROCM_REF_MARKER = 'REF "${ROCM_LIBRARIES_REF}"'
 GUNROCK_ROCM_NVIF_TARGET_PATCH = config.ROOT / "patches" / "rocm-libraries-hip-nv-if-target.patch"
 # Marker indicating the dispatch fix is already present in rocthrust's libcxx.h.
 _ROCM_NVIF_TARGET_MARKER = "HIP host/device dispatch fix."
+# Guards the NVIDIA branch's -lstdc++fs link item for MSVC (Windows). gunrock
+# v2.2.0 leaves it unguarded on the NVIDIA branch (the AMD branch is guarded),
+# so an MSVC link fails with LNK1181. Mirrors the AMD branch's guard.
+GUNROCK_MSVC_STDCXXFS_PATCH = config.ROOT / "patches" / "gunrock-msvc-stdcxxfs.patch"
 
 
 def _run_cmd(cmd):
@@ -101,6 +105,62 @@ def detect_rocm_root():
     if os.path.exists(os.path.join(root, "lib", "cmake", "hip", "hip-config.cmake")):
         return root
     return None
+
+
+def detect_rocm_version():
+    """Installed ROCm release version (e.g. '7.2.4'), or None.
+
+    Reads ``<rocm>/.info/version`` (written by the ROCm installer); falls back
+    to parsing a versioned install-dir name (e.g. ``/opt/rocm-7.2.4``). This is
+    the ROCm *release* version, not the HIP packaging version (``7.2.53211``)
+    that hip-config reports -- the rocm-libraries release tags are keyed on the
+    former (``rocm-7.2.4``).
+    """
+    root = detect_rocm_root()
+    if not root:
+        return None
+    info = os.path.join(root, ".info", "version")
+    if os.path.exists(info):
+        try:
+            v = pathlib.Path(info).read_text().strip()
+        except OSError:
+            v = ""
+        if re.fullmatch(r"\d+\.\d+(\.\d+)?", v):
+            return v
+    # Fallback: a versioned install dir, e.g. /opt/rocm-7.2.4
+    m = re.search(r"rocm-(\d+\.\d+(?:\.\d+)?)$", root.rstrip("/"))
+    return m.group(1) if m else None
+
+
+def resolve_rocm_ref(args):
+    """The rocm-libraries ref for the AMD backend, or None (use the built-in
+    default). Priority: an explicit ``-DROCM_LIBRARIES_REF`` already in
+    ``extra_cmake`` > ``--rocm-ref`` > the auto-detected ROCm version.
+
+    rocm-libraries only publishes ``rocm-7.x`` release tags, so a detected
+    non-7.x version still yields ``rocm-<ver>`` (the closest intent) but with a
+    warning that the tag may not exist and how to override it.
+    """
+    if any(a.startswith("-DROCM_LIBRARIES_REF") for a in args.extra_cmake):
+        return None  # the user already set it explicitly
+    if getattr(args, "rocm_ref", None):
+        return args.rocm_ref
+    ver = detect_rocm_version()
+    if not ver:
+        print(
+            "warning: could not auto-detect the ROCm version; using the built-in "
+            "rocm-libraries default (override with --rocm-ref)"
+        )
+        return None
+    ref = f"rocm-{ver}"
+    print(f"Auto-detected ROCm {ver}; using rocm-libraries ref '{ref}'")
+    if not ver.startswith("7."):
+        print(
+            f"warning: rocm-libraries only publishes rocm-7.x release tags, so "
+            f"'{ref}' may not exist. If the build fails to fetch it, override "
+            f"with --rocm-ref=<tag>."
+        )
+    return ref
 
 
 def resolve_arch(backend: str, arch):
@@ -255,6 +315,48 @@ def _apply_rocm_nv_if_target_patch():
         print(result.stderr)
         return 1
     print("rocthrust NV_IF_TARGET dispatch fix applied")
+    return 0
+
+
+def _apply_msvc_stdcxxfs_patch():
+    """Guard the NVIDIA branch's -lstdc++fs link item for MSVC (idempotent).
+
+    gunrock v2.2.0 links ``-lstdc++fs`` unguarded on the NVIDIA branch of
+    CMakeLists.txt (the AMD branch is already guarded with
+    ``$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:...>``). Under MSVC (Windows) the
+    unguarded item reaches link.exe verbatim and fails with
+    ``LNK1181: Cannot open input file '-lstdc++fs'``. The patch mirrors the
+    AMD guard onto the NVIDIA branch; on GCC/Clang hosts the guard evaluates
+    to ``-lstdc++fs`` (unchanged behavior).
+
+    Idempotency: the unguarded line is the bug signature. Once patched it is
+    gone (both branches carry the guard), so its absence means "already
+    applied" and we skip -- which also avoids patch writing a .rej file.
+    """
+    cmake_file = GUNROCK_PATH / "CMakeLists.txt"
+    if not cmake_file.exists():
+        print(f"WARNING: {cmake_file} not found; skipping MSVC stdc++fs patch")
+        return 0
+    if not re.search(r"^\s*-lstdc\+\+fs\s*$", cmake_file.read_text(), re.MULTILINE):
+        print("gunrock MSVC stdc++fs guard already present; skipping")
+        return 0
+    if not GUNROCK_MSVC_STDCXXFS_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_MSVC_STDCXXFS_PATCH}")
+        return 1
+    print(f"Applying {GUNROCK_MSVC_STDCXXFS_PATCH.name} to gunrock...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_MSVC_STDCXXFS_PATCH)],
+        cwd=str(GUNROCK_PATH),
+        capture_output=True,
+        text=True,
+    )
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply gunrock MSVC stdc++fs patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("gunrock MSVC stdc++fs guard applied")
     return 0
 
 
@@ -481,6 +583,8 @@ def build(args):
     )
     if apply_patches() != 0:
         return 1
+    if args.backend == "nvidia" and _apply_msvc_stdcxxfs_patch() != 0:
+        return 1
     if args.backend == "amd" and _apply_rocm_ref_patch() != 0:
         return 1
     arch = resolve_arch(args.backend, args.arch)
@@ -516,22 +620,26 @@ def build(args):
                 f"-DESSENTIALS_BUILD_TESTS={'ON' if args.tests == 'on' else 'OFF'}"
             )
 
+        # AMD: pin the rocm-libraries checkout to a ref matching the installed
+        # ROCm (auto-detected, or --rocm-ref / -DROCM_LIBRARIES_REF override).
+        rocm_ref = resolve_rocm_ref(args) if args.backend == "amd" else None
+
         print(f"Build gunrock ({args.backend} backend) inside {GUNROCK_PATH} directory")
         print(
             f"Using env: CC={env.get('CC')} CXX={env.get('CXX')} CUDAHOSTCXX={env.get('CUDAHOSTCXX')}"
         )
-        subprocess.check_call(
-            [
-                "cmake",
-                str(GUNROCK_PATH),
-                "-B",
-                str(bdir),
-                *backend_flags,
-                arch_flag,
-                *args.extra_cmake,
-            ],
-            env=env,
-        )
+        cmake_cmd = [
+            "cmake",
+            str(GUNROCK_PATH),
+            "-B",
+            str(bdir),
+            *backend_flags,
+            arch_flag,
+        ]
+        if rocm_ref:
+            cmake_cmd.append(f"-DROCM_LIBRARIES_REF={rocm_ref}")
+        cmake_cmd.extend(args.extra_cmake)
+        subprocess.check_call(cmake_cmd, env=env)
         if args.backend == "amd":
             _ensure_rocm_version_headers()
             if _apply_rocm_nv_if_target_patch() != 0:
@@ -551,7 +659,12 @@ def build(args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="graphbench build gunrock", description=__doc__)
-    parser.add_argument("--j", default=4, help="Number of threads used to build")
+    parser.add_argument(
+        "--j",
+        default=config.default_jobs(),
+        type=int,
+        help="Number of threads used to build (default: nproc)",
+    )
     parser.add_argument(
         "--backend",
         default="nvidia",
@@ -564,6 +677,12 @@ def main(argv=None):
         help="Target architecture. NVIDIA: compute cap e.g. 70 (V100), 80 (A100). "
         "AMD: gfx target e.g. gfx90a, gfx90c, gfx942. "
         "Default: auto-detect (nvidia-smi / rocminfo), with a warning on fallback",
+    )
+    parser.add_argument(
+        "--rocm-ref",
+        default=None,
+        help="rocm-libraries ref to check out (AMD only), e.g. rocm-7.2.4. "
+        "Default: auto-detect from the installed ROCm version",
     )
     parser.add_argument("--cc", default=None, help="Path to the C compiler (sets CC)")
     parser.add_argument("--cxx", default=None, help="Path to the C++ compiler (sets CXX)")

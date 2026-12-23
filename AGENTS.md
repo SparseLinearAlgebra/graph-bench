@@ -54,7 +54,9 @@ hardware needs **no code changes** — just new records.
 
 ```
 One command:       python3 -m graphbench run
-                   # build (spla/gunrock/lagraph, skipped when binaries exist)
+                   # build (spla/gunrock/lagraph; best-effort - a tool that
+                   #       fails to build is skipped, not fatal; skipped when
+                   #       binaries exist)
                    # -> host resolve (fingerprint; auto-registers new machines)
                    # -> data (feasibility plan; Zenodo download; .conv convert;
                    #    infeasible graphs recorded as status:"skipped")
@@ -156,13 +158,17 @@ One JSON object per line:
    with `git checkout` / `git submodule update`; that removes the
    instrumentation and the Gunrock bug fix. To change a tool, write a patch in
    `patches/`.
-2. **Patch application is split.** Two gunrock patches are auto-applied by
-   `build_gunrock.py` (both idempotent): `gunrock-v2.2.0-atomic-fix.patch`
-   (all backends) and `gunrock-rocm-libraries-ref.patch` (AMD only; pins the
-   rocm-libraries sparse-checkout to a ROCm-matching release). The three
-   verification patches (`spla-answer-dump`, `gunrock-answer-dump`,
-   `lagraph-answer-check`) are applied **on demand** for verify builds
-   (`lagraph_verify.sh` automates the LAGraph one).
+2. **Patch application is split.** Several gunrock patches are auto-applied by
+   `build_gunrock.py` (all idempotent): `gunrock-v2.2.0-atomic-fix.patch`
+   (all backends), `gunrock-msvc-stdcxxfs.patch` (NVIDIA; guards the
+   `-lstdc++fs` link item for MSVC), and `gunrock-rocm-libraries-ref.patch` +
+   `rocm-libraries-hip-nv-if-target.patch` (AMD only; the latter post-configure).
+   The spla
+   `spla-opencl-enum.patch` (adds the `opencl_enum` device-enumeration tool)
+   is auto-applied by `build_spla.py`. The three verification patches
+   (`spla-answer-dump`, `gunrock-answer-dump`, `lagraph-answer-check`) are
+   applied **on demand** for verify builds (`lagraph_verify.sh` automates the
+   LAGraph one).
 3. **OpenCL platform indices are unstable.** spla statically links its own ICD
    loader, which enumerates vendor `.icd` files in raw `readdir()` order — this
    differs from `clinfo -l` (alphabetical) and can change between runs. A stale
@@ -214,7 +220,7 @@ files), any `*.csv` or `*.pdf`, `__pycache__/`, `.venv/`,
 
 | Command | Purpose | Key options |
 |---|---|---|
-| `graphbench run` | One-command pipeline: build → register → data → bench | `--graph`, `--algo`, `--tool`, `--device`, `--num-iterations`, `--source`, `--timeout`, `--out`, `--rerun`, `--skip-build`, `--j`, `--backend`, `--arch` |
+| `graphbench run` | One-command pipeline: build (best-effort) → register → data → bench | `--graph`, `--algo`, `--tool`, `--device`, `--num-iterations`, `--source`, `--timeout`, `--out`, `--rerun`, `--skip-build`, `--j`, `--backend`, `--arch`, `--rocm-ref` |
 | `graphbench smoke` | Smoke bench: tiny graphs on every available cell + capability floor | `--expectations`, `--host`, `--num-iterations`, `--source`, `--timeout`, `--verify-timeout`, `--fresh` |
 | `graphbench detect` | Read-only hardware survey; suggests a host id | (none) |
 | `graphbench register` | Register this machine (fingerprint-driven) | `--host <slug>` (new machines), `--yes`, `--tool-version TOOL=VER` |
@@ -227,7 +233,7 @@ files), any `*.csv` or `*.pdf`, `__pycache__/`, `.venv/`,
 | `graphbench render figures` | → `docs/figures/` | `--outdir`, `--host` (default `ryzen-v100`), `--formats png,pdf` |
 | `graphbench data` | Materialize dataset (Zenodo per-graph / `dataset.zip`) | `download <g>` / `plan` / `extract` / `convert` / `clean` / `status` |
 | `graphbench convert` | `.mtx` → `.conv` (via spla) | `--statsonly` |
-| `graphbench build` | Build every tool this host can build | `--tool`, `--j`, `--backend`, `--arch` |
+| `graphbench build` | Build every tool this host can build | `--tool`, `--j`, `--backend`, `--arch`, `--rocm-ref` |
 | `graphbench build spla` / `graphbench build gunrock` / `graphbench build lagraph` | Build one tool | see each `-h` |
 | `graphbench opencl` | Audit the OpenCL mapping | `--audit`, `--host` |
 | `graphbench synth` | Generate the small synthetic smoke graphs (synth1k/10k/100k) | (none) |

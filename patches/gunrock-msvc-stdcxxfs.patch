@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a7216b1..e6ec53b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -279,7 +279,7 @@ if(${ESSENTIALS_NVIDIA_BACKEND})
+     INTERFACE cuda
+     INTERFACE cusparse
+     INTERFACE ${CMAKE_THREAD_LIBS_INIT}
+-    -lstdc++fs
++    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-lstdc++fs>
+   )
+ else()
+   target_link_directories(essentials

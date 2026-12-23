@@ -1,5 +1,6 @@
 """Shared paths and platform constants for the pipeline."""
 
+import os
 import pathlib
 import platform
 
@@ -15,3 +16,11 @@ DATASET_SUFFIX = ".conv"
 
 DEFAULT_NUM_ITERATIONS = 10
 DEFAULT_SOURCE_VERTEX = 0
+
+
+def default_jobs() -> int:
+    """Default parallel build jobs: the number of logical CPUs (>= 1).
+
+    Falls back to 4 when the CPU count is undeterminable. Override with --j.
+    """
+    return os.cpu_count() or 4

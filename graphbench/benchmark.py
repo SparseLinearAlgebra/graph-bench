@@ -41,6 +41,15 @@ def applicable_tools(device):
     return tools
 
 
+def _tool_available(tool, device, available_tools):
+    """True if ``tool`` is in the available set. Gunrock is keyed per backend
+    (``gunrock:<vendor>``) so a host that built only the nvidia backend skips
+    gunrock on its amd GPU and vice versa."""
+    if tool == "gunrock":
+        return f"gunrock:{device.get('vendor')}" in available_tools
+    return tool in available_tools
+
+
 def default_out(host_id: str) -> str:
     """Per-host working file (gitignored). The canonical results/runs.jsonl
     is only touched by merge, so local runs never dirty the committed file."""
@@ -60,12 +69,72 @@ def completed_cells(path) -> set:
     return cells
 
 
-def run_bench(host, devices, algos, tool_filter, graphs, params, out, completed=None, cells=None):
+def verify_opencl_mapping(devices, tool_filter=None, available_tools=None):
+    """Verify the OpenCL platform/device mapping in hosts.json against what the
+    spla binary actually sees, before running spla. Hard-exits on a verified
+    mismatch, or when the mapping cannot be verified (spla would otherwise run
+    on an unverified device - possibly the wrong one, or a silent CPU fallback
+    - and record mislabeled "ok" timings).
+
+    Skipped when spla will not run: no OpenCL devices, spla filtered out, or
+    spla not in ``available_tools`` (best-effort build). A *missing* spla
+    binary means spla cannot run at all (no wrong-device risk), so the check is
+    skipped too - the spla cells then error individually in the bench loop.
+    """
+    spla_devices = [d for d in devices if "opencl" in d]
+    spla_will_run = (tool_filter is None or "spla" in tool_filter) and (
+        available_tools is None or "spla" in available_tools
+    )
+    if not (spla_devices and spla_will_run):
+        return
+    from . import opencl_enum
+
+    try:
+        opencl_enum.find_spla_bin(config.ROOT)
+    except opencl_enum.OpenCLEnumError as e:
+        print(f"note: skipping OpenCL mapping check ({e})")
+        return
+    try:
+        mapping = opencl_enum.enumerate(config.ROOT)
+    except opencl_enum.OpenCLEnumError as e:
+        sys.exit(
+            f"error: cannot verify the OpenCL mapping before running spla: {e}\n"
+            "spla would run on an unverified device (possibly the wrong one).\n"
+            "Build spla and ensure the OpenCL ICD is installed, then re-run."
+        )
+    problems = [err for d in spla_devices for err in [opencl_enum.verify_device(mapping, d)] if err]
+    if problems:
+        print("ERROR: hosts.json OpenCL mapping does not match what spla sees:")
+        for p in problems:
+            print(f"  - {p}")
+        print("\nActual mapping (spla binary):")
+        print(opencl_enum.format_table(mapping))
+        sys.exit(
+            "Fix opencl.platform/device in results/hosts.json (see graphbench opencl) and re-run."
+        )
+
+
+def run_bench(
+    host,
+    devices,
+    algos,
+    tool_filter,
+    graphs,
+    params,
+    out,
+    completed=None,
+    cells=None,
+    available_tools=None,
+):
     """Run the benchmark loop for the given selection, appending records to
     ``out``. Cells in ``completed`` (resume) are skipped. ``cells`` (an
     optional set of (tool, device_id) pairs) restricts the run to those
-    cells. Shared by the ``bench`` subcommand, the ``run`` orchestrator and
-    the ``smoke`` bench."""
+    cells. ``available_tools`` (an optional set of tool keys, e.g.
+    ``{"spla", "gunrock:nvidia", "lagraph"}``) restricts the run to tools that
+    actually built - the ``run`` orchestrator passes this so a tool that failed
+    to build is skipped rather than producing a wall of error records. Shared
+    by the ``bench`` subcommand, the ``run`` orchestrator and the ``smoke``
+    bench."""
     completed = completed or set()
 
     # Sanity-check the OpenCL platform/device mapping in hosts.json against
@@ -73,28 +142,7 @@ def run_bench(host, devices, algos, tool_filter, graphs, params, out, completed=
     # vendor ICDs in raw readdir() order, which can differ from clinfo's and
     # even change between runs - see opencl_enum.py). A stale mapping would
     # silently run on the wrong device or fall back to CPU-only.
-    spla_devices = [d for d in devices if "opencl" in d]
-    if spla_devices and (tool_filter is None or "spla" in tool_filter):
-        from . import opencl_enum
-
-        try:
-            mapping = opencl_enum.enumerate(config.ROOT)
-        except opencl_enum.OpenCLEnumError as e:
-            print(f"warning: cannot verify OpenCL mapping ({e}); continuing")
-        else:
-            problems = [
-                err for d in spla_devices for err in [opencl_enum.verify_device(mapping, d)] if err
-            ]
-            if problems:
-                print("ERROR: hosts.json OpenCL mapping does not match what spla sees:")
-                for p in problems:
-                    print(f"  - {p}")
-                print("\nActual mapping (spla binary):")
-                print(opencl_enum.format_table(mapping))
-                sys.exit(
-                    "Fix opencl.platform/device in results/hosts.json "
-                    "(see graphbench opencl) and re-run."
-                )
+    verify_opencl_mapping(devices, tool_filter, available_tools)
 
     print("Run benchmarks:")
     print(f" host: {host['id']}")
@@ -113,6 +161,9 @@ def run_bench(host, devices, algos, tool_filter, graphs, params, out, completed=
     for device in devices:
         for tool in applicable_tools(device):
             if tool_filter is not None and tool not in tool_filter:
+                continue
+            if available_tools is not None and not _tool_available(tool, device, available_tools):
+                print(f"  Skip (not built): {device['id']} {tool}")
                 continue
             if cells is not None and (tool, device["id"]) not in cells:
                 continue

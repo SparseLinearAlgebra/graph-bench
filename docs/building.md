@@ -10,7 +10,7 @@ python3 -m graphbench build --tool spla     # one tool (== build spla)
 
 | Tool | Always? | Needs |
 |:-----|:--------|:------|
-| spla | always | `cmake`, `ninja`, an OpenCL ICD at runtime |
+| spla | always | `cmake`, an OpenCL ICD at runtime |
 | gunrock | per detected toolkit | `cmake`, `patch`, `nvcc` (nvidia) and/or `hipcc` (amd) |
 | lagraph | always | `cmake`, a C compiler (GraphBLAS is cloned + built as needed) |
 
@@ -20,7 +20,7 @@ nothing fails.
 ## Preflight checks
 
 Before building, `graphbench` checks the executables each build needs
-(spla: `cmake` + `ninja`; gunrock: `cmake` + `patch` + `nvcc` or `hipcc`)
+(spla: `cmake`; gunrock: `cmake` + `patch` + `nvcc` or `hipcc`)
 and exits with one clear, actionable error listing **all** missing tools
 and why each is needed — instead of a cryptic subprocess failure
 mid-build. The LAGraph build has no preflight: it needs `cmake` and a C
@@ -35,8 +35,9 @@ requirements).
 python3 -m graphbench build spla [--j N]
 ```
 
-Builds the pinned spla submodule (`deps/spla`) with cmake + ninja into
-`deps/spla/build/`. The four algorithm examples (`bfs`, `sssp`, `pr`, `tc`)
+Builds the pinned spla submodule (`deps/spla`) with cmake (the platform's
+default generator) into `deps/spla/build/`. The four algorithm examples
+(`bfs`, `sssp`, `pr`, `tc`) and the `opencl_enum` device-enumeration tool
 land in `deps/spla/build/`.
 
 ## gunrock — dual backend
@@ -69,7 +70,9 @@ override.
 
 The build automatically applies
 [`patches/gunrock-v2.2.0-atomic-fix.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-v2.2.0-atomic-fix.patch)
-and, for the AMD backend,
+(both backends),
+[`patches/gunrock-msvc-stdcxxfs.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-msvc-stdcxxfs.patch)
+(NVIDIA backend), and, for the AMD backend,
 [`patches/gunrock-rocm-libraries-ref.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/gunrock-rocm-libraries-ref.patch)
 and
 [`patches/rocm-libraries-hip-nv-if-target.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/rocm-libraries-hip-nv-if-target.patch)
@@ -107,8 +110,10 @@ modified in place**; all local changes live in
 | Patch | Purpose | Applied |
 |:------|:--------|:--------|
 | `gunrock-v2.2.0-atomic-fix.patch` | Bug fix: gunrock v2.2.0 atomic-add loses the CUDA path | automatically by `graphbench build gunrock` |
+| `gunrock-msvc-stdcxxfs.patch` | MSVC compat: guards the NVIDIA branch's `-lstdc++fs` link item (unguarded in v2.2.0), which fails the MSVC link with `LNK1181` | automatically by `graphbench build gunrock` (NVIDIA backend) |
 | `gunrock-rocm-libraries-ref.patch` | ROCm compat: pins the rocm-libraries sparse-checkout to a release matching the installed ROCm | automatically by `graphbench build gunrock` (AMD backend) |
 | `rocm-libraries-hip-nv-if-target.patch` | ROCm compat: fixes rocthrust's `NV_IF_TARGET` host/device dispatch, which the system CCCL mis-routes to host-only under clang-based HIP (see [Troubleshooting](troubleshooting.md#amdgunrock-rocm-build-failure)) | automatically by `graphbench build gunrock` (AMD backend, post-configure) |
+| `spla-opencl-enum.patch` | Adds the `opencl_enum` device-enumeration tool (links spla's own ICD loader; used by `graphbench opencl`/`bench` to learn spla's authoritative platform/device order) | automatically by `graphbench build spla` |
 | `spla-answer-dump.patch` | Verification: spla examples dump their answers | on demand, for verify builds |
 | `gunrock-answer-dump.patch` | Verification: gunrock BFS dumps its answer | on demand, for verify builds |
 | `lagraph-answer-check.patch` | Verification: enables `LG_CHECK_RESULT=1` + answer dump/check in the LAGraph demos | on demand (e.g. `scripts/lagraph_verify.sh`) |
@@ -124,7 +129,15 @@ The rocm-libraries ref pin matters for the AMD backend: gunrock's
 monorepo at `develop`, which tracks a *newer* ROCm than the one installed and
 fails to compile against older runtimes (it uses `__hip_assert` and bfloat16
 operators absent in ROCm 6.4). The patch pins the checkout to a release tag
-matching the installed ROCm (`rocm-7.2.4` by default; override with
-`-DROCM_LIBRARIES_REF=<ref>`) and drops the "reuse existing clone" guard so a
+matching the installed ROCm and drops the "reuse existing clone" guard so a
 stale `develop` checkout in a persistent self-hosted runner workspace is
 corrected on the next build.
+
+The ref is **auto-detected** from the installed ROCm version (read from
+`<rocm>/.info/version`, falling back to a versioned install-dir name such as
+`/opt/rocm-7.2.4`) and passed as `-DROCM_LIBRARIES_REF=rocm-<version>`.
+Override it with `--rocm-ref=<ref>` (on `graphbench run`, `graphbench build`,
+or `graphbench build gunrock`) or `-DROCM_LIBRARIES_REF=<ref>` via
+`--extra-cmake`. Note that `ROCm/rocm-libraries` only publishes `rocm-7.x`
+release tags, so a ROCm 6.x install gets a warning that the auto-detected tag
+may not exist — pick a known-good ref with `--rocm-ref` in that case.

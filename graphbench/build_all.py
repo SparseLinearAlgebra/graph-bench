@@ -1,7 +1,7 @@
 """``graphbench build`` (no subcommand): build every tool this host can build.
 
 Auto-detects what to build:
-  * spla    - always (OpenCL; needs cmake + ninja)
+  * spla    - always (OpenCL; needs cmake)
   * gunrock - for EACH detected GPU compiler toolkit: nvcc -> nvidia
     backend, hipcc -> amd backend; when both are present (as on the
     self-hosted runner) BOTH are built, each into its own build dir
@@ -16,7 +16,7 @@ import shutil
 import sys
 from types import SimpleNamespace
 
-from . import build_gunrock, build_lagraph, build_spla, preflight
+from . import build_gunrock, build_lagraph, build_spla, config, preflight
 
 
 def detect_backends() -> list:
@@ -37,7 +37,12 @@ def main(argv=None):
         choices=["all", "spla", "gunrock", "lagraph"],
         help="Restrict to a single tool (default: auto-detect all buildable)",
     )
-    ap.add_argument("--j", default=4, help="Number of threads used to build")
+    ap.add_argument(
+        "--j",
+        default=config.default_jobs(),
+        type=int,
+        help="Number of threads used to build (default: nproc)",
+    )
     ap.add_argument(
         "--backend",
         default=None,
@@ -45,6 +50,12 @@ def main(argv=None):
         help="gunrock backend (default: auto-detect from nvcc/hipcc)",
     )
     ap.add_argument("--arch", default=None, help="gunrock target arch (default: auto-detect)")
+    ap.add_argument(
+        "--rocm-ref",
+        default=None,
+        help="rocm-libraries ref for the gunrock AMD build, e.g. rocm-7.2.4 "
+        "(default: auto-detect from the installed ROCm version)",
+    )
     args = ap.parse_args(argv)
 
     tools = ["spla", "gunrock", "lagraph"] if args.tool == "all" else [args.tool]
@@ -52,8 +63,6 @@ def main(argv=None):
 
     # Preflight for everything we are about to build (clear errors up front).
     needed = {"cmake": "all builds"}
-    if "spla" in tools:
-        needed["ninja"] = "spla build"
     if "gunrock" in tools:
         needed["patch"] = "gunrock atomic-fix patch"
         for b in backends:
@@ -80,6 +89,7 @@ def main(argv=None):
                         cudacxx=None,
                         tests=None,
                         extra_cmake=[],
+                        rocm_ref=args.rocm_ref,
                     )
                 )
     if "lagraph" in tools:
