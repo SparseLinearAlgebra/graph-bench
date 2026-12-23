@@ -14,7 +14,7 @@
 /site/
 # large canonical dataset archive (kept per-host, never committed)
 /dataset.zip
-# mock smoke graphs: regenerable via scripts/gen_smoke_graphs.py (SEED=42)
+# mock smoke graphs: regenerable via `graphbench synth` (SEED=42)
 /dataset-mock/
 # per-host working files written by `graphbench bench`/`run`; the
 # canonical results/runs.jsonl is only touched by merge
