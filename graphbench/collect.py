@@ -25,6 +25,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import cast
 
@@ -101,14 +102,38 @@ def _arm_cpu_name(lines: list[str]) -> str | None:
     return f"{platform.machine()} ({', '.join(bits)})"
 
 
+def _darwin_cpu_name() -> str | None:
+    """CPU model string on macOS, or None off-Darwin / when undetectable.
+
+    macOS has no lscpu or /proc/cpuinfo, and platform.processor() is just
+    'arm' on Apple Silicon - which would coarsen every M-series Mac to the
+    same fingerprint. Probe sysctl's brand string ('Apple M1 Pro'), then
+    the hardware model ('MacBookPro18,3').
+    """
+    if platform.system() != "Darwin":
+        return None
+    brand = run_cmd(["sysctl", "-n", "machdep.cpu.brand_string"])
+    if brand and brand.strip():
+        return brand.strip()
+    model = run_cmd(["sysctl", "-n", "hw.model"])
+    if model and model.strip():
+        return model.strip()
+    return None
+
+
 def detect_cpu() -> str:
     """CPU model string for the registry.
 
-    x86: lscpu's 'Model name', then /proc/cpuinfo's 'model name' (behavior
-    unchanged). ARM: neither source has a model name, so assemble a stable
-    name from /proc/cpuinfo's ARM fields (_arm_cpu_name). Last resort:
-    platform.processor().
+    Darwin: sysctl's machdep.cpu.brand_string, then hw.model (see
+    _darwin_cpu_name). x86: lscpu's 'Model name', then /proc/cpuinfo's
+    'model name' (behavior unchanged). ARM: neither source has a model
+    name, so assemble a stable name from /proc/cpuinfo's ARM fields
+    (_arm_cpu_name). Last resort: platform.processor(), widened with
+    platform.machine() when the former is empty or 'unknown'.
     """
+    darwin = _darwin_cpu_name()
+    if darwin:
+        return darwin
     out = run_cmd(["lscpu"])
     if out:
         for line in out.splitlines():
@@ -121,7 +146,12 @@ def detect_cpu() -> str:
     arm = _arm_cpu_name(lines)
     if arm:
         return arm
-    return platform.processor() or "unknown"
+    proc = (platform.processor() or "").strip()
+    if not proc or proc == "unknown":
+        machine = (platform.machine() or "").strip()
+        if machine and machine != "unknown":
+            return machine
+    return proc or "unknown"
 
 
 def detect_ram_gib(meminfo_path: str = "/proc/meminfo") -> int | None:
@@ -292,22 +322,26 @@ def slug(name: str) -> str:
     return s or "device"
 
 
-# Known devices -> short, stable ids. Reproduces the curated registry ids so
-# re-runs and new contributors get the same id without hand-editing; extend it
-# when adding a new GPU. Unknown devices fall back to slug(name).
+# Known devices -> short, stable ids. Patterns are regexes searched in the
+# lowercased, trademark-stripped device name (so "Intel(R) Iris(R) Xe
+# Graphics" matches "iris\s+xe" while "Intel Iris Plus Graphics" does not,
+# and "V100S" does not match "v100"); the first match wins, so put more
+# specific patterns first. Reproduces the curated registry ids so re-runs
+# and new contributors get the same id without hand-editing; extend it when
+# adding a new GPU. Unknown devices fall back to slug(name).
 DEVICE_ALIAS = (
-    ("gfx90c", "vega8"),
-    ("v100", "v100"),
-    ("iris", "irisxe"),
-    ("6750 xt", "rx6750xt"),
-    ("gt 1030", "gt1030"),
-    ("powervr", "powervr"),
+    (r"gfx90c", "vega8"),
+    (r"v100(?![a-z0-9])", "v100"),
+    (r"iris\s+xe", "irisxe"),
+    (r"6750\s+xt", "rx6750xt"),
+    (r"gt\s+1030", "gt1030"),
+    (r"powervr", "powervr"),
 )
 POCL_CPU_ID = "pocl-cpu"
 
 # Curated per-GPU specs (cores / memory_gb / form_factor), keyed by lowercase
-# device-name substring (same idea as DEVICE_ALIAS; the first matching key
-# wins, so put more specific keys first). Lives in metafiles/gpu_specs.json;
+# device-name substring (first match wins, like DEVICE_ALIAS; put more
+# specific keys first). Lives in metafiles/gpu_specs.json;
 # a missing or malformed table degrades to "no specs", never a crash.
 GPU_SPECS_FILE = config.METAFILES / "gpu_specs.json"
 SPEC_FIELDS = ("cores", "memory_gb", "form_factor")
@@ -317,9 +351,9 @@ def derive_id(name: str, is_pocl_cpu: bool = False) -> str:
     """Deterministic device id: canonical PoCL id, alias-table match, or slug."""
     if is_pocl_cpu:
         return POCL_CPU_ID
-    nl = name.lower()
+    nl = re.sub(r"\((r|tm)\)", "", name.lower())
     for pattern, dev_id in DEVICE_ALIAS:
-        if pattern in nl:
+        if re.search(pattern, nl):
             return dev_id
     return slug(name)
 
@@ -572,6 +606,25 @@ def load_hosts_doc() -> HostsDoc:
     return {"hosts": []}
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """Atomically write text to path: write to a unique same-directory temp
+    file (tempfile.mkstemp), then os.replace onto the target, so a crash or
+    power loss mid-write never leaves a torn or half-written file. The temp
+    file is removed if the write fails."""
+    path = Path(path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def _print_followup(host_id: str, used_default_host: bool) -> None:
     """Print the host id + next-step hint to stderr, so stdout stays pure
     JSON (redirectable / pipeable) while the user still sees the hint."""
@@ -649,7 +702,7 @@ def main(argv: list[str] | None = None) -> None:
         doc["hosts"].append(entry)
         doc["hosts"].sort(key=lambda h: h["id"])
         HOSTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+        write_atomic(HOSTS_FILE, json.dumps(doc, indent=2) + "\n")
         print(f"Merged host '{host_id}' into {HOSTS_FILE}")
     else:
         print(json.dumps(entry, indent=2))

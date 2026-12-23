@@ -22,10 +22,10 @@ index 2424bc7d..522d30ed 100644
  
 diff --git a/examples/opencl_enum.cpp b/examples/opencl_enum.cpp
 new file mode 100644
-index 00000000..1216512e
+index 00000000..3bc86bae
 --- /dev/null
 +++ b/examples/opencl_enum.cpp
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,95 @@
 +/**********************************************************************************/
 +/* This file is part of spla project                                              */
 +/* https://github.com/SparseLinearAlgebra/spla                                    */
@@ -74,8 +74,8 @@ index 00000000..1216512e
 +#include <string>
 +
 +namespace {
-+constexpr int MAX_PLATFORMS = 8;
-+constexpr int MAX_DEVICES   = 8;
++constexpr int MAX_PLATFORMS = 64;
++constexpr int MAX_DEVICES   = 64;
 +}  // namespace
 +
 +int main() {
@@ -86,7 +86,8 @@ index 00000000..1216512e
 +    // own accelerator at the end (must be the last library call).
 +    Library::get();
 +    CLAccelerator acc;
-+    for (int p = 0; p < MAX_PLATFORMS; ++p) {
++    int p = 0;
++    for (; p < MAX_PLATFORMS; ++p) {
 +        std::string platform_name;
 +        try {
 +            if (acc.set_platform(p) != Status::Ok) break;
@@ -95,7 +96,8 @@ index 00000000..1216512e
 +            break;
 +        }
 +        std::cout << "P\t" << p << "\t" << platform_name << "\n";
-+        for (int d = 0; d < MAX_DEVICES; ++d) {
++        int d = 0;
++        for (; d < MAX_DEVICES; ++d) {
 +            std::string device_name;
 +            std::string vendor_code;
 +            try {
@@ -107,6 +109,14 @@ index 00000000..1216512e
 +            }
 +            std::cout << "D\t" << p << "\t" << d << "\t" << device_name << "\t" << vendor_code << "\n";
 +        }
++        if (d == MAX_DEVICES) {
++            // More devices than the cap: the extras would be invisible to
++            // every consumer, so say so (never truncate silently).
++            std::cerr << "warning: enum tool truncated at " << MAX_DEVICES << " devices\n";
++        }
++    }
++    if (p == MAX_PLATFORMS) {
++        std::cerr << "warning: enum tool truncated at " << MAX_PLATFORMS << " platforms\n";
 +    }
 +    Library::get()->finalize();
 +    return 0;

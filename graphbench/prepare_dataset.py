@@ -67,10 +67,15 @@ def cmd_extract(graphs):
         print(f"  extract: {g.identifier}  (free {free_gb():.1f} GB)")
         # -d ROOT: the zip stores entries as "dataset/<file>", so extracting
         # into ROOT lands them at ROOT/dataset/<file> regardless of CWD.
-        subprocess.run(
-            ["unzip", "-o", "-q", str(ZIP), f"dataset/{g.file()}", "-d", str(config.ROOT)],
-            check=True,
-        )
+        try:
+            subprocess.run(
+                ["unzip", "-o", "-q", str(ZIP), f"dataset/{g.file()}", "-d", str(config.ROOT)],
+                check=True,
+            )
+        except subprocess.CalledProcessError as e:
+            # Corrupt/truncated zip or member-name mismatch: report like the
+            # other actions (message + non-zero exit), not a raw traceback.
+            sys.exit(f"extraction failed for {g.identifier} (unzip exit {e.returncode})")
     print(f"Extract done. Free {free_gb():.1f} GB")
 
 

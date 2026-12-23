@@ -74,9 +74,14 @@ python3 -m graphbench data status              # presence + sizes + free disk
 | road_central | 14.1M | 33.9M | 2.4 | 0.9 | 0.0 | 8.0 | [Matrix Market](http://sparse.tamu.edu/DIMACS10/road_central) |
 | twitter7 | 41.7M | 2405.0M | 57.7 | 401.5 | 0.0 | 2997490.0 | [Matrix Market](http://sparse.tamu.edu/SNAP/twitter7) |
 
-"Entries (converted)" is the entry count of the converted `.conv` edge list
-(both directions stored), i.e. 2× the undirected edge count for these
-symmetric graphs (e.g. `coAuthorsCiteseer` has ≈ 814K undirected edges).
+"Entries (converted)" is the entry count of the converted `.conv` edge list —
+the **undirected closure** every tool benchmarks. For the 14 symmetric-banner
+graphs it is 2× the stored upper-triangle count (e.g. `coAuthorsCiteseer` has
+≈ 814K undirected edges); for the 4 general/directed-banner graphs
+(`cit-Patents`, `soc-LiveJournal`, `indochina-2004`, `twitter7`) it is stored ∪
+reverse (≤ 2× stored, reciprocal pairs collapse). spla reaches the same closure
+via `--undirected` (the loader auto-expands symmetric banners and adds reverse
+arcs for the directed ones), so all three tools measure the same graph.
 
 Per-algorithm coverage: bfs and sssp run on all 18; pr on 17 (no
 indochina-2004); tc on 13.

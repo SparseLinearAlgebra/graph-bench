@@ -100,15 +100,17 @@ def aggregate_verify(checks) -> str | None:
     return "SKIP"
 
 
-def evaluate(cells: dict, expectations: dict):
+def evaluate(cells: dict, expectations: dict, floor: set | None = None):
     """Pure floor evaluation.
 
     ``cells`` maps (tool, device) -> {"bench": "ok"|"error"|"missing",
-    "verify": "PASS"|"FAIL"|"WARN"|"SKIP"|None}. Returns (failures,
-    warnings): floor violations fail the smoke; non-floor bench errors only
-    warn.
+    "verify": "PASS"|"FAIL"|"WARN"|"SKIP"|None}. ``floor`` overrides the
+    expectations' floor (smoke.main passes the floor restricted to devices
+    that are still in the registry). Returns (failures, warnings): floor
+    violations fail the smoke; non-floor bench errors only warn.
     """
-    floor = floor_cells(expectations)
+    if floor is None:
+        floor = floor_cells(expectations)
     failures, warnings = [], []
     for tool, device in sorted(floor):
         cell = cells.get((tool, device))
@@ -149,7 +151,7 @@ def _save_host_devices(host):
         if h.get("id") == host["id"]:
             h["devices"] = host["devices"]
             break
-    collect.HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+    collect.write_atomic(collect.HOSTS_FILE, json.dumps(doc, indent=2) + "\n")
 
 
 def bootstrap_opencl(host, mapping):
@@ -353,6 +355,17 @@ def main(argv=None):
     print("== Floor check ==")
     records = stats.load_runs(out)
     bench_st = bench_status(records)
+    by_id = {d["id"]: d for d in devices}
+    # A resumed smoke file may hold ok-records for a device that is no longer
+    # in the registry (removed by a later curation). Such a cell is not-run,
+    # not bench-ok/verify-missing: drop its bench status and skip its floor
+    # check (a floor entry for an unregistered device is a stale expectation,
+    # not a capability loss - the device is gone from the registry by
+    # definition, so the floor cannot be met or unmet by it).
+    stale = sorted(key for key in bench_st if key[1] not in by_id)
+    for tool, device_id in stale:
+        print(f"  ignoring stale record for unregistered device: {tool}/{device_id}")
+    bench_st = {key: st for key, st in bench_st.items() if key[1] in by_id}
     if not enforce_floor:
         if args.no_floor:
             print("  floor check disabled (--no-floor) — running tiny-graph sanity check only")
@@ -371,10 +384,12 @@ def main(argv=None):
         print("\nSMOKE PASSED")
         return 0
     cells = {key: {"bench": st, "verify": None} for key, st in bench_st.items()}
-    by_id = {d["id"]: d for d in devices}
-    for tool, device_id in sorted(floor_cells(expectations)):
+    floor = {c for c in floor_cells(expectations) if c[1] in by_id}
+    for tool, device_id in sorted(floor_cells(expectations) - floor):
+        print(f"  skipping floor cell {tool}/{device_id}: device not in registry")
+    for tool, device_id in sorted(floor):
         state = cells.setdefault((tool, device_id), {"bench": "missing", "verify": None})
-        if state["bench"] != "ok" or device_id not in by_id:
+        if state["bench"] != "ok":
             continue
         state["verify"] = _verify_cell(
             by_id[device_id],
@@ -385,7 +400,7 @@ def main(argv=None):
             args.source,
             args.verify_timeout or None,
         )
-    failures, warnings = evaluate(cells, expectations)
+    failures, warnings = evaluate(cells, expectations, floor)
     for w in warnings:
         print(f"  WARN: {w}")
     for f in failures:

@@ -87,8 +87,9 @@ def utc_now_iso() -> str:
 def load_runs(path: str | Path) -> list[RunRecord]:
     """Load all records from a runs.jsonl file (missing file -> empty list).
 
-    Malformed lines (e.g. a torn final line from a kill -9 mid-append) are
-    skipped with a warning on stderr; valid lines are always kept.
+    Malformed lines (e.g. a torn final line from a kill -9 mid-append) and
+    valid-JSON-but-not-an-object lines are skipped with a warning on stderr;
+    valid record objects are always kept.
     """
     p = pathlib.Path(path)
     if not p.exists():
@@ -97,14 +98,24 @@ def load_runs(path: str | Path) -> list[RunRecord]:
     with open(p) as f:
         for lineno, line in enumerate(f, start=1):
             line = line.strip()
-            if line:
-                try:
-                    runs.append(json.loads(line))
-                except json.JSONDecodeError as e:
-                    print(
-                        f"warning: {p}: line {lineno}: skipping malformed line: {e}",
-                        file=sys.stderr,
-                    )
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError as e:
+                print(
+                    f"warning: {p}: line {lineno}: skipping malformed line: {e}",
+                    file=sys.stderr,
+                )
+                continue
+            if not isinstance(rec, dict):
+                print(
+                    f"warning: {p}: line {lineno}: skipping non-object JSON line "
+                    f"(expected a record object, got {type(rec).__name__})",
+                    file=sys.stderr,
+                )
+                continue
+            runs.append(cast(RunRecord, rec))
     return runs
 
 

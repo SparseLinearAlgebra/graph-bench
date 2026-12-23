@@ -13,6 +13,7 @@ from graphbench import (
     benchmark,
     build_all,
     build_gunrock,
+    build_lagraph,
     build_spla,
     collect,
     config,
@@ -76,26 +77,39 @@ def run_env(tmp_path, monkeypatch):
     return out_file
 
 
-def test_spla_built(tmp_path):
+def test_spla_built_requires_all_targets(tmp_path):
+    # A build that died partway (bfs built, tc not) must NOT count as built:
+    # the run would otherwise fail later on the missing target.
     assert not run.spla_built(tmp_path)
-    (tmp_path / "deps" / "spla" / "build").mkdir(parents=True)
-    (tmp_path / "deps" / "spla" / "build" / "bfs").touch()
+    build = tmp_path / "deps" / "spla" / "build"
+    build.mkdir(parents=True)
+    (build / "bfs").touch()
+    assert not run.spla_built(tmp_path)  # partial
+    for name in run._spla_target_names():
+        (build / name).touch()
     assert run.spla_built(tmp_path)
 
 
-def test_gunrock_built_per_backend(tmp_path):
+def test_gunrock_built_requires_all_targets(tmp_path):
     assert not run.gunrock_built(tmp_path, "nvidia")
-    (tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin").mkdir(parents=True)
-    (tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin" / "bfs").touch()
+    bindir = tmp_path / "deps" / "gunrock" / "build-nvidia" / "bin"
+    bindir.mkdir(parents=True)
+    (bindir / "bfs").touch()
+    assert not run.gunrock_built(tmp_path, "nvidia")  # partial
+    for t in build_gunrock.GUNROCK_TARGETS:
+        (bindir / t).touch()
     assert run.gunrock_built(tmp_path, "nvidia")
     assert not run.gunrock_built(tmp_path, "amd")
 
 
-def test_lagraph_built(tmp_path):
+def test_lagraph_built_requires_all_targets(tmp_path):
     assert not run.lagraph_built(tmp_path)
     d = tmp_path / "deps" / "lagraph" / "build_git" / "src" / "benchmark"
     d.mkdir(parents=True)
     (d / "bfs_demo").touch()
+    assert not run.lagraph_built(tmp_path)  # partial
+    for t in build_lagraph.LAGRAPH_TARGETS:
+        (d / t).touch()
     assert run.lagraph_built(tmp_path)
 
 
@@ -145,6 +159,49 @@ def test_build_stage_best_effort_continues_on_failure(tmp_path, monkeypatch, cap
     available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
     assert available == {"lagraph"}
     assert "spla build failed" in capsys.readouterr().out
+
+
+def test_build_stage_lagraph_system_exit_not_fatal(tmp_path, monkeypatch, capsys):
+    # build_lagraph.main can SystemExit (e.g. the GraphBLAS tarball download
+    # fails offline): best-effort means skip with a warning, never fatal.
+    deps = tmp_path / "deps"
+    (deps / "lagraph").mkdir(parents=True)
+    (deps / "lagraph" / "CMakeLists.txt").touch()
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(preflight, "missing", lambda tools: {})
+    monkeypatch.setattr(build_all, "detect_backends", lambda: [])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: True)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: False)
+
+    def exit_lagraph(argv):
+        raise SystemExit("error: failed to download GraphBLAS: offline")
+
+    monkeypatch.setattr(build_lagraph, "main", exit_lagraph)
+    available = run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    assert available == {"spla"}
+    assert "lagraph build failed" in capsys.readouterr().out
+
+
+def test_build_stage_notes_partial_spla_build(tmp_path, monkeypatch, capsys):
+    # A spla build that died partway (only bfs present) is noticed before the
+    # rebuild, so the user knows why the "already built" skip did not apply.
+    deps = tmp_path / "deps"
+    (deps / "spla").mkdir(parents=True)
+    (deps / "spla" / "CMakeLists.txt").touch()
+    (deps / "spla" / "build").mkdir(parents=True)
+    (deps / "spla" / "build" / "bfs").touch()  # partial: only bfs
+    monkeypatch.setattr(config, "DEPS", deps)
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(preflight, "missing", lambda tools: {})
+    monkeypatch.setattr(build_all, "detect_backends", lambda: [])
+    monkeypatch.setattr(run, "spla_built", lambda root=None: False)
+    monkeypatch.setattr(run, "lagraph_built", lambda root=None: True)
+    monkeypatch.setattr(build_spla, "build", lambda args: 0)
+    run._build_stage(SimpleNamespace(backend=None, arch=None, j=4, rocm_ref=None))
+    out = capsys.readouterr().out
+    assert "partially built" in out
+    assert "tc" in out  # a missing target is named
 
 
 def test_build_stage_skips_missing_toolchain(tmp_path, monkeypatch, capsys):
@@ -257,6 +314,54 @@ def test_run_main_calls_verify_opencl_mapping_before_data(run_env, monkeypatch):
     assert "lagraph" in available and "spla" in available
 
 
+def test_run_skip_build_does_not_check_jobs(run_env, monkeypatch):
+    # --skip-build runs no build: the -j sanity check must not fire (a
+    # spurious warning for a value that is never used).
+    calls = []
+    monkeypatch.setattr(preflight, "check_jobs", lambda j: calls.append(j))
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+    run.main(
+        [
+            "--graph",
+            "synth1k",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+            "--skip-build",
+            "--j",
+            "10000",
+        ]
+    )
+    assert calls == []
+
+
+def test_run_build_checks_jobs(run_env, monkeypatch):
+    # Without --skip-build a build may run: the -j sanity check fires.
+    calls = []
+    monkeypatch.setattr(preflight, "check_jobs", lambda j: calls.append(j))
+    # spla included: without it the .conv-requirement check exits first.
+    monkeypatch.setattr(run, "_build_stage", lambda args: {"spla", "lagraph"})
+    monkeypatch.setattr(benchmark, "run_bench", lambda *a, **k: None)
+    run.main(
+        [
+            "--graph",
+            "synth1k",
+            "--algo",
+            "bfs",
+            "--tool",
+            "lagraph",
+            "--device",
+            "host-cpu",
+            "--j",
+            "10000",
+        ]
+    )
+    assert calls == [10000]
+
+
 def test_select_graphs_explicit():
     gs = run.select_graphs("synth1k,bcsstk08", "all")
     assert [g.id for g in gs] == ["synth1k", "bcsstk08"]
@@ -316,6 +421,62 @@ def test_skipped_records_respect_tool_filter():
     host = {"id": "h", "tools": {}}
     devices = [{"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"}]
     assert run.skipped_records(host, devices, ["bfs"], {"spla"}, "twitter7", "x") == []
+
+
+def test_skipped_records_skip_unbuilt_tools():
+    # A tool that didn't build (best-effort) gets no skipped records: the
+    # bench stage skips it as 'not built' without writing records, and the
+    # skipped stage must agree (a 'skipped' record claims the cell was
+    # considered, which a never-built tool was not).
+    host = {"id": "h", "tools": {}}
+    devices = [
+        {
+            "id": "gt1030",
+            "vendor": "nvidia",
+            "type": "gpu",
+            "name": "GT 1030",
+            "opencl": {"platform": 0, "device": 1},
+        },
+        {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"},
+    ]
+    # Only lagraph built: the gpu device's spla+gunrock cells get no records.
+    recs = run.skipped_records(host, devices, ["bfs"], None, "twitter7", "x", available={"lagraph"})
+    assert [(r["device"], r["tool"]) for r in recs] == [("host-cpu", "lagraph")]
+
+
+def test_skipped_records_gunrock_per_backend():
+    # Gunrock is keyed per backend: an nvidia-only build records the nvidia
+    # GPU's cells but not the AMD GPU's.
+    host = {"id": "h", "tools": {}}
+    devices = [
+        {"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "GT 1030"},
+        {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "RX 6750 XT"},
+    ]
+    recs = run.skipped_records(
+        host, devices, ["bfs"], None, "twitter7", "x", available={"gunrock:nvidia"}
+    )
+    assert [(r["device"], r["tool"]) for r in recs] == [("gt1030", "gunrock")]
+
+
+def test_skipped_records_available_superset_is_noop():
+    # When every applicable tool is built, filtering by `available` changes
+    # nothing: the filter is a no-op, not a behavior change.
+    host = {"id": "h", "tools": {}}
+    devices = [
+        {
+            "id": "gt1030",
+            "vendor": "nvidia",
+            "type": "gpu",
+            "name": "GT 1030",
+            "opencl": {"platform": 0, "device": 1},
+        },
+        {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "RX 6750 XT"},
+        {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "x"},
+    ]
+    all_built = {"spla", "gunrock:nvidia", "gunrock:amd", "lagraph"}
+    assert run.skipped_records(
+        host, devices, ["bfs", "pr"], None, "twitter7", "x", available=all_built
+    ) == run.skipped_records(host, devices, ["bfs", "pr"], None, "twitter7", "x")
 
 
 def test_run_main_passthrough_and_resume(run_env, monkeypatch):

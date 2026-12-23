@@ -108,10 +108,11 @@ machines share one entry. Both machines then append to the same per-host
 working file.
 
 Fix: register the second machine under a distinct id
-(`python3 -m graphbench register --host <other-slug>`), then pass `--host`
-explicitly on both machines. Once both entries exist, auto-resolution on
-either machine hard-stops as ambiguous — that is the reminder to keep
-passing `--host`.
+(`python3 -m graphbench register --host <other-slug> --force` — its
+fingerprint already matches the first machine's entry, so `--force` is
+required), then pass `--host` explicitly on both machines. Once both
+entries exist, auto-resolution on either machine hard-stops as ambiguous —
+that is the reminder to keep passing `--host`.
 
 ## Smoke floor fails: lagraph `verify WARN` on the runner
 

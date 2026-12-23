@@ -42,15 +42,26 @@ Usage:
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
-import matplotlib
+from . import config
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
+# matplotlib/numpy are the optional `figures` extra: the data-loading and
+# selection logic in this module is pure stdlib (and tested without the
+# extra); only the plotting functions need it.
+try:
+    import matplotlib
 
-from . import config  # noqa: E402
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    HAS_FIGURES_EXTRA = True
+except ImportError:
+    plt = None
+    np = None
+    HAS_FIGURES_EXTRA = False
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 RUNS_FILE = config.ROOT / "results" / "runs.jsonl"
@@ -125,24 +136,37 @@ def clean_cpu(cpu):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def pick_host_for_device(rec, d):
+    """(host, device) for a GPU/iGPU device id, or None when the device
+    has no spla ok records. When the device has records on several
+    hosts, pick deterministically (most ok records; tie ->
+    lexicographically smallest host id) and warn, instead of silently
+    dropping the device from the figure."""
+    counts: dict[str, int] = {}
+    for r in rec.values():
+        if r["tool"] == "spla" and r["device"] == d:
+            counts[r["host"]] = counts.get(r["host"], 0) + 1
+    if not counts:
+        return None
+    if len(counts) > 1:
+        best = min(counts, key=lambda h: (-counts[h], h))
+        print(
+            f"warning: device '{d}' has spla ok records on {len(counts)} hosts "
+            f"({', '.join(sorted(counts))}); using '{best}' ({counts[best]} records)",
+            file=sys.stderr,
+        )
+        return (best, d)
+    return (next(iter(counts)), d)
+
+
 def gpu_pairs(rec):
     """(host, device) for each GPU device, in GPU_DEVICES order."""
-    pairs = []
-    for d in GPU_DEVICES:
-        hs = {r["host"] for r in rec.values() if r["tool"] == "spla" and r["device"] == d}
-        if len(hs) == 1:
-            pairs.append((next(iter(hs)), d))
-    return pairs
+    return [p for p in (pick_host_for_device(rec, d) for d in GPU_DEVICES) if p]
 
 
 def igpu_pairs(rec):
     """(host, device) for each iGPU device, in IGPU_DEVICES order."""
-    pairs = []
-    for d in IGPU_DEVICES:
-        hs = {r["host"] for r in rec.values() if r["tool"] == "spla" and r["device"] == d}
-        if len(hs) == 1:
-            pairs.append((next(iter(hs)), d))
-    return pairs
+    return [p for p in (pick_host_for_device(rec, d) for d in IGPU_DEVICES) if p]
 
 
 def common_graphs(rec, graphs, pairs, ipairs, host="ryzen-v100"):
@@ -163,6 +187,22 @@ def common_graphs(rec, graphs, pairs, ipairs, host="ryzen-v100"):
         i, j = sel.index("coAuthorsCiteseer"), sel.index("roadNet-CA")
         sel[i], sel[j] = sel[j], sel[i]
     return sel
+
+
+def speedup_series(rec, host, dev, tool, algo, gs, base_key):
+    """Per-graph speedup of (host, dev, tool) vs the baseline record at
+    base_key + (g,): None where either side is missing or has a
+    non-positive avg_ms (a zero-meaningful timing is not a valid
+    measurement and must not be divided by)."""
+    vals: list[float | None] = []
+    for g in gs:
+        a = rec.get((host, dev, tool, algo, g))
+        b = rec.get(base_key + (g,))
+        if not a or not b or a["avg_ms"] <= 0 or b["avg_ms"] <= 0:
+            vals.append(None)
+        else:
+            vals.append(b["avg_ms"] / a["avg_ms"])
+    return vals
 
 
 def save_fig(fig, out, formats):
@@ -186,14 +226,16 @@ def plot_bars(ax, xs, vals, width, label=None, color=None):
     ax.bar(xs, arr, width=width, label=label, color=color)
 
 
-def fig_nvidia_comparison(rec, graphs, gs, out, formats, host="ryzen-v100"):
+def fig_nvidia_comparison(rec, graphs, hosts, gs, out, formats, host="ryzen-v100"):
     """spla & gunrock on the V100 vs spla-PoCL on the CPU; the dashed
     1.0 line is the LAGraph-on-CPU baseline (no LAGraph bar)."""
     base_dev, cpu_dev, gpu_dev = "host-cpu", "pocl-cpu", "v100"
+    gpu_info = hosts.get((host, gpu_dev))
+    gpu_label = gpu_info["label"] if gpu_info else gpu_dev
     series = (
         ("spla (PoCL/CPU)", cpu_dev, "spla", "#93c5fd"),
-        (f"spla ({gpu_dev})", gpu_dev, "spla", "#2563eb"),
-        (f"gunrock ({gpu_dev})", gpu_dev, "gunrock", "#f59e0b"),
+        (f"spla ({gpu_label})", gpu_dev, "spla", "#2563eb"),
+        (f"gunrock ({gpu_label})", gpu_dev, "gunrock", "#f59e0b"),
     )
     fig, axes = plt.subplots(2, 2, figsize=(14, 9))
     for ax, algo in zip(axes.flat, ALGOS, strict=True):
@@ -201,14 +243,7 @@ def fig_nvidia_comparison(rec, graphs, gs, out, formats, host="ryzen-v100"):
         x = range(len(gs))
         w = 0.25
         for si, (label, dev, tool, color) in enumerate(series):
-            vals: list[float | None] = []
-            for g in gs:
-                a = rec.get((host, dev, tool, algo, g))
-                b = rec.get(base_key + (g,))
-                if not a or not b or b["avg_ms"] <= 0:
-                    vals.append(None)
-                else:
-                    vals.append(b["avg_ms"] / a["avg_ms"])
+            vals = speedup_series(rec, host, dev, tool, algo, gs, base_key)
             xs = [i + (si - 1) * w for i in x]
             plot_bars(ax, xs, vals, w, label=label, color=color)
         ax.axhline(1.0, color="#475569", lw=1, ls="--")  # LAGraph baseline
@@ -231,7 +266,10 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
     for ax, algo in zip(axes.flat, ALGOS, strict=True):
         x = range(len(gs))
         w = 0.16
-        for di, (h, d) in enumerate(pairs):
+        # Offset by the count of PLOTTED series so a cores-less device
+        # skipped by `continue` can't leave the remaining bars asymmetric.
+        plotted = 0
+        for h, d in pairs:
             info = hosts.get((h, d))
             cores = info["cores"] if info else None
             if not cores:
@@ -244,10 +282,11 @@ def fig_gpu_scalability(rec, graphs, hosts, pairs, gs, out, formats):
                     vals.append(None)
                 else:
                     vals.append(nnz / (r["avg_ms"] / 1000.0) / cores)
-            xs = [i + (di - 2) * w for i in x]
+            xs = [i + (plotted - 2) * w for i in x]
             plot_bars(
                 ax, xs, vals, w, label=f"{info['label']} ({cores} cores)", color=GPU_COLORS[d]
             )
+            plotted += 1
         ax.set_yscale("log")
         ax.set_title(algo.upper(), fontweight="bold")
         ax.set_xticks(list(x))
@@ -266,21 +305,17 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
     for ax, algo in zip(axes.flat, ALGOS, strict=True):
         x = range(len(gs))
         w = 0.25
-        for si, (h, d) in enumerate(pairs):
+        # Offset by the count of PLOTTED series (same rationale as
+        # fig_gpu_scalability).
+        plotted = 0
+        for h, d in pairs:
             info = hosts.get((h, d))
             cores = info["cores"] if info else None
             if not cores:
                 continue
             base_key = (h, "host-cpu", "lagraph", algo)
-            vals: list[float | None] = []
-            for g in gs:
-                a = rec.get((h, d, "spla", algo, g))
-                b = rec.get(base_key + (g,))
-                if not a or not b or b["avg_ms"] <= 0:
-                    vals.append(None)
-                else:
-                    vals.append(b["avg_ms"] / a["avg_ms"])
-            xs = [i + (si - 1) * w for i in x]
+            vals = speedup_series(rec, h, d, "spla", algo, gs, base_key)
+            xs = [i + (plotted - 1) * w for i in x]
             plot_bars(
                 ax,
                 xs,
@@ -289,6 +324,7 @@ def fig_igpu_comparison(rec, graphs, hosts, host_cpu, pairs, gs, out, formats):
                 label=f"{clean_cpu(host_cpu[h])}, {info['label']}",
                 color=GPU_COLORS[d],
             )
+            plotted += 1
         ax.axhline(1.0, color="#475569", lw=1, ls="--")  # CPU baseline
         ax.set_yscale("log")
         ax.set_ylim(bottom=0.02)
@@ -318,9 +354,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     formats = [f.strip() for f in args.formats.split(",") if f.strip()]
+    if not formats:
+        ap.error("--formats must name at least one format (png, pdf)")
     for f in formats:
         if f not in ("png", "pdf"):
             ap.error(f"unsupported format {f!r} (use png, pdf)")
+    if not HAS_FIGURES_EXTRA:
+        ap.error(
+            "matplotlib is required for 'render figures' "
+            "(install the 'figures' extra: pip install 'graphbench[figures]')"
+        )
 
     outdir = Path(args.outdir)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -329,8 +372,22 @@ def main(argv=None):
     pairs = gpu_pairs(rec)
     ipairs = igpu_pairs(rec)
     gs = common_graphs(rec, graphs, pairs, ipairs, args.host)
+    if not gs:
+        # Writing three empty figures (and committing them over the
+        # publication figures in docs/figures/) would silently corrupt the
+        # published results; fail loudly instead.
+        print(
+            f"error: no graphs with ok records on every required platform for host "
+            f"'{args.host}' (lagraph+spla on host-cpu/pocl-cpu, spla+gunrock on v100, "
+            f"plus the GPU/iGPU device pairs); refusing to write empty figures. "
+            f"Check that the host has ok records on all of these platforms.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     print(f"common graphs ({len(gs)}): {', '.join(gs)}")
-    fig_nvidia_comparison(rec, graphs, gs, outdir / "nvidia_comparison.png", formats, args.host)
+    fig_nvidia_comparison(
+        rec, graphs, hosts, gs, outdir / "nvidia_comparison.png", formats, args.host
+    )
     fig_gpu_scalability(rec, graphs, hosts, pairs, gs, outdir / "gpu_scalability.png", formats)
     fig_igpu_comparison(
         rec, graphs, hosts, host_cpu, ipairs, gs, outdir / "igpu_comparison.png", formats

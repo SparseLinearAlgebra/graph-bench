@@ -17,7 +17,8 @@ registry, so they would not match reliably.
 Matching rules:
   * CPU: the extracted model key must be equal (``i7-4790``,
     ``i5-1340p``, ``ryzen-7-pro-5755g``, ...). Clock speeds and trademark
-    markers are ignored.
+    markers are ignored. A CPU name that yields no model token (bare
+    'ryzen', Xeon/EPYC, ...) keys to the normalized full string.
   * GPUs: the detected GPU name set must be in bijection with the host's
     GPU device names (identity-grade match: fuzzy name match PLUS agreeing
     numeric model tokens, so different models sharing brand tokens do not
@@ -43,12 +44,33 @@ class AmbiguousHostError(HostResolutionError):
     """
 
 
+def _cpu_fallback_key(s: str) -> str:
+    """Normalized full-string key for a CPU without a recognizable model token.
+
+    Conservative normalization so the SAME machine's lscpu wording varies
+    less across distros (not so that different machines collide): drop the
+    generic 'cpu' word, collapse repeated adjacent tokens ('Intel Intel'
+    -> 'Intel'), trim.
+    """
+    out: list[str] = []
+    for tok in s.split():
+        if tok == "cpu":
+            continue
+        if out and out[-1] == tok:
+            continue
+        out.append(tok)
+    return " ".join(out)
+
+
 def _cpu_model_key(cpu: str) -> str:
     """Extract a comparable CPU model key from a raw CPU string.
 
     Intel: the ``iN-NNNN`` model token (``i7-4790``, ``i5-1340p``).
     AMD:   the ``ryzen [N] [PRO] [NNNNX]`` token (``ryzen-7-pro-5755g``).
-    Other: the normalized full string.
+    A bare ``ryzen`` with no model information (modern names put the model
+    after a qualifier word: 'Ryzen AI 9 HX 370', 'Ryzen Threadripper
+    3960X') falls through to the normalized full string, as does any other
+    unrecognized CPU.
     """
     s = cpu.lower()
     s = re.sub(r"\((r|tm)\)", "", s)
@@ -58,9 +80,9 @@ def _cpu_model_key(cpu: str) -> str:
     if m:
         return m.group(0)
     m = re.search(r"\bryzen(?:\s+\d+)?(?:\s+pro)?(?:\s+\d+[a-z]*)?", s)
-    if m:
+    if m and m.group(0) != "ryzen":
         return re.sub(r"\s+", "-", m.group(0))
-    return s
+    return _cpu_fallback_key(s)
 
 
 def cpu_matches(a: str, b: str) -> bool:
@@ -68,9 +90,28 @@ def cpu_matches(a: str, b: str) -> bool:
     return _cpu_model_key(a) == _cpu_model_key(b)
 
 
+def cpu_key_degenerate(cpu: str) -> bool:
+    """True when the CPU string yields no usable model key (empty or
+    'unknown'): such a fingerprint cannot distinguish one machine from
+    another, so auto-registration must refuse it."""
+    key = _cpu_model_key(cpu)
+    return not key or key == "unknown"
+
+
 def _numeric_tokens(name: str) -> set:
     """Numeric model tokens in a GPU name ('RX 6750 XT' -> {'6750'})."""
     return set(re.findall(r"\d+", name.lower()))
+
+
+# Product qualifiers: when the numeric model tokens AGREE, a name differing
+# only by one of these is a different product ('RTX 4060' vs 'RTX 4060 Ti',
+# 'GTX 1050' vs 'GTX 1050 Ti').
+_QUALIFIER_TOKENS = frozenset({"ti", "max", "super", "ultra"})
+
+
+def _significant_tokens(name: str) -> set:
+    """Lowercase alphanumeric tokens of a GPU name, minus generic filler."""
+    return set(re.findall(r"[a-z0-9]+", name.lower())) - {"graphics", "gpu"}
 
 
 def _identity_match(a: str, b: str) -> bool:
@@ -80,14 +121,40 @@ def _identity_match(a: str, b: str) -> bool:
     device-name MERGING in the registry, a different job): in addition to
     the fuzzy name match, the numeric model tokens must agree, so different
     models sharing brand tokens do not match ('RX 6750 XT' != 'RX 580',
-    'GT 1030' != 'GTX 1050'). Names without numeric tokens on either side
-    fall back to the fuzzy match alone.
+    'GT 1030' != 'GTX 1050', 'V100-SXM2-16GB' != 'V100-PCIe-32GB').
+
+    Numeric-token rules:
+      * both sides numbered: the smaller set must be a SUBSET of the larger
+        (conflicting model numbers reject; a proper subset is a same-model
+        variant - 'RX 6750 XT' ~ 'RX 6750 XT (gfx1031)', 'V100' ~
+        'V100-SXM2-32GB');
+      * exactly one side numbered: reject (a bare brand name cannot prove
+        identity with a numbered model - 'AMD Radeon Graphics' !=
+        'AMD Radeon RX 6750 XT').
+
+    When the numeric sets are EQUAL, a differing product qualifier
+    ('RTX 4060' vs 'RTX 4060 Ti') is a different product; other token
+    differences are marketing variants of the same chip ('PowerVR
+    B-Series BXE-2-32' ~ 'PowerVR BXE-2-32').
+
+    Names without numeric tokens on EITHER side: the significant token
+    sets (generic filler 'graphics'/'gpu' aside) must be EQUAL, so a
+    product qualifier is a different product ('Intel Iris Xe' !=
+    'Intel Iris Xe Max') while 'Intel UHD' ~ 'Intel UHD Graphics'.
     """
     if not collect._names_match(a, b):
         return False
     ta, tb = _numeric_tokens(a), _numeric_tokens(b)
     if ta and tb:
-        return bool(ta & tb)
+        if not (ta <= tb or tb <= ta):
+            return False
+        if ta == tb and (_significant_tokens(a) ^ _significant_tokens(b)) & _QUALIFIER_TOKENS:
+            return False
+    elif ta or tb:
+        return False
+    else:
+        if _significant_tokens(a) != _significant_tokens(b):
+            return False
     return True
 
 

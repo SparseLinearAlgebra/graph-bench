@@ -114,8 +114,13 @@ def _amd_gpus() -> list[dict]:
 
 
 def _find_icd_files() -> list[str]:
-    """OpenCL ICD vendor files (Linux): /etc/OpenCL/vendors + OCL_ICD_VENDORS."""
+    """OpenCL ICD vendor files: /etc/OpenCL/vendors + OCL_ICD_VENDORS, plus
+    the macOS system dirs (/System/Library/OpenCL/vendors and
+    /Library/OpenCL/vendors) - on macOS without clinfo, ICDs installed under
+    /System/Library would otherwise be missed (a false "no OpenCL ICD")."""
     dirs = ["/etc/OpenCL/vendors"]
+    if config.SYSTEM == "macos":
+        dirs.extend(["/System/Library/OpenCL/vendors", "/Library/OpenCL/vendors"])
     dirs.extend(d for d in os.environ.get("OCL_ICD_VENDORS", "").split(":") if d)
     files: list[str] = []
     for d in dirs:
