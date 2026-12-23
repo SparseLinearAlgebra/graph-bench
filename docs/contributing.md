@@ -2,7 +2,7 @@
 
 ## Branch model
 
-- `main` — the stable line; the Pages site and the self-hosted smoke CI
+- `main` — the stable line; the Pages site and the self-hosted pipeline CI
   track it.
 - `dev` — the integration branch; **feature branches open PRs to `dev`**.
 - `feat/*` / `fix/*` / `chore/*` — per-task branches off `dev`, merged back
@@ -44,7 +44,7 @@ Weekly, three ecosystems:
   `actions/*` updates are batched into one PR per cycle.
 
 Reviewing a submodule bump: read the upstream changelog between the pinned
-and proposed commits, re-run the self-hosted smoke (it runs on every PR),
+and proposed commits, re-run the self-hosted pipeline (it runs on every PR),
 and watch the capability floor.
 
 ## Adding a graph
@@ -74,5 +74,5 @@ merged registry entry, and merge the results (see [Results](results.md)).
    interface), and the tool's verify self-check in `graphbench/verify.py`.
 3. Add the tool to `benchmark.applicable_tools` (which devices it runs on)
    and to the validators' known-tool sets.
-4. Extend the smoke floor in `metafiles/smoke_expectations.json` if the
+4. Extend the capability floor in `metafiles/smoke_expectations.json` if the
    self-hosted runner can run it.

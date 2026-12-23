@@ -7,6 +7,7 @@ device-enumeration tool (see opencl_enum.py).
 
 import argparse
 import itertools
+import platform
 import subprocess
 
 from . import config, preflight
@@ -67,9 +68,15 @@ def build(args):
                 *getattr(args, "extra_cmake", []),
             ]
         )
+        # opencl_enum is gated off on MSVC (see the patch) and is a device-
+        # enumeration utility, not a benchmark target, so skip requesting it on
+        # Windows (where the CI uses MSVC); the target would not exist there.
+        targets = [
+            t for t in SPLA_TARGETS if not (t == "opencl_enum" and platform.system() == "Windows")
+        ]
         subprocess.check_call(
             ["cmake", "--build", str(SPLA_BUILD)]
-            + list(itertools.chain(*[["-t", t] for t in SPLA_TARGETS]))
+            + list(itertools.chain(*[["-t", t] for t in targets]))
             + ["-j", str(args.j)]
         )
     except subprocess.CalledProcessError as error:
@@ -90,10 +97,11 @@ def main(argv=None):
     )
     parser.add_argument(
         "--extra-cmake",
-        nargs="*",
+        action="append",
         default=[],
-        help="Extra cmake -D flags. NOTE: values starting with '-' "
-        "must use the '=' form, e.g. --extra-cmake=-DFOO=bar",
+        help="Extra cmake -D flag (repeatable). Use the '=' form so the "
+        "'-'-prefixed value isn't parsed as an option, e.g. "
+        "--extra-cmake=-DFOO=bar",
     )
     args = parser.parse_args(argv)
     return build(args)

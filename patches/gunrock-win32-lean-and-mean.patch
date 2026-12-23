@@ -1,0 +1,19 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a7216b1eb..c803d1d32 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -100,6 +100,14 @@ project(essentials
+   HOMEPAGE_URL "https://github.com/gunrock/gunrock"
+ )
+ 
++# On Windows, keep windows.h from pulling in winsock.h, which conflicts with
++# the WinSock2.h that gunrock/util/sysinfo.hxx includes (a winsock.h/WinSock2.h
++# redeclaration error under MSVC). WIN32_LEAN_AND_MEAN makes windows.h omit the
++# legacy socket header, so only WinSock2.h provides the socket declarations.
++if(WIN32)
++  add_compile_definitions(WIN32_LEAN_AND_MEAN)
++endif()
++
+ ####################################################
+ ############### SET SM ARCHITECTURE ################
+ ####################################################
