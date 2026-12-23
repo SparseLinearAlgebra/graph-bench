@@ -492,6 +492,7 @@ def test_run_main_passthrough_and_resume(run_env, monkeypatch):
         out,
         completed=None,
         available_tools=None,
+        excluded=None,
     ):
         captured.update(
             host=host,
@@ -541,7 +542,7 @@ def test_run_main_default_respects_per_algo_catalog(run_env, monkeypatch):
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None, excluded=None: (
             captured.update(graphs=graphs, algos=algos)
         ),
     )
@@ -566,7 +567,7 @@ def test_run_main_explicit_graph_overrides_catalog(run_env, monkeypatch):
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None, excluded=None: (
             captured.update(graphs=graphs, algos=algos)
         ),
     )
@@ -584,7 +585,7 @@ def test_run_main_rerun_clears_completed(run_env, monkeypatch):
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None, excluded=None: (
             captured.update(completed=completed)
         ),
     )
@@ -622,7 +623,7 @@ def test_run_main_infeasible_graph_records_skipped(run_env, monkeypatch, capsys)
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None, excluded=None: (
             captured.update(graphs=graphs)
         ),
     )
@@ -781,7 +782,7 @@ def test_run_source_flag_is_int(run_env, monkeypatch):
     monkeypatch.setattr(
         benchmark,
         "run_bench",
-        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None: (
+        lambda host, devices, algos, tool_filter, graphs, params, out, completed=None, available_tools=None, excluded=None: (
             captured.update(params=params)
         ),
     )

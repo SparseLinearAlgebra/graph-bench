@@ -169,6 +169,32 @@ def verify_opencl_mapping(
         )
 
 
+def parse_exclusions(spec: str | None) -> set[tuple[str | None, str]]:
+    """Parse ``--exclude-graph``: comma-separated ``graph`` or ``algo:graph``.
+
+    A bare graph excludes it for every algo; ``algo:graph`` excludes one
+    (algo, graph) pair. Returns {(algo_or_None, graph_id)}; raises
+    ValueError on an unknown algo or graph.
+    """
+    out: set[tuple[str | None, str]] = set()
+    if not spec:
+        return out
+    for item in spec.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        algo: str | None
+        algo, sep, graph = item.partition(":")
+        if not sep:
+            algo, graph = None, item
+        if algo is not None and algo not in dataset.ALGORITHMS:
+            raise ValueError(f"Unknown algo '{algo}' in --exclude-graph")
+        if graph not in dataset.GRAPHS_DATA:
+            raise ValueError(f"Unknown graph '{graph}' in --exclude-graph")
+        out.add((algo, graph))
+    return out
+
+
 def run_bench(
     host: Host,
     devices: list[Device],
@@ -180,6 +206,7 @@ def run_bench(
     completed: set[tuple[str | None, ...]] | None = None,
     cells: set[tuple[str, str]] | None = None,
     available_tools: set[str] | None = None,
+    excluded: set[tuple[str | None, str]] | None = None,
 ) -> None:
     """Run the benchmark loop for the given selection, appending records to
     ``out``. Cells in ``completed`` (resume) are skipped. ``cells`` (an
@@ -191,6 +218,7 @@ def run_bench(
     by the ``bench`` subcommand, the ``run`` orchestrator and the ``smoke``
     bench."""
     completed = completed or set()
+    excluded = excluded or set()
 
     # Sanity-check the OpenCL platform/device mapping in hosts.json against
     # what the spla binary actually sees (its bundled ICD loader enumerates
@@ -233,6 +261,10 @@ def run_bench(
                 for g in graphs[algorithm]:
                     if algorithm in drv.exceptions() and g.id in drv.exceptions()[algorithm]:
                         print(f"  Skip: {device['id']} {tool} {algorithm} {g.id}")
+                        continue
+
+                    if (algorithm, g.id) in excluded or (None, g.id) in excluded:
+                        print(f"  Skip (excluded): {device['id']} {tool} {algorithm} {g.id}")
                         continue
 
                     cell = (host["id"], device["id"], tool, algorithm, g.id)
@@ -333,6 +365,11 @@ def main(argv: list[str] | None = None) -> None:
         "--graph", help="Comma separated graph ids to run (default: all graphs of each algo)"
     )
     parser.add_argument(
+        "--exclude-graph",
+        help="Comma separated graph ids to skip, as 'graph' (all algos) or "
+        "'algo:graph' (one pair), e.g. --exclude-graph tc:twitter7",
+    )
+    parser.add_argument(
         "--out",
         default=None,
         help="Jsonl file to append benchmark results to (default: results/runs_<host>.jsonl)",
@@ -394,7 +431,11 @@ def main(argv: list[str] | None = None) -> None:
 
     out = args.out or default_out(host["id"])
     completed = completed_cells(out) if (args.resume and not args.rerun) else set()
-    run_bench(host, devices, algos, tool_filter, graphs, params, out, completed)
+    try:
+        excluded = parse_exclusions(args.exclude_graph)
+    except ValueError as e:
+        sys.exit(str(e))
+    run_bench(host, devices, algos, tool_filter, graphs, params, out, completed, excluded=excluded)
 
 
 if __name__ == "__main__":
