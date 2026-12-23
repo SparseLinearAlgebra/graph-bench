@@ -33,11 +33,13 @@ file.
 
 ## Dependabot
 
-Weekly, two ecosystems:
+Weekly, three ecosystems:
 
 - **gitsubmodule** — the four vendored tools (`deps/spla`, `deps/gunrock`,
   `deps/lagraph`, `deps/graphblas`); a PR per submodule when a newer
   commit/tag is available on the tracked branch.
+- **uv** — the Python dependencies in `uv.lock` (the PEP 735 `dev` group:
+  pytest/ruff/mypy; runtime `dependencies = []` stays empty).
 - **github-actions** — the `uses:` actions in the workflows; official
   `actions/*` updates are batched into one PR per cycle.
 

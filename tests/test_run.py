@@ -159,10 +159,12 @@ def test_select_graphs_algo_subset_strips_whitespace():
 
 
 def test_select_graphs_unknown_algo_exits():
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as exc:
         run.select_graphs(None, "bogus")
-    with pytest.raises(SystemExit):
+    assert exc.value.code == "Unknown algorithm(s): ['bogus']"
+    with pytest.raises(SystemExit) as exc:
         run.select_graphs(None, "bfs,bogus")
+    assert exc.value.code == "Unknown algorithm(s): ['bogus']"
 
 
 def test_skipped_records_shape():

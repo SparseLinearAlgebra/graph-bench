@@ -16,12 +16,12 @@ materialises everything at once (``download`` defaults to the graphs the
 feasibility planner deems runnable on this host).
 
 Usage:
-  prepare_dataset.py download [graph ...]  # fetch from Zenodo (default: all feasible)
-  prepare_dataset.py plan                  # feasibility per graph (RAM + disk)
-  prepare_dataset.py extract [graph ...]   # extract .mtx from zip (default: all real)
-  prepare_dataset.py convert [graph ...]   # .mtx -> .conv via spla convert tool
-  prepare_dataset.py clean   [graph ...]   # delete .mtx and .conv
-  prepare_dataset.py status                 # show presence + sizes + free disk
+  python3 -m graphbench data download [graph ...]  # fetch from Zenodo (default: all feasible)
+  python3 -m graphbench data plan                  # feasibility per graph (RAM + disk)
+  python3 -m graphbench data extract [graph ...]   # extract .mtx from zip (default: all real)
+  python3 -m graphbench data convert [graph ...]   # .mtx -> .conv via spla convert tool
+  python3 -m graphbench data clean   [graph ...]   # delete .mtx and .conv
+  python3 -m graphbench data status                 # show presence + sizes + free disk
 """
 
 import argparse
@@ -33,7 +33,6 @@ import urllib.error
 from . import config, dataset
 
 ZIP = config.ROOT / "dataset.zip"
-CONVERT = config.DEPS / "spla" / "build" / "convert"
 SYNTH_PREFIX = "synth"
 
 
@@ -76,21 +75,21 @@ def cmd_extract(graphs):
 
 
 def cmd_convert(graphs):
-    if not CONVERT.exists():
-        sys.exit(f"spla convert tool not found at {CONVERT} (build spla first)")
+    """Convert the given graphs via the single conversion path (convert module)."""
+    from . import convert
+
+    convert.require_tool()
     for g in graphs:
-        src = g.path_original()
-        dst = g.path()
-        if not src.exists():
+        try:
+            status = convert.convert_graph(g, skip_existing=True, quiet=True)
+        except subprocess.CalledProcessError as e:
+            sys.exit(f"conversion failed for {g.identifier} (spla convert exit {e.returncode})")
+        if status == "skipped-no-mtx":
             print(f"  SKIP (no .mtx): {g.identifier}")
-            continue
-        if dst.exists():
+        elif status == "skipped-exists":
             print(f"  skip (exists): {g.identifier}")
-            continue
-        print(f"  convert: {g.identifier}  (free {free_gb():.1f} GB)")
-        subprocess.run(
-            [str(CONVERT), f"--in={src}", f"--out={dst}"], check=True, stdout=subprocess.DEVNULL
-        )
+        else:
+            print(f"  convert: {g.identifier}  (free {free_gb():.1f} GB)")
     print(f"Convert done. Free {free_gb():.1f} GB")
 
 

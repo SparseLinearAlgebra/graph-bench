@@ -11,11 +11,11 @@ reference answers with plain Python (networkx-free, stdlib only):
 Also compares a tool's dumped answer file against the reference.
 
 Usage:
-  reference.py bfs  <graph.conv> [source]
-  reference.py sssp <graph.conv> [source]
-  reference.py pr   <graph.conv>
-  reference.py tc   <graph.conv>
-  reference.py compare <kind> <graph.conv> <dumpfile> [source]
+  python3 -m graphbench reference bfs  <graph.conv> [source]
+  python3 -m graphbench reference sssp <graph.conv> [source]
+  python3 -m graphbench reference pr   <graph.conv>
+  python3 -m graphbench reference tc   <graph.conv>
+  python3 -m graphbench reference compare <kind> <graph.conv> <dumpfile> [source]
 """
 
 import collections
