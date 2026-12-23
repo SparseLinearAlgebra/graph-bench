@@ -1,0 +1,184 @@
+# Cross-platform build CI: compile every buildable tool on hosted runners.
+#
+#   push to main/dev / manual dispatch -> build matrix (os / tool)
+#
+# Covers Windows (spla, gunrock-nvidia, lagraph) and macOS (spla, lagraph).
+# The self-hosted smoke runner already covers Linux comprehensively (all tools,
+# both gunrock backends, real GPUs), so this workflow adds the hosted
+# platforms. Hosted runners have no GPUs, so this is a COMPILE test (toolkits
+# present, no device).
+#
+# Excluded cells: gunrock-amd (ROCm is Linux-only) and gunrock on macOS (no
+# CUDA/ROCm).
+#
+# Runners: spla and lagraph use windows-latest; gunrock-nvidia is pinned to
+# windows-2022 (VS 2022) because windows-latest's VS 2026 is not supported by
+# any CUDA the cuda-toolkit action offers (see the matrix for the rationale).
+# macOS uses macos-latest (Apple Silicon, arm64).
+#
+# macOS capacity note: GitHub's arm64 macOS runners are capacity-constrained;
+# under demand peaks a job can be CANCELLED before any step runs ("job was not
+# acquired by Runner of type hosted"). That marks the run red for an infra
+# reason, not a code failure -- check the job annotations for "capacity
+# constraints" / "not acquired by Runner" before treating it as a regression.
+#
+# Toolchain setup is tool/os-specific and lives in the `Set up ...` steps below
+# (each gated by an `if:` on the matrix). The build step is uniform.
+
+name: cross-platform-build
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build (${{ matrix.runner }} / ${{ matrix.tool }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # --- Windows -------------------------------------------------------
+          - tool: spla
+            runner: windows-latest
+            os: windows
+            # -DSPLA_BUILD_TESTS=OFF: skip spla's unit tests. Their POST_BUILD
+            # step copies the spla DLL into build/tests assuming a flat output
+            # dir, which the multi-config VS generator breaks (it builds into
+            # build/<config>/). The six benchmark targets are unaffected.
+            # The '=' form is required: --extra-cmake is action=append, and a
+            # space-separated '-D...' value would be parsed as a new option.
+            build_args: "spla --extra-cmake=-DSPLA_BUILD_TESTS=OFF"
+          - tool: gunrock-nvidia
+            # windows-2022 (VS 2022, stable): windows-latest now ships VS 2026
+            # (MSVC 14.52), and CUDA's cudafe++ crashes (0xC0000005) on it -- a
+            # recurring issue, since each VS 2026 point release breaks older
+            # CUDA, and the cuda-toolkit action's newest (13.3.1) still predates
+            # MSVC 14.52 support (needs 13.4+). VS 2022 is a stable, CUDA-12.x-
+            # supported target, so pin this one cell to it. spla+lagraph stay on
+            # windows-latest (they don't use CUDA).
+            runner: windows-2022
+            os: windows
+            # --cudacxx cl: set CUDAHOSTCXX=cl so build_gunrock's host-compat
+            # preflight skips the GCC check (cl is not GCC; the runner's MinGW
+            # g++ would otherwise be detected and could exceed the CUDA max).
+            # The VS generator ignores CUDAHOSTCXX (it uses cl from VS), so this
+            # only affects the preflight; CXX is left unset so the VS generator
+            # locates cl via vswhere (CXX=cl would break compiler-ID detection,
+            # since cl is not on the default PATH).
+            # --tests off: skip gunrock's googletest FetchContent (the four
+            # example targets don't need it) to avoid a configure-time fetch.
+            build_args: "gunrock --backend nvidia --cudacxx cl --tests off"
+          - tool: lagraph
+            runner: windows-latest
+            os: windows
+            build_args: "lagraph"
+          # --- macOS ---------------------------------------------------------
+          # spla links the system OpenCL framework (deprecated since macOS 10.14
+          # but still shipped in the SDK); lagraph builds GraphBLAS + LAGraph
+          # under AppleClang. No --extra-cmake for spla: the Unix Makefiles
+          # generator is single-config, so spla's test POST_BUILD (flat
+          # build/tests dir) works and the tests build fine (unlike the Windows
+          # VS multi-config generator).
+          - tool: spla
+            runner: macos-latest
+            os: macos
+            build_args: "spla"
+          - tool: lagraph
+            runner: macos-latest
+            os: macos
+            build_args: "lagraph"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: true
+
+      # --- Toolchain setup (tool/os-specific) --------------------------------
+
+      # gunrock-nvidia (Windows): install the CUDA toolkit so nvcc is on PATH.
+      #   - CUDA 12.9.2 (latest 12.x): this cell runs on windows-2022 (VS 2022),
+      #     which CUDA 12.x integrates with (VS 2026 on windows-latest is not
+      #     supported by any CUDA the action offers -- see the matrix). 12.9.2
+      #     also still supports sm_70 (Volta), the arch build_gunrock falls back
+      #     to on this GPU-less runner, so no --arch override is needed.
+      #   - method: local (the FULL installer): the VS generator needs the CUDA
+      #     Visual Studio integration (CUDA 12.9.props/targets in the VS
+      #     BuildCustomizations folder), which a sub-package-only install omits.
+      #     A full install includes it. CCCL (CUB/Thrust) headers are NOT taken
+      #     from the toolkit: gunrock FetchContent-clones NVIDIA/cccl.
+      #   - The action adds CUDA_PATH/bin to PATH for the build step. The host
+      #     compiler is set via --cudacxx cl in build_args (see the matrix).
+      - name: Set up CUDA toolkit (Windows / gunrock-nvidia)
+        if: matrix.os == 'windows' && matrix.tool == 'gunrock-nvidia'
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.9.2'
+          method: local
+
+      # Fail fast if the driver API (cuda.lib) is missing from the base CUDA
+      # install: gunrock links `cuda` (-> cuda.lib on MSVC), and a sub-package-
+      # only install that omits it would otherwise surface late as a cryptic
+      # link error. The action exports CUDA_PATH to GITHUB_ENV.
+      - name: Verify CUDA driver API (Windows / gunrock-nvidia)
+        if: matrix.os == 'windows' && matrix.tool == 'gunrock-nvidia'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:CUDA_PATH\lib\x64\cuda.lib")) {
+            throw "cuda.lib (driver API) missing from the base CUDA install at $env:CUDA_PATH"
+          }
+          Write-Host "cuda.lib present at $env:CUDA_PATH\lib\x64\cuda.lib"
+
+      # lagraph (Windows): provide `make` + GraphBLAS (built from source by
+      # default).
+      #   - `make` is preinstalled (MinGW-w64) on windows-latest; assert it.
+      #   - Force CMAKE_GENERATOR=MinGW Makefiles: build_lagraph.py drives both
+      #     the GraphBLAS and LAGraph builds with `make` (not `cmake --build`),
+      #     and MinGW gcc emits libgraphblas.dll -- the `lib`-prefixed name the
+      #     script expects -- whereas the default VS/MSVC generator would emit
+      #     graphblas.dll plus a .sln the script cannot drive.
+      #   - GraphBLAS is built from source (the default path). The --gb_download
+      #     conda-forge tarball is not used: its 10.5.3 win-64 build is now a
+      #     .conda (zip) package, which build_lagraph.py's bz2-only extractor
+      #     (tarfile.open(..., "r:bz2")) cannot read.
+      - name: Set up make + GraphBLAS (Windows / lagraph)
+        if: matrix.os == 'windows' && matrix.tool == 'lagraph'
+        shell: pwsh
+        run: |
+          make --version
+          Add-Content -Path $env:GITHUB_ENV -Value "CMAKE_GENERATOR=MinGW Makefiles"
+          Write-Host "lagraph toolchain: MinGW make + CMAKE_GENERATOR=MinGW Makefiles"
+
+      # macOS: Xcode Command Line Tools (clang, make) are preinstalled on hosted
+      # macOS runners; confirm they resolve (lagraph builds with `make`). spla
+      # links the system OpenCL framework (find_package(OpenCL REQUIRED) in
+      # deps/spla/CMakeLists.txt). Apple deprecated OpenCL in macOS 10.14
+      # (Mojave) but the SDK still ships it; report whether the framework is
+      # present so a missing-framework failure is unambiguous. If it is absent,
+      # drop the macOS spla cell.
+      - name: Set up macOS toolchain
+        if: matrix.os == 'macos'
+        run: |
+          xcode-select -p
+          cc --version | head -1
+          make --version | head -1
+          sdk="$(xcrun --show-sdk-path)"
+          if [ -d "$sdk/System/Library/Frameworks/OpenCL.framework" ]; then
+            echo "OpenCL framework: present in SDK ($sdk)"
+          else
+            echo "::warning::OpenCL framework not found in the SDK; the spla cell will likely fail"
+          fi
+
+      # --- Build -------------------------------------------------------------
+      - name: Build ${{ matrix.tool }}
+        run: uv run --locked python -m graphbench build ${{ matrix.build_args }}

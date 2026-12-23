@@ -1,4 +1,5 @@
-# Self-hosted smoke CI: pipeline regression test on the benchmark runner.
+# Self-hosted pipeline CI: full-pipeline regression test on the benchmark
+# runner (the only machine with the full GPU stack).
 #
 #   push to main/dev / pull request / manual dispatch -> build all tools ->
 #   LAGraph verify-capable rebuild -> `graphbench smoke` (tiny graphs on
@@ -7,7 +8,7 @@
 #
 # Modeled on spla's self-hosted workflow (checkout with submodules). The
 # runner is the only machine with the full GPU stack, so this is where build
-# + smoke verification happens (dev machines stay lean).
+# + end-to-end pipeline verification happens (dev machines stay lean).
 #
 # PRs: fork PRs cannot run on self-hosted runners (GitHub restriction), but
 # this repo's workflow pushes branches directly, so every PR is eligible.
@@ -20,10 +21,10 @@
 # outputs exist; spla/gunrock's cmake is a no-op on a consistent
 # tree; both patches apply idempotently), so re-runs stay cheap.
 
-name: smoke
+name: self-hosted-pipeline
 
 on:
-  # No path filter: the smoke runs on EVERY push to main/dev and every PR,
+  # No path filter: this workflow runs on EVERY push to main/dev and every PR,
   # so the merged/integrated state is always validated (not just pushes that
   # happen to touch pipeline files). Feature branches are covered by the
   # pull_request trigger, so they don't double-run here.
@@ -35,8 +36,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  smoke:
-    name: Smoke bench
+  pipeline:
+    name: Self-hosted pipeline
     # The runner advertises the generic `self-hosted` label (the same one
     # spla's self-hosted CI uses) — NOT its hostname. Match that or the job
     # queues forever.
@@ -45,7 +46,7 @@ jobs:
     # The runner is a single machine: a new push to the same branch cancels
     # the superseded run instead of letting stale runs queue.
     concurrency:
-      group: smoke-${{ github.ref }}
+      group: self-hosted-pipeline-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
@@ -65,7 +66,7 @@ jobs:
             if [ -d "$d" ]; then echo "$d" >> "$GITHUB_PATH"; fi
           done
 
-      # The smoke floor requires BOTH gunrock backends (nvcc for CUDA, hipcc
+      # The capability floor requires BOTH gunrock backends (nvcc for CUDA, hipcc
       # for AMD). Fail fast with an actionable message if a toolchain is
       # missing, instead of building for minutes and failing at the floor.
       - name: Check GPU toolchain availability

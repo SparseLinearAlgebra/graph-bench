@@ -19,6 +19,7 @@ import argparse
 import itertools
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
@@ -42,6 +43,12 @@ _ROCM_NVIF_TARGET_MARKER = "HIP host/device dispatch fix."
 # v2.2.0 leaves it unguarded on the NVIDIA branch (the AMD branch is guarded),
 # so an MSVC link fails with LNK1181. Mirrors the AMD branch's guard.
 GUNROCK_MSVC_STDCXXFS_PATCH = config.ROOT / "patches" / "gunrock-msvc-stdcxxfs.patch"
+# Defines WIN32_LEAN_AND_MEAN for the Windows (MSVC) build. gunrock's
+# sysinfo.hxx includes <WinSock2.h> then <Windows.h>; under MSVC a preceding
+# windows.h include drags in the legacy winsock.h, so the WinSock2.h include
+# fails with a winsock.h/WinSock2.h redeclaration error. The patch defines
+# WIN32_LEAN_AND_MEAN (guarded by if(WIN32)) so windows.h omits winsock.h.
+GUNROCK_WIN32_LEAN_AND_MEAN_PATCH = config.ROOT / "patches" / "gunrock-win32-lean-and-mean.patch"
 
 
 def _run_cmd(cmd):
@@ -360,6 +367,48 @@ def _apply_msvc_stdcxxfs_patch():
     return 0
 
 
+def _apply_win32_lean_and_mean_patch():
+    """Define WIN32_LEAN_AND_MEAN for the Windows (MSVC) build (idempotent).
+
+    gunrock's include/gunrock/util/sysinfo.hxx includes <WinSock2.h> then
+    <Windows.h>. Under MSVC, if any other header pulls in windows.h first,
+    windows.h drags in the legacy winsock.h, and the subsequent WinSock2.h
+    include fails with a winsock.h/WinSock2.h redeclaration error (e.g.
+    "redeclaration cannot add dllexport/dllimport to WSAGetLastError"). The
+    patch defines WIN32_LEAN_AND_MEAN (guarded by if(WIN32)) so windows.h omits
+    the legacy socket header and only WinSock2.h provides the declarations.
+
+    Idempotency: the add_compile_definitions(WIN32_LEAN_AND_MEAN) line is the
+    signature. Once present, the patch is already applied and we skip -- which
+    also avoids patch writing a .rej file.
+    """
+    cmake_file = GUNROCK_PATH / "CMakeLists.txt"
+    if not cmake_file.exists():
+        print(f"WARNING: {cmake_file} not found; skipping WIN32_LEAN_AND_MEAN patch")
+        return 0
+    if "add_compile_definitions(WIN32_LEAN_AND_MEAN)" in cmake_file.read_text():
+        print("gunrock WIN32_LEAN_AND_MEAN already present; skipping")
+        return 0
+    if not GUNROCK_WIN32_LEAN_AND_MEAN_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_WIN32_LEAN_AND_MEAN_PATCH}")
+        return 1
+    print(f"Applying {GUNROCK_WIN32_LEAN_AND_MEAN_PATCH.name} to gunrock...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_WIN32_LEAN_AND_MEAN_PATCH)],
+        cwd=str(GUNROCK_PATH),
+        capture_output=True,
+        text=True,
+    )
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply gunrock WIN32_LEAN_AND_MEAN patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("gunrock WIN32_LEAN_AND_MEAN applied")
+    return 0
+
+
 def _purge_stale_build_dir(bdir, backend):
     """Wipe a build dir whose cached compiler no longer exists.
 
@@ -584,6 +633,8 @@ def build(args):
     if apply_patches() != 0:
         return 1
     if args.backend == "nvidia" and _apply_msvc_stdcxxfs_patch() != 0:
+        return 1
+    if platform.system() == "Windows" and _apply_win32_lean_and_mean_patch() != 0:
         return 1
     if args.backend == "amd" and _apply_rocm_ref_patch() != 0:
         return 1
