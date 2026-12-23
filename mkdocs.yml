@@ -5,7 +5,10 @@ site_name: graph-bench
 site_description: >-
   Reproducible cross-hardware benchmark of graph frameworks
   (spla/OpenCL, gunrock/CUDA-HIP, LAGraph/CPU)
-site_url: https://sparselinearalgebra.github.io/graph-bench/
+# The docs deploy under /docs/ alongside the hub at / and the dashboard at
+# /dashboard/ (see .github/workflows/dashboard.yml); site_url must carry the
+# /docs/ prefix so canonical URLs and the sitemap point at the real pages.
+site_url: https://sparselinearalgebra.github.io/graph-bench/docs/
 repo_url: https://github.com/SparseLinearAlgebra/graph-bench
 repo_name: SparseLinearAlgebra/graph-bench
 docs_dir: docs

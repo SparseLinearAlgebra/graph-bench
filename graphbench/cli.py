@@ -41,6 +41,7 @@ _GROUPS = {
     "render": {
         "dashboard": ("render_dashboard", "Render dashboard/index.html"),
         "figures": ("render_figures", "Render static publication figures (needs matplotlib)"),
+        "hub": ("render_hub", "Render the site hub page (hub/index.html)"),
     },
 }
 
