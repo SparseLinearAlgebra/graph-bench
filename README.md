@@ -8,7 +8,7 @@ GPUs), and **LAGraph** (SuiteSparse:GraphBLAS, OpenMP; the CPU baseline) —
 measuring **bfs, sssp, pr, tc** on 18 sparse graphs (15 real-world + 3
 synthetic). Results from
 many hosts are merged into one canonical dataset and visualized in a live
-[dashboard](https://sparselinearalgebra.github.io/graph-bench/).
+[dashboard](https://sparselinearalgebra.github.io/graph-bench/dashboard/).
 
 ## Scenario A — Run a benchmark
 
@@ -114,7 +114,7 @@ Per-tool build details:
 
 ## What's here
 
-- **[Documentation](https://sparselinearalgebra.github.io/graph-bench/)** —
+- **[Documentation](https://sparselinearalgebra.github.io/graph-bench/docs/)** —
   advanced topics: running, the dataset, building, results, verifying, CI,
   contributing, troubleshooting (sources in [`docs/`](./docs)).
 - `results/` — the canonical dataset: `runs.jsonl` (records) + `hosts.json`

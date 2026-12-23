@@ -10,7 +10,8 @@
 /**/*.csv
 /**/*.pdf
 /dashboard/
-# combined Pages site (dashboard at /, docs at /docs/), built in CI
+/hub/
+# combined Pages site (hub at /, dashboard at /dashboard/, docs at /docs/), built in CI
 /site/
 # large canonical dataset archive (kept per-host, never committed)
 /dataset.zip
