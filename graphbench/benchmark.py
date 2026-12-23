@@ -12,26 +12,28 @@ stalling the pipeline.
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import config, dataset, driver, driver_gunrock, driver_lagraph, driver_spla, hostmatch, stats
+from .types import Device, Host
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 
 
-def load_hosts():
+def load_hosts() -> list[Host]:
     if not HOSTS_FILE.exists():
         sys.exit(f"Hosts registry not found: {HOSTS_FILE} (run graphbench register first)")
     return json.loads(HOSTS_FILE.read_text())["hosts"]
 
 
-def applicable_tools(device):
+def applicable_tools(device: Device) -> list[str]:
     """Tools that can run on the given device entry from hosts.json.
 
     spla runs on any device with an `opencl` mapping: GPU devices, and
     PoCL CPU devices (spla >= b7d2159, gh-235: set_device falls back to
     CPU devices on GPU-less platforms).
     """
-    tools = []
+    tools: list[str] = []
     if "opencl" in device:
         tools.append("spla")
     if device.get("type") == "gpu" and device.get("vendor") in ("nvidia", "amd"):
@@ -41,7 +43,7 @@ def applicable_tools(device):
     return tools
 
 
-def _tool_available(tool, device, available_tools):
+def _tool_available(tool: str, device: Device, available_tools: set[str]) -> bool:
     """True if ``tool`` is in the available set. Gunrock is keyed per backend
     (``gunrock:<vendor>``) so a host that built only the nvidia backend skips
     gunrock on its amd GPU and vice versa."""
@@ -56,11 +58,11 @@ def default_out(host_id: str) -> str:
     return str(config.ROOT / "results" / f"runs_{host_id}.jsonl")
 
 
-def completed_cells(path) -> set:
+def completed_cells(path: str | Path) -> set[tuple[str | None, ...]]:
     """(host, device, tool, algo, graph) keys of ok records in a runs.jsonl
     file (missing file -> empty set). Error/skipped records do not count:
     a failed cell is retried on resume."""
-    cells = set()
+    cells: set[tuple[str | None, ...]] = set()
     for r in stats.load_runs(path):
         if r.get("status") == "ok":
             cells.add(
@@ -69,7 +71,11 @@ def completed_cells(path) -> set:
     return cells
 
 
-def verify_opencl_mapping(devices, tool_filter=None, available_tools=None):
+def verify_opencl_mapping(
+    devices: list[Device],
+    tool_filter: set[str] | None = None,
+    available_tools: set[str] | None = None,
+) -> None:
     """Verify the OpenCL platform/device mapping in hosts.json against what the
     spla binary actually sees, before running spla. Hard-exits on a verified
     mismatch, or when the mapping cannot be verified (spla would otherwise run
@@ -115,17 +121,17 @@ def verify_opencl_mapping(devices, tool_filter=None, available_tools=None):
 
 
 def run_bench(
-    host,
-    devices,
-    algos,
-    tool_filter,
-    graphs,
-    params,
-    out,
-    completed=None,
-    cells=None,
-    available_tools=None,
-):
+    host: Host,
+    devices: list[Device],
+    algos: list[str],
+    tool_filter: set[str] | None,
+    graphs: dict[str, list[dataset.Graph]],
+    params: dict,
+    out: str,
+    completed: set[tuple[str | None, ...]] | None = None,
+    cells: set[tuple[str, str]] | None = None,
+    available_tools: set[str] | None = None,
+) -> None:
     """Run the benchmark loop for the given selection, appending records to
     ``out``. Cells in ``completed`` (resume) are skipped. ``cells`` (an
     optional set of (tool, device_id) pairs) restricts the run to those
@@ -238,7 +244,7 @@ def run_bench(
             stats.print_table(stats.build_table(tool_stats, lambda x: x.avg()))
 
 
-def drivers_for():
+def drivers_for() -> dict[str, driver.Driver]:
     return {
         "spla": driver_spla.DriverSpla(),
         "gunrock:nvidia": driver_gunrock.DriverGunrock(backend="nvidia"),
@@ -247,7 +253,7 @@ def drivers_for():
     }
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="graphbench bench", description=__doc__)
     parser.add_argument(
         "--host",

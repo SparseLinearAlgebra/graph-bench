@@ -61,12 +61,51 @@ ignore = [
 "tests/*.py" = ["D"]
 
 [tool.mypy]
-# Phase 1 strategy: non-strict, but check the bodies of untyped functions so
-# real type errors in legacy code surface now (bounded cleanup) instead of
-# later. Tighten (disallow_untyped_defs, ...) in a follow-up phase.
+# Phase 1: check the bodies of untyped functions so real type errors in
+# legacy code surface now (bounded cleanup) instead of later.
+# Phase 2 ratchet: require annotations on every function definition
+# (disallow_untyped_defs). The 7 core pipeline modules (types, dataset,
+# driver, stats, collect, merge, benchmark) are migrated; the remaining
+# legacy modules are grandfathered below. Each follow-up PR migrates one
+# module and removes it from the override list.
 python_version = "3.10"
 warn_unused_configs = true
 check_untyped_defs = true
+disallow_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# Grandfathered: not yet migrated to disallow_untyped_defs (Phase 2 long
+# tail). Sorted alphabetically; delete one entry per migration PR.
+module = [
+    "graphbench.build_all",
+    "graphbench.build_gunrock",
+    "graphbench.build_lagraph",
+    "graphbench.build_spla",
+    "graphbench.cli",
+    "graphbench.convert",
+    "graphbench.detect",
+    "graphbench.discover_opencl",
+    "graphbench.download",
+    "graphbench.driver_gunrock",
+    "graphbench.driver_lagraph",
+    "graphbench.driver_spla",
+    "graphbench.figures",
+    "graphbench.gen_smoke_graphs",
+    "graphbench.hostmatch",
+    "graphbench.label_devices",
+    "graphbench.opencl_enum",
+    "graphbench.prepare_dataset",
+    "graphbench.reference",
+    "graphbench.register",
+    "graphbench.render_dashboard",
+    "graphbench.render_figures",
+    "graphbench.run",
+    "graphbench.smoke",
+    "graphbench.summarize_results",
+    "graphbench.validate",
+    "graphbench.verify",
+]
+disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
 # Optional extras (figures) are not installed in the dev environment.
