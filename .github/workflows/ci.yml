@@ -1,7 +1,9 @@
-# Development CI: tests + lint + types.
+# Development CI: tests + lint + types + docs.
 #
 #   pull_request / push -> test (matrix: oldest + newest supported Python)
 #                         -> lint (ruff check, ruff format, mypy)
+#                         -> docs (mkdocs build --strict: broken links/nav
+#                            fail the PR)
 #
 # All steps run through uv with --locked, so a stale uv.lock fails the build
 # (complements Dependabot's uv.lock tracking).
@@ -43,3 +45,14 @@ jobs:
         run: uv run --locked ruff format --check .
       - name: Mypy
         run: uv run --locked mypy graphbench
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - name: Build docs (strict)
+        run: uv run --locked --extra docs mkdocs build --strict

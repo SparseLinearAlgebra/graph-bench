@@ -1,3 +1,5 @@
+"""spla driver: invokes the algorithm examples in deps/spla/build/."""
+
 import os
 import pathlib
 import subprocess

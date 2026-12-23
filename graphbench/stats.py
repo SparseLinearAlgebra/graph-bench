@@ -1,3 +1,10 @@
+"""Record construction and jsonl I/O for the results files.
+
+Makes the per-run JSON records (stats.make_record), appends/loads the
+jsonl working files, and provides the small formatting helpers the
+summaries use.
+"""
+
 import datetime
 import json
 import pathlib

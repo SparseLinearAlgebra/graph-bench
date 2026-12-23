@@ -1,3 +1,5 @@
+"""Shared paths and platform constants for the pipeline."""
+
 import pathlib
 import platform
 

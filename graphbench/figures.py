@@ -1,3 +1,9 @@
+"""Matplotlib plotting helpers for the static publication figures.
+
+Used by render_figures.py; requires the optional `figures` extra
+(matplotlib + numpy).
+"""
+
 import itertools
 
 import matplotlib.pyplot as plt

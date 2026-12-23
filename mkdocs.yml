@@ -1,0 +1,50 @@
+# Documentation site (Material theme). Built in CI with
+# `uv run --extra docs mkdocs build --site-dir site/docs` and deployed to
+# GitHub Pages under /docs/ alongside the dashboard at /.
+site_name: graph-bench
+site_description: >-
+  Reproducible cross-hardware benchmark of graph frameworks
+  (spla/OpenCL, gunrock/CUDA-HIP, LAGraph/CPU)
+site_url: https://sparselinearalgebra.github.io/graph-bench/
+repo_url: https://github.com/SparseLinearAlgebra/graph-bench
+repo_name: SparseLinearAlgebra/graph-bench
+docs_dir: docs
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+
+nav:
+  - Overview: index.md
+  - Getting started: getting-started.md
+  - Running benchmarks: running.md
+  - Dataset: data.md
+  - Building tools: building.md
+  - Results: results.md
+  - Verifying correctness: verifying.md
+  - CI: ci.md
+  - Contributing: contributing.md
+  - Troubleshooting: troubleshooting.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true

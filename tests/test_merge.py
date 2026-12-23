@@ -384,6 +384,62 @@ def test_rename_unneeded_when_registered_refuses(results, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Working-file resolution (no positional argument)
+# ---------------------------------------------------------------------------
+
+
+def test_default_working_file_sole_match(results, tmp_path, monkeypatch, capsys):
+    _stub_detection(
+        monkeypatch, [_dev("v100", name="NVIDIA Tesla V100", opencl={"platform": 0, "device": 0})]
+    )
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    wf = results / "runs_host-a.jsonl"
+    _write_jsonl(wf, [_rec("2026-01-02T00:00:00Z", "host-a", "v100", algo="pr")])
+    assert merge.main(_args(results)) == 0
+    # The chosen file is announced.
+    assert f"using the sole one found: {wf}" in capsys.readouterr().out
+    after = _read_jsonl(results / "runs.jsonl")
+    assert any(r["host"] == "host-a" and r["algo"] == "pr" for r in after)
+
+
+def test_default_working_file_none_found(results, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    with pytest.raises(SystemExit) as exc:
+        merge.main(_args(results))
+    assert "no per-host working files found" in exc.value.code
+    assert "runs_<host>.jsonl" in exc.value.code
+
+
+def test_default_working_file_multiple_lists_candidates(results, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    _write_jsonl(results / "runs_host-a.jsonl", [_rec("2026-01-02T00:00:00Z", "host-a", "v100")])
+    _write_jsonl(results / "runs_host-b.jsonl", [_rec("2026-01-02T00:00:00Z", "host-b", "vega8")])
+    with pytest.raises(SystemExit) as exc:
+        merge.main(_args(results))
+    assert "runs_host-a.jsonl" in exc.value.code
+    assert "runs_host-b.jsonl" in exc.value.code
+    assert "pass a path explicitly" in exc.value.code
+
+
+def test_explicit_working_file_wins_over_default(results, tmp_path, monkeypatch):
+    _stub_detection(
+        monkeypatch,
+        [_dev("vega8", name="AMD Radeon gfx90c (iGPU)", opencl={"platform": 1, "device": 0})],
+    )
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    _write_jsonl(
+        results / "runs_host-a.jsonl", [_rec("2026-01-02T00:00:00Z", "host-a", "v100", algo="pr")]
+    )
+    _write_jsonl(
+        results / "runs_host-b.jsonl", [_rec("2026-01-02T00:00:00Z", "host-b", "vega8", algo="pr")]
+    )
+    assert merge.main(_args(results, str(results / "runs_host-b.jsonl"))) == 0
+    after = _read_jsonl(results / "runs.jsonl")
+    assert any(r["host"] == "host-b" and r["algo"] == "pr" for r in after)
+    assert not any(r["host"] == "host-a" and r["algo"] == "pr" for r in after)
+
+
+# ---------------------------------------------------------------------------
 # Union + dedupe end-to-end (multi-host non-interference, idempotency)
 # ---------------------------------------------------------------------------
 

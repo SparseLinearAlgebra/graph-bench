@@ -1,3 +1,15 @@
+"""Build LAGraph against SuiteSparse:GraphBLAS.
+
+By default GraphBLAS is cloned into deps/graphblas and built there with
+-DGRAPHBLAS_COMPACT=ON (the CPU JIT instead of the ~2200 precompiled
+FactoryKernels units -- safe for the standard semirings the benchmarks
+use, and roughly halves the compile phase on small hosts). The four
+benchmark demos land in deps/lagraph/build_git/src/benchmark/. Alternative
+GraphBLAS sources: --gb_download (precompiled conda-forge tarball) or
+--gb_include/--gb_library (a local install); exactly one of the three may
+be given.
+"""
+
 import argparse
 import os
 import subprocess
@@ -209,7 +221,7 @@ def clear_empty_vals(d: dict) -> dict:
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="graphbench build lagraph")
+    parser = argparse.ArgumentParser(prog="graphbench build lagraph", description=__doc__)
 
     parser.add_argument(
         "--j",
@@ -250,12 +262,12 @@ def main(argv=None):
     parser.add_argument(
         "--grb_url",
         default=f"https://anaconda.org/conda-forge/graphblas/{DEFAULT_GRB_VERSION}/download/{CONDA_PLATFORM}/graphblas-{DEFAULT_GRB_VERSION}-{DEFAULT_CONDA_GRB_PACKAGE_HASH}_0.tar.bz2",
-        help="Version of GraphBLAS to download",
+        help="URL of the precompiled GraphBLAS archive to download (default: conda-forge tarball)",
     )
     parser.add_argument(
         "--ignore_cached_grb",
         action="store_true",
-        help="Ignore downloaded binaries of GraphBLAST int the `gb_download`",
+        help="Ignore downloaded GraphBLAS binaries in the `gb_download` dir",
     )
     parser.add_argument("--force_rebuild_lg", action="store_true", help="Rebuild LaGraph")
     parser.add_argument("--force_rebuild_gb", action="store_true", help="Rebuild GraphBLAS")

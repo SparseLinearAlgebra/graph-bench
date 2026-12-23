@@ -1,3 +1,9 @@
+"""Convert dataset .mtx graphs to .conv edge lists via spla's convert tool.
+
+spla reads the raw 0-based .mtx; Gunrock and LAGraph read the 1-based
+.conv edge list. Requires a built spla (deps/spla/build/convert).
+"""
+
 import argparse
 import subprocess
 import sys
@@ -10,8 +16,10 @@ SPLA_DATA_TOOL = SPLA_BUILD / "convert"
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="graphbench convert")
-    parser.add_argument("--statsonly", default=False, help="save only graph stats dropping data")
+    parser = argparse.ArgumentParser(prog="graphbench convert", description=__doc__)
+    parser.add_argument(
+        "--statsonly", default=False, help="Save only graph stats, dropping the matrix data"
+    )
     args = parser.parse_args(argv)
     statsonly = args.statsonly
     if not SPLA_DATA_TOOL.exists():
