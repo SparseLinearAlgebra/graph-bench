@@ -24,8 +24,9 @@ The tool prints tab-separated lines, one per platform and per device:
   D\t<platform_index>\t<device_index>\t<device_name>\t<vendor_code>
 
 Used by:
-  - graphbench opencl  (human-readable table / hosts.json audit)
-  - graphbench bench        (runtime sanity check before spla runs)
+  - graphbench opencl  (human-readable table / hosts.json audit / --fix repair)
+  - graphbench bench        (runtime sanity check + in-memory auto-repair)
+  - graphbench smoke        (bootstrap of missing mappings on first run)
 """
 
 from __future__ import annotations
@@ -276,6 +277,46 @@ def populate_opencl(mapping, host):
         dev["opencl"] = m
         populated.append(dev["id"])
     return populated
+
+
+def sync_opencl(mapping, devices, *, add_missing=True, repair=True):
+    """Add missing and/or repair stale opencl mappings for the given device
+    entries, resolved by identity via match_device.
+
+    Mutates the device entries in place. Returns ``(added, repaired,
+    unresolved)`` device-id lists:
+      - ``added``: devices that had no mapping and were assigned one;
+      - ``repaired``: devices whose stored mapping was stale and corrected;
+      - ``unresolved``: devices that already carry a mapping which
+        match_device cannot re-resolve unambiguously - left untouched
+        (never guess; a wrong guess silently runs on the wrong device).
+
+    ``host-cpu`` (the native CPU, not an OpenCL target) is never touched.
+    ``add_missing=False`` skips devices without a mapping (the runtime check
+    uses this so it never newly enables a spla cell mid-run); ``repair=False``
+    skips devices that already have a mapping (the bootstrap uses this so it
+    only fills gaps and never disturbs a curated index).
+
+    Unlike :func:`populate_opencl` (bootstrap-only, host-shaped), this is the
+    general workhorse shared by the runtime auto-repair and ``opencl --fix``.
+    """
+    added, repaired, unresolved = [], [], []
+    for dev in devices:
+        if dev.get("id") == "host-cpu":
+            continue
+        m = match_device(mapping, dev)
+        if m is None:
+            if "opencl" in dev:
+                unresolved.append(dev["id"])
+            continue
+        if "opencl" in dev:
+            if repair and dev["opencl"] != m:
+                dev["opencl"] = m
+                repaired.append(dev["id"])
+        elif add_missing:
+            dev["opencl"] = m
+            added.append(dev["id"])
+    return added, repaired, unresolved
 
 
 def format_table(mapping) -> str:
