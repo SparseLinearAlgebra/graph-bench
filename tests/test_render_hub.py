@@ -104,6 +104,19 @@ def test_render_hub_cards_link_to_dashboard_and_docs(patched):
     assert '<a class="card" href="docs/">\n      <h2>Documentation</h2>' in html
 
 
+def test_render_hub_promotes_doctor_preflight(patched):
+    # doctor is a local, read-only preflight (it inspects the visitor's
+    # machine, so it cannot be run for them from the published page): the
+    # hub must tell visitors to run it before `run`.
+    d = patched()
+    rh.main([])
+    html = (d / "index.html").read_text()
+    assert "<h3>Check your machine first</h3>" in html
+    assert "python3 -m graphbench doctor" in html
+    assert "read-only" in html
+    assert html.index("python3 -m graphbench doctor") < html.index("python3 -m graphbench run")
+
+
 def test_render_hub_stats_from_data(patched):
     d = patched(
         runs=[
