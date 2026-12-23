@@ -262,15 +262,36 @@ def est_peak_ram_gb(entry: dict) -> float:
     return est_decompressed_bytes(entry["size"]) / 1e9 * RAM_FACTOR
 
 
+def _present_bytes(*paths: Path) -> int:
+    """Total bytes already on disk for *paths* (missing/unreadable -> 0)."""
+    total = 0
+    for p in paths:
+        try:
+            total += p.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
 def plan(
-    manifest: dict | None = None, ram_gb: float | None = None, disk_gb: float | None = None
+    manifest: dict | None = None,
+    ram_gb: float | None = None,
+    disk_gb: float | None = None,
+    dataset_dir: Path | None = None,
+    cache_dir: Path | None = None,
 ) -> list:
     """Feasibility per manifest graph: [{'id', 'feasible', 'reasons'}].
 
     A graph is feasible when its estimated peak RAM fits in the free RAM and
     its cache + decompressed size fit on the free disk. ``ram_gb``/``disk_gb``
     default to probing this host (MemAvailable, shutil.disk_usage).
+    Bytes already on disk (the ``.mtx.gz`` cache and/or the decompressed
+    ``.mtx``) are credited against the disk need, so a prepared host is not
+    reported infeasible for graphs it already has.
     """
+    manifest = manifest or load_manifest()
+    dataset_dir = Path(dataset_dir) if dataset_dir is not None else config.DATASET
+    cache_dir = Path(cache_dir) if cache_dir is not None else CACHE_DIR
     manifest = manifest or load_manifest()
     if ram_gb is None:
         ram_gb = free_ram_gb()
@@ -293,6 +314,8 @@ def plan(
         if ram_gb is not None and ram > ram_gb:
             reasons.append(f"needs ~{ram:.1f} GB RAM, {ram_gb:.1f} GB available")
         disk_need = (entry["size"] + est_decompressed_bytes(entry["size"])) / 1e9
+        present = _present_bytes(cache_dir / entry["file"], dataset_dir / f"{gid}.mtx") / 1e9
+        disk_need = max(0.0, disk_need - present)
         if disk_need > disk_gb:
             reasons.append(f"needs ~{disk_need:.1f} GB disk, {disk_gb:.1f} GB free")
         out.append({"id": gid, "feasible": not reasons, "reasons": reasons})

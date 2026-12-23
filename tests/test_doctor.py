@@ -22,6 +22,19 @@ def on_path(monkeypatch):
 # --- _eval_gunrock -----------------------------------------------------------
 
 
+def test_spla_built_requires_all_targets(tmp_path):
+    # A partial build (bfs only) must not report as built.
+    build_dir = tmp_path / "deps" / "spla" / "build"
+    build_dir.mkdir(parents=True)
+    (build_dir / ("bfs" + doctor.config.EXECUTABLE_EXT)).touch()
+    assert doctor._spla_built(tmp_path) is False
+    for t in doctor.build_spla.SPLA_TARGETS:
+        if t == "opencl_enum" and doctor.config.SYSTEM == "windows":
+            continue
+        (build_dir / (t + doctor.config.EXECUTABLE_EXT)).touch()
+    assert doctor._spla_built(tmp_path) is True
+
+
 def test_gunrock_nvidia_ok(on_path):
     on_path("nvcc")
     dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}

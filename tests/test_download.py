@@ -417,6 +417,29 @@ def test_plan_feasible_and_infeasible():
     assert any("disk" in r for r in rows["big_disk"]["reasons"])
 
 
+def test_plan_credits_already_present_files(tmp_path):
+    # E17: a prepared host must not be reported infeasible for graphs it
+    # already has on disk. size=1 MB -> ~7 MB fresh need; with both files
+    # present at full size it needs nothing.
+    m = _manifest({"g": _entry("g", size=1_000_000)})
+    cache, data = tmp_path / "cache", tmp_path / "dataset"
+    cache.mkdir()
+    data.mkdir()
+    gz = cache / "g.mtx.gz"
+    with open(gz, "wb") as f:
+        f.truncate(1_000_000)
+    mtx = data / "g.mtx"
+    with open(mtx, "wb") as f:
+        f.truncate(6_000_000)  # decompressed estimate (GZIP_RATIO)
+    rows = download.plan(manifest=m, ram_gb=31.0, disk_gb=0.0, dataset_dir=data, cache_dir=cache)
+    assert rows[0]["feasible"] is True
+    # Only the cache present: the decompressed .mtx still has to be written.
+    mtx.unlink()
+    rows = download.plan(manifest=m, ram_gb=31.0, disk_gb=0.0, dataset_dir=data, cache_dir=cache)
+    assert rows[0]["feasible"] is False
+    assert any("disk" in r for r in rows[0]["reasons"])
+
+
 def test_plan_feasible_ids():
     m = _manifest(
         {"a": _entry("a", size=1_000), "b": {**_entry("b", size=1_000), "peak_ram_gb": 99.0}}
