@@ -147,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         f"wrote {shown} ({OUT_FILE.stat().st_size / 1024:.0f} KiB, "
         f"{payload['records']} records, {payload['hosts']} hosts)"
     )
+    return 0
 
 
 if __name__ == "__main__":
