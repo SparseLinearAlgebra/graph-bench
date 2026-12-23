@@ -31,7 +31,7 @@ import re
 import subprocess
 import sys
 
-from . import config, dataset, hostmatch
+from . import benchmark, config, dataset, hostmatch
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 SPLA_BUILD = config.DEPS / "spla" / "build"
@@ -58,7 +58,7 @@ def applicable_tools(device):
 def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
     if not graph.path_original().exists():
         return "SKIP", "no .mtx"
-    exe = SPLA_BUILD / algo
+    exe = SPLA_BUILD / (algo + config.EXECUTABLE_EXT)
     if not exe.exists():
         return "SKIP", "no binary"
     cmd = [
@@ -92,7 +92,7 @@ def check_spla(graph, algo, platform, device_idx, niters, source, timeout):
 def check_gunrock(graph, algo, backend, niters, source, timeout):
     from . import driver_gunrock
 
-    exe = GR_ROOT / f"build-{backend}" / "bin" / algo
+    exe = GR_ROOT / f"build-{backend}" / "bin" / (algo + config.EXECUTABLE_EXT)
     if not exe.exists():
         return "SKIP", "no binary"
     if not graph.path().exists():
@@ -130,7 +130,7 @@ def check_gunrock(graph, algo, backend, niters, source, timeout):
 def check_lagraph(graph, algo, niters, source, timeout):
     import tempfile
 
-    exe = LAGRAPH_BUILD / LAGRAPH_DEMOS[algo]
+    exe = LAGRAPH_BUILD / (LAGRAPH_DEMOS[algo] + config.EXECUTABLE_EXT)
     if not exe.exists():
         return "SKIP", "no binary (build lagraph first)"
     if not graph.path().exists():
@@ -263,7 +263,7 @@ def main(argv=None):
         else [d for d in host["devices"] if d["id"] in [x.strip() for x in args.device.split(",")]]
     )
     algos = dataset.ALGORITHMS if args.algo == "all" else [a.strip() for a in args.algo.split(",")]
-    tool_filter = None if args.tool == "all" else set(args.tool.split(","))
+    tool_filter = None if args.tool == "all" else set(t.strip() for t in args.tool.split(","))
 
     if args.graph:
         by_id = {g.identifier: g for g in dataset.GRAPHS_DATA.values()}
@@ -271,6 +271,15 @@ def main(argv=None):
         graphs_by_algo = {a: graphs for a in algos}
     else:
         graphs_by_algo = dataset.GRAPHS
+
+    # Verify the OpenCL platform/device mapping in hosts.json against what the
+    # spla binary actually sees before running spla (its bundled ICD loader
+    # enumerates vendor ICDs in raw readdir() order, which can differ from
+    # clinfo's and even change between runs - see opencl_enum.py). A stale
+    # mapping would silently verify the wrong device, or a silent CPU fallback
+    # (env: none), and still print PASS. The in-place repair flows into the
+    # loop below (same devices list).
+    benchmark.verify_opencl_mapping(devices, tool_filter)
 
     print(
         f"Verify on host={host['id']} devices={[d['id'] for d in devices]} "

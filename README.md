@@ -5,7 +5,8 @@
 A reproducible, cross-hardware benchmark of three graph-analysis frameworks —
 **spla** (OpenCL; GPUs *and* PoCL CPU), **Gunrock** (CUDA/HIP; NVIDIA/AMD
 GPUs), and **LAGraph** (SuiteSparse:GraphBLAS, OpenMP; the CPU baseline) —
-measuring **bfs, sssp, pr, tc** on 18 real-world sparse graphs. Results from
+measuring **bfs, sssp, pr, tc** on 18 sparse graphs (15 real-world + 3
+synthetic). Results from
 many hosts are merged into one canonical dataset and visualized in a live
 [dashboard](https://sparselinearalgebra.github.io/graph-bench/).
 

@@ -283,20 +283,110 @@ def test_free_ram_gb_parses_meminfo(tmp_path):
     assert download.free_ram_gb(str(p)) == pytest.approx(19.07, abs=0.01)
 
 
-def test_free_ram_gb_missing():
+def test_free_ram_gb_missing(monkeypatch):
     # Undetectable RAM must be distinguishable from "0 GB free": a silent 0.0
     # made plan() mark every graph infeasible with a bogus "0.0 GB available"
-    # reason, and `run` benched nothing without saying why.
+    # reason, and `run` benched nothing without saying why. (Pinned to Linux:
+    # the other platforms have fallbacks that WOULD detect RAM here.)
+    monkeypatch.setattr(download.platform, "system", lambda: "Linux")
     assert download.free_ram_gb("/nonexistent/meminfo") is None
 
 
-def test_plan_ram_undetectable_marks_all_infeasible_loudly(monkeypatch, capsys):
+def test_free_ram_gb_macos_sysctl_fallback(monkeypatch):
+    # macOS: /proc/meminfo is absent -> `sysctl -n hw.memsize` (total RAM,
+    # an upper bound) is used instead of marking everything infeasible.
+    monkeypatch.setattr(download.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(
+        download.subprocess,
+        "check_output",
+        lambda cmd, **kw: b"17179869184\n",  # 16 GiB
+    )
+    assert download.free_ram_gb("/nonexistent/meminfo") == pytest.approx(16.0)
+
+
+def test_free_ram_gb_macos_sysctl_failure_returns_none(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(download.platform, "system", lambda: "Darwin")
+
+    def boom(cmd, **kw):
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(download.subprocess, "check_output", boom)
+    assert download.free_ram_gb("/nonexistent/meminfo") is None
+
+
+class _FakeByref:
+    def __init__(self, obj):
+        self.obj = obj
+
+
+class _FakeKernel32:
+    def __init__(self, total_phys=0, avail_phys=0, ok=True):
+        self.total_phys = total_phys
+        self.avail_phys = avail_phys
+        self.ok = ok
+
+    def GlobalMemoryStatusEx(self, stat_ref):
+        if not self.ok:
+            return False
+        stat_ref.obj.ullTotalPhys = self.total_phys
+        stat_ref.obj.ullAvailPhys = self.avail_phys
+        return True
+
+
+class _FakeCtypes:
+    """Just enough of ctypes for _ram_bytes_windows (Structure/byref/windll)."""
+
+    class Structure:
+        _fields_ = []
+
+    class _Windll:
+        def __init__(self, kernel32):
+            self.kernel32 = kernel32
+
+    def __init__(self, kernel32):
+        self.windll = self._Windll(kernel32)
+        self.byref = _FakeByref
+        self.sizeof = lambda cls: 64
+        self.c_ulong = int
+        self.c_ulonglong = int
+
+
+def test_free_ram_gb_windows_global_memory_status(monkeypatch):
+    # Windows: GlobalMemoryStatusEx's ullAvailPhys (true available RAM).
+    fake = _FakeCtypes(_FakeKernel32(avail_phys=8 * 1024**3))
+    monkeypatch.setattr(download.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(download, "ctypes", fake)
+    assert download.free_ram_gb("/nonexistent/meminfo") == pytest.approx(8.0)
+
+
+def test_free_ram_gb_windows_api_failure_returns_none(monkeypatch):
+    fake = _FakeCtypes(_FakeKernel32(ok=False))
+    monkeypatch.setattr(download.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(download, "ctypes", fake)
+    assert download.free_ram_gb("/nonexistent/meminfo") is None
+
+
+def test_plan_ram_undetectable_treats_ram_as_unknown(monkeypatch, capsys):
+    # RAM undetectable after all fallbacks: the RAM constraint is UNKNOWN,
+    # not infeasible (fabricated "skipped" records are wrong data; a real
+    # OOM surfaces as an honest error record at bench time).
     m = _manifest({"a": _entry("a", size=1_000), "b": _entry("b", size=1_000)})
     monkeypatch.setattr(download, "free_ram_gb", lambda *a: None)
     rows = download.plan(manifest=m, ram_gb=None, disk_gb=10.0)
-    assert all(not r["feasible"] for r in rows)
-    assert all(any("undetectable" in reason for reason in r["reasons"]) for r in rows)
+    assert all(r["feasible"] for r in rows)
+    assert all(r["reasons"] == [] for r in rows)
     assert "undetectable" in capsys.readouterr().err
+
+
+def test_plan_ram_undetectable_disk_check_still_applies(monkeypatch, capsys):
+    # The disk constraint is independent of the RAM probe.
+    m = _manifest({"big": _entry("big", size=5_000_000_000)})
+    monkeypatch.setattr(download, "free_ram_gb", lambda *a: None)
+    rows = download.plan(manifest=m, ram_gb=None, disk_gb=10.0)
+    assert rows[0]["feasible"] is False
+    assert any("disk" in r for r in rows[0]["reasons"])
 
 
 def test_est_peak_ram_gb_uses_manifest_value():

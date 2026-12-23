@@ -51,9 +51,11 @@ def find_spla_bin(repo_root: Path) -> Path:
     """Path to the spla bfs binary (honors BENCH_DRIVER_SPLA like the driver).
 
     Used as the "is spla built" gate: if bfs is present, spla can run, so the
-    OpenCL mapping MUST be verified. (A missing opencl_enum binary then makes
-    enumerate() raise, which the caller turns into a hard exit - never run
-    spla on an unverified device.)
+    OpenCL mapping SHOULD be verified. A missing opencl_enum binary (e.g.
+    Windows/MSVC, where the target is gated off) makes the runtime check skip
+    with a note (the mapping is then unverified); a failed enumeration *run*
+    (timeout, non-zero exit) is a hard error - never run spla on a device the
+    check could not verify.
     """
     try:
         exec_dir = Path(os.environ["BENCH_DRIVER_SPLA"])

@@ -95,6 +95,40 @@ registered twice under different slugs). This is a hard stop by design —
 auto-registering would add a third duplicate. Pass `--host=<id>` to pick
 the right entry, then clean up the duplicate in `results/hosts.json`.
 
+## Results from two machines interleaved under one host id
+
+Symptom: records from two physically distinct machines appear under a single
+host id (interleaved timestamps, performance that jumps between runs).
+
+Cause: `run`/`bench` resolve the host by hardware fingerprint (CPU model +
+GPU names). Two machines with identical CPUs and GPUs match the *same*
+registry entry and silently share it — the ambiguity hard-stop above only
+fires when a fingerprint matches *two registry entries*, not when two
+machines share one entry. Both machines then append to the same per-host
+working file.
+
+Fix: register the second machine under a distinct id
+(`python3 -m graphbench register --host <other-slug>`), then pass `--host`
+explicitly on both machines. Once both entries exist, auto-resolution on
+either machine hard-stops as ambiguous — that is the reminder to keep
+passing `--host`.
+
+## Smoke floor fails: lagraph `verify WARN` on the runner
+
+Symptom: `graphbench smoke` on the self-hosted runner (or with
+`--enforce-floor`) fails the capability floor with
+`floor lagraph/host-cpu: verify WARN (need PASS)`.
+
+Cause: the floor requires lagraph verify-PASS, which needs the answer-check
+instrumentation (`LG_CHECK_RESULT=1` + `ANSWER_DUMP`). A plain
+`graphbench build` produces the lagraph demos without it, so `verify` finds
+no check line and reports WARN. CI sidesteps this with a dedicated
+"LAGraph verify-capable rebuild" step (see [CI](ci.md#track-3-self-hosted-pipeline)).
+
+Fix: run `scripts/lagraph_verify.sh <host-id>` (applies
+`patches/lagraph-answer-check.patch` and rebuilds the four benchmark demos),
+then re-run the smoke.
+
 ## MD5 mismatch on download
 
 `data download` re-fetches once on an MD5 mismatch and then fails with a

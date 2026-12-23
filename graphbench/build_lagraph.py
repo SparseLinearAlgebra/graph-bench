@@ -13,9 +13,11 @@ the three may be given.
 import argparse
 import os
 import platform
+import shutil
 import subprocess
 import tarfile
 import urllib.request
+from pathlib import Path
 
 from . import config
 
@@ -39,6 +41,106 @@ def check_paths_exist(paths: list[str]) -> bool:
     return sum(map(lambda p: not os.path.exists(p), paths)) == 0
 
 
+def _source_head(src_dir: str) -> str | None:
+    """The source dir's git HEAD (full SHA), or None when it is not a git
+    repo (e.g. a tarball transfer) or git fails."""
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", src_dir, "rev-parse", "HEAD"], stderr=subprocess.DEVNULL
+        )
+    except Exception:
+        return None
+    return out.decode("ascii").strip()
+
+
+def _gb_library_candidates(gb_build: str) -> list[str]:
+    """Candidate paths of the built GraphBLAS shared library.
+
+    The Makefiles/Ninja/MinGW generators name it libgraphblas.<ext>; the MSVC
+    generator drops the 'lib' prefix (graphblas.dll), so on Windows both are
+    accepted (the default VS generator works too).
+    """
+    names = ["libgraphblas" + config.LIBRARY_EXT]
+    if config.SYSTEM == "windows":
+        names.append("graphblas" + config.LIBRARY_EXT)
+    return [os.path.join(gb_build, name) for name in names]
+
+
+# The shared libraries the benchmark demos link against (see
+# deps/lagraph/src/benchmark/CMakeLists.txt). On Windows each is a DLL the
+# demo must find at startup; the names cover both the MSVC spelling
+# (lagraph.dll) and the MinGW/GNU spelling (liblagraph.dll).
+_DEMO_DLL_NAMES = {
+    "lagraph.dll",
+    "liblagraph.dll",
+    "lagraphx.dll",
+    "liblagraphx.dll",
+    "lagraphtest.dll",
+    "liblagraphtest.dll",
+}
+
+
+def _stage_dlls_for_demos(lagraph_build_dir: str, graphblas_library: str, targets_dir: str) -> None:
+    """Copy the DLLs the demos link against next to the demo executables.
+
+    Windows has no build-tree RPATH: a demo started from its own directory
+    only finds DLLs there (then system directories, then PATH). The LAGraph,
+    LAGraphX and lagraphtest DLLs are emitted to <build>/dlls (a target-level
+    RUNTIME_OUTPUT_DIRECTORY in the submodule's CMake, which the per-config
+    flatten flags cannot override) and graphblas.dll to the GraphBLAS build
+    root, so without this copy the demos fail to start with
+    "'<dll>' was not found". No-op off Windows, where the .so/.dylib are
+    found via the build-tree RPATH CMake sets by default.
+
+    Idempotent across repeated builds: targets_dir is pruned from the walk,
+    so DLLs a previous run staged there are not re-copied (copying src == dst
+    would raise SameFileError).
+    """
+    if config.SYSTEM != "windows":
+        return
+
+    staged: list[str] = []
+
+    def stage(src: str) -> None:
+        shutil.copy2(src, os.path.join(targets_dir, os.path.basename(src)))
+        staged.append(os.path.basename(src))
+
+    # The three LAGraph DLLs: locate them anywhere in the build tree except
+    # targets_dir (see above). When both configs were ever built
+    # (dlls/Debug + dlls/Release), prefer the Release copy - the build is
+    # --config Release, so that is the one the demos were linked against.
+    candidates: dict[str, list[str]] = {}
+    targets_norm = os.path.normpath(targets_dir)
+    for dirpath, dirnames, filenames in os.walk(lagraph_build_dir):
+        if os.path.normpath(dirpath) == targets_norm:
+            dirnames[:] = []  # prune targets_dir (and everything under it)
+            continue
+        for name in filenames:
+            if name.lower() in _DEMO_DLL_NAMES:
+                candidates.setdefault(name.lower(), []).append(os.path.join(dirpath, name))
+
+    for name in sorted(candidates):
+        paths = candidates[name]
+        release = [p for p in paths if "release" in p.lower()]
+        stage(release[0] if release else paths[0])
+
+    if not candidates:
+        print(
+            f"WARNING: no LAGraph DLLs (lagraph/lagraphx/lagraphtest) found under "
+            f"{lagraph_build_dir} to stage next to the demos in {targets_dir}; "
+            f"the demos will fail to start on Windows ('<dll>' was not found) "
+            f"unless the DLLs are reachable another way (e.g. via PATH)."
+        )
+
+    # graphblas.dll: the built library itself, when it is a DLL (a static
+    # GraphBLAS needs no staging).
+    if graphblas_library.lower().endswith(".dll"):
+        stage(graphblas_library)
+
+    if staged:
+        print(f"Staged DLLs next to the demos in {targets_dir}: {', '.join(sorted(staged))}")
+
+
 def build_graphblas(
     output_directory: str, env_vars: dict[str, str], jobs: int, force_rebuild: bool
 ) -> tuple[str, str]:
@@ -47,11 +149,41 @@ def build_graphblas(
 
     gb_include = os.path.join(output_directory, "Include")
     gb_build = os.path.join(output_directory, "build")
-    gb_library = os.path.join(gb_build, "libgraphblas" + config.LIBRARY_EXT)
 
-    already_built = check_paths_exist([gb_include, gb_library])
+    def _find_gb_library() -> str | None:
+        for candidate in _gb_library_candidates(gb_build):
+            if os.path.exists(candidate):
+                return candidate
+        return None
 
-    if already_built and not force_rebuild:
+    gb_library = _find_gb_library()
+
+    # After a dependabot bump, actions/checkout's submodule reset restores
+    # the TRACKED sources (including Include/GraphBLAS.h) to the new version,
+    # but the GENERATED build outputs (the rest of Include/,
+    # build/libgraphblas.so) are untracked and survive the reset -- a plain
+    # "outputs exist" skip would then compile the demos against the OLD .so
+    # with the NEW headers. The marker (also untracked, so it survives the
+    # reset) records the source HEAD the build was made from; a mismatch
+    # forces a rebuild. Non-git source dirs (tarball transfers) have no HEAD:
+    # the plain already-built check stands.
+    marker = os.path.join(gb_build, "graphblas-source-head")
+    current_head = _source_head(output_directory)
+    if current_head is not None:
+        try:
+            # An empty marker (interrupted write) means "unknown", not a
+            # mismatch: treat it as absent instead of forcing a spurious
+            # rebuild.
+            recorded_head = Path(marker).read_text().strip() or None
+        except OSError:
+            recorded_head = None
+        if recorded_head is not None and recorded_head != current_head:
+            print(
+                f"GraphBLAS source moved ({recorded_head[:12]} -> {current_head[:12]}); rebuilding"
+            )
+            force_rebuild = True
+
+    if os.path.exists(gb_include) and gb_library is not None and not force_rebuild:
         print(f"GraphBLAS already built: include: `{gb_include}`, library: `{gb_library}`")
         return gb_include, gb_library
 
@@ -86,15 +218,34 @@ def build_graphblas(
     # (64% of the tree) in favor of the CPU JIT, which covers the standard
     # semirings our benchmarks use (bfs/sssp/pr/tc). Roughly halves the
     # GraphBLAS compile phase on small hosts.
-    subprocess.check_call(["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"], cwd=gb_build, env=env)
-    make_jobs_arg = []
+    subprocess.check_call(
+        ["cmake", "..", "-DGRAPHBLAS_COMPACT=ON", *config.runtime_output_flatten_args(gb_build)],
+        cwd=gb_build,
+        env=env,
+    )
+    parallel_arg = []
     if jobs != 0:
-        make_jobs_arg.append(f"-j{jobs}")
+        parallel_arg.append(f"--parallel={jobs}")
 
-    subprocess.check_call(["make"] + make_jobs_arg, cwd=gb_build, env=env)
+    # cmake --build (not a bare `make`): generator-agnostic, so the build
+    # works with whatever generator CMake picked (Unix Makefiles on Linux,
+    # MinGW Makefiles on the Windows CI, Visual Studio on a Windows dev box).
+    # --config Release: multi-config generators default to Debug, which is
+    # wrong for benchmark binaries; a no-op on single-config generators.
+    subprocess.check_call(
+        ["cmake", "--build", ".", "--config", "Release"] + parallel_arg, cwd=gb_build, env=env
+    )
 
-    if not check_paths_exist([gb_library]):
-        raise Exception(f"GraphBLAS library was not found in the {gb_library}")
+    gb_library = _find_gb_library()
+    if gb_library is None:
+        raise Exception(f"GraphBLAS library was not found in the {gb_build}")
+
+    # Record what this build was made from (a fresh clone was not a git repo
+    # when probed above, so re-probe before giving up on the marker).
+    if current_head is None:
+        current_head = _source_head(output_directory)
+    if current_head is not None:
+        Path(marker).write_text(current_head + "\n")
 
     print(f"Successfully built GraphBLAS: {gb_library}")
 
@@ -159,7 +310,9 @@ def build_lagraph(
     graphblas_library = os.path.abspath(graphblas_library)
     lagraph_root = os.path.abspath(lagraph_root)
 
-    config = {
+    # Named config_summary (not config): a local `config` would shadow the
+    # module import used below for the flatten flags.
+    config_summary = {
         "GraphBLAS include": graphblas_include,
         "GraphBLAS library": graphblas_library,
         "LaGraph root     ": lagraph_root,
@@ -167,7 +320,7 @@ def build_lagraph(
 
     print(
         "Building LaGraph with configuration:",
-        "\n".join(map(lambda kv: f"{kv[0]}: `{kv[1]}`", config.items())),
+        "\n".join(map(lambda kv: f"{kv[0]}: `{kv[1]}`", config_summary.items())),
         sep="\n",
     )
 
@@ -180,6 +333,7 @@ def build_lagraph(
 
     if not force_rebuild and check_paths_exist(targets_paths):
         print(f"All targets are already built:\n{all_targets_str}")
+        _stage_dlls_for_demos(lagraph_build_dir, graphblas_library, targets_dir)
         return
 
     if not os.path.exists(lagraph_build_dir):
@@ -198,21 +352,35 @@ def build_lagraph(
             "..",
             f"-DGRAPHBLAS_INCLUDE_DIR={graphblas_include}",
             f"-DGRAPHBLAS_LIBRARY={graphblas_library}",
+            # Flatten a multi-config (Windows/VS) build's executables into the
+            # demos dir (where the driver/verify look; the default multi-config
+            # layout would be <dir>/<Config>/). No-op on single-config
+            # platforms.
+            *config.runtime_output_flatten_args(targets_dir),
         ],
         cwd=lagraph_build_dir,
         env=env,
     )
 
-    make_jobs_arg = []
+    parallel_arg = []
     if jobs != 0:
-        make_jobs_arg.append(f"-j{jobs}")
+        parallel_arg.append(f"--parallel={jobs}")
 
-    subprocess.check_call(["make"] + make_jobs_arg, cwd=lagraph_build_dir)
+    # cmake --build (not a bare `make`): generator-agnostic, so the build
+    # works with whatever generator CMake picked (Unix Makefiles on Linux,
+    # MinGW Makefiles on the Windows CI, Visual Studio on a Windows dev box).
+    # --config Release: multi-config generators default to Debug, which is
+    # wrong for benchmark binaries; a no-op on single-config generators.
+    subprocess.check_call(
+        ["cmake", "--build", ".", "--config", "Release"] + parallel_arg, cwd=lagraph_build_dir
+    )
 
     if not check_paths_exist(targets_paths):
         raise Exception(
             f"All of the following targets were expected to build, but some did not: {all_targets_str}"
         )
+
+    _stage_dlls_for_demos(lagraph_build_dir, graphblas_library, targets_dir)
 
     print(f"Successfully built LaGraph:\n{all_targets_str}")
 
@@ -265,8 +433,9 @@ def main(argv=None):
     )
     parser.add_argument(
         "--gb_build",
-        default=str(SUITESPRSE_PATH),
-        help="Clone GraphBLAS to the `gb_build` and use this version to build LaGraph",
+        default=None,
+        help="Clone GraphBLAS to the `gb_build` dir and use this version to build LaGraph "
+        "(default: deps/graphblas, the in-repo submodule)",
     )
     parser.add_argument(
         "--gb_download",
@@ -300,6 +469,12 @@ def main(argv=None):
 
     if args.jobs < 0:
         raise Exception("`jobs` must be non-negative")
+
+    # No source option at all -> the historical default: a source build in
+    # the in-repo submodule (deps/graphblas). The substitution must happen
+    # before the exactly-one check below (and every other use of args.gb_build).
+    if args.gb_build is None and args.gb_download is None and args.gb_include is None:
+        args.gb_build = str(SUITESPRSE_PATH)
 
     gb_download = args.gb_download is not None
     gb_build = args.gb_build is not None

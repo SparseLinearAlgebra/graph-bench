@@ -17,9 +17,16 @@
 # `graphbench build` is incremental in the steady state (a few minutes).
 # A cold build (~30 min) only happens on a fresh/wiped workspace or after
 # a submodule bump -- acceptable for a single-machine self-hosted runner.
-# The build logic is still idempotent (graphblas/lagraph skip when their
-# outputs exist; spla/gunrock's cmake is a no-op on a consistent
-# tree; both patches apply idempotently), so re-runs stay cheap.
+# The build logic is still idempotent, so re-runs stay cheap: lagraph skips
+# when its targets exist; spla/gunrock's cmake is a no-op on a consistent
+# tree; both patches apply idempotently. GraphBLAS is the tricky one: after
+# a dependabot bump, actions/checkout's submodule reset restores the TRACKED
+# sources (incl. Include/GraphBLAS.h) to the new version, but the GENERATED
+# build outputs (the rest of Include/, build/libgraphblas.so) are untracked
+# and survive the reset -- a naive "outputs exist" skip would then compile
+# the demos against the OLD .so with the NEW headers. build_graphblas
+# records the source HEAD it built from in a marker file (also untracked, so
+# it survives the reset) and rebuilds when the HEAD moves.
 
 name: self-hosted-pipeline
 
@@ -43,10 +50,11 @@ jobs:
     # queues forever.
     runs-on: self-hosted
     timeout-minutes: 120
-    # The runner is a single machine: a new push to the same branch cancels
-    # the superseded run instead of letting stale runs queue.
+    # The runner is a single machine with one job-named workspace: any new
+    # run on ANY ref cancels the in-progress one, since concurrent runs
+    # would race on the shared checkout, deps/ build trees, and results/.
     concurrency:
-      group: self-hosted-pipeline-${{ github.ref }}
+      group: self-hosted-pipeline
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7

@@ -125,14 +125,28 @@ def detect_cpu() -> str:
 
 
 def detect_ram_gib(meminfo_path: str = "/proc/meminfo") -> int | None:
-    """Total system RAM in GiB (rounded), or None when undetectable."""
+    """Total system RAM in GiB (rounded), or None when undetectable.
+
+    /proc/meminfo's MemTotal on Linux; platform fallbacks elsewhere (macOS
+    hw.memsize, Windows ullTotalPhys) so a new host registers with a number
+    instead of a null ram_gib.
+    """
     try:
         for line in Path(meminfo_path).read_text().splitlines():
             if line.startswith("MemTotal:"):
                 return round(int(line.split()[1]) / 1024 / 1024)
     except Exception:
         pass
-    return None
+    from . import download  # lazy: sibling pipeline module, needed only for the fallbacks
+
+    system = platform.system()
+    if system == "Darwin":
+        nbytes = download._ram_bytes_macos()
+    elif system == "Windows":
+        nbytes = download._ram_bytes_windows("ullTotalPhys")
+    else:
+        return None
+    return round(nbytes / 1024**3) if nbytes is not None else None
 
 
 # Vendor toolchains that ship their own clinfo and shadow the distro one when
