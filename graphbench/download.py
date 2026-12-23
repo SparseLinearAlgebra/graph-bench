@@ -292,7 +292,6 @@ def plan(
     manifest = manifest or load_manifest()
     dataset_dir = Path(dataset_dir) if dataset_dir is not None else config.DATASET
     cache_dir = Path(cache_dir) if cache_dir is not None else CACHE_DIR
-    manifest = manifest or load_manifest()
     if ram_gb is None:
         ram_gb = free_ram_gb()
         if ram_gb is None:
