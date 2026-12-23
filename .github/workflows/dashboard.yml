@@ -5,7 +5,8 @@
 #                        an Actions artifact, and deploy it to GitHub Pages
 #   workflow_dispatch -> same as push main (manual re-deploy)
 #
-# Both scripts are pure-stdlib Python; no pip installs needed.
+# Runs through uv (the pipeline is pure-stdlib Python; uv only manages the
+# interpreter and the editable project install).
 #
 # GitHub Pages: set Settings -> Pages -> Build and deployment -> Source to
 # "GitHub Actions" so this workflow can deploy (actions/deploy-pages).
@@ -34,11 +35,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
+          version: "0.13.9"
+          enable-cache: true
       - name: Validate results
-        run: python3 scripts/validate.py
+        run: uv run --locked graphbench validate
 
   dashboard:
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -49,11 +51,12 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.12"
+          version: "0.13.9"
+          enable-cache: true
       - name: Render dashboard
-        run: python3 scripts/render_dashboard.py
+        run: uv run --locked graphbench render dashboard
       - name: Upload dashboard artifact
         uses: actions/upload-artifact@v7
         with:

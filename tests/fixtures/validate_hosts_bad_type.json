@@ -1,0 +1,18 @@
+{
+  "hosts": [
+    {
+      "id": "h1",
+      "os": "Ubuntu 24.04.2 LTS",
+      "cpu": "AMD Ryzen 9 5900X",
+      "devices": [
+        {
+          "id": "tpu0",
+          "vendor": "google",
+          "type": "tpu",
+          "name": "TPU v4"
+        }
+      ],
+      "tools": {}
+    }
+  ]
+}

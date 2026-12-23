@@ -1,0 +1,9 @@
+nthreads_max: 8
+threads to test:  1  2
+warmup: parent only, pushpull: 0.001234 sec
+
+------------------------------- threads:  1
+parent only  pushpull trial:  1 threads:  1 src:            1   0.001234 sec
+parent only  pushpull trial:  2 threads:  1 src:            1   0.002000 sec
+level only   pushpull trial:  1 threads:  1 src:            1   0.003000 sec
+parent+level pushpull trial:  1 threads:  1 src:            1   0.004000 sec
