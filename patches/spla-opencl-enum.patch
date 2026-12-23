@@ -1,0 +1,111 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2424bc7d..c83c4866 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -405,6 +405,15 @@ if (SPLA_BUILD_EXAMPLES)
+     spla_example_application(convert)
+ endif ()
+ 
++if (SPLA_BUILD_OPENCL)
++    message(STATUS "Add opencl_enum (device enumeration tool)")
++    add_executable(opencl_enum examples/opencl_enum.cpp)
++    target_include_directories(opencl_enum PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src)
++    target_link_libraries(opencl_enum PRIVATE spla svector)
++    spla_target_compile_definitions(opencl_enum)
++    spla_target_compile_options(opencl_enum)
++endif ()
++
+ ######################################################################
+ ## Add unit-tests directory
+ 
+diff --git a/examples/opencl_enum.cpp b/examples/opencl_enum.cpp
+new file mode 100644
+index 00000000..1216512e
+--- /dev/null
++++ b/examples/opencl_enum.cpp
+@@ -0,0 +1,85 @@
++/**********************************************************************************/
++/* This file is part of spla project                                              */
++/* https://github.com/SparseLinearAlgebra/spla                                    */
++/**********************************************************************************/
++/* MIT License                                                                    */
++/*                                                                                */
++/* Copyright (c) 2023 SparseLinearAlgebra                                         */
++/*                                                                                */
++/* Permission is hereby granted, free of charge, to any person obtaining a copy   */
++/* of this software and associated documentation files (the "Software"), to deal */
++/* in the Software without restriction, including without limitation the rights  */
++/* to use, copy, modify, merge, publish, distribute, sublicense, and/or sell     */
++/* copies of the Software, and to permit persons to whom the Software is         */
++/* furnished to do so, subject to the following conditions:                       */
++/*                                                                                */
++/* The above copyright notice and this permission notice shall be included in all*/
++/* copies or substantial portions of the Software.                                */
++/*                                                                                */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR     */
++/* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,       */
++/* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE    */
++/* AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER         */
++/* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,  */
++/* OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE  */
++/* SOFTWARE.                                                                      */
++/**********************************************************************************/
++
++// Enumerate OpenCL platforms/devices AS SEEN BY spla's embedded ICD loader, in
++// the exact order and with the exact vendor codes spla uses at runtime.
++//
++// It drives spla::CLAccelerator::set_platform/set_device - the same calls the
++// runtime makes - so the result is authoritative: no graph file is needed and
++// no algorithm is executed. A standalone program that linked the *system*
++// OpenCL loader would report a different (clinfo-style) order, which is exactly
++// what this tool avoids.
++//
++// Output (tab-separated, one line per platform and per device):
++//   P\t<platform_index>\t<platform_name>
++//   D\t<platform_index>\t<device_index>\t<device_name>\t<vendor_code>
++// where vendor_code is one of nvidia / intel / amd / img / pocl_cpu.
++
++#include <opencl/cl_accelerator.hpp>
++#include <spla/library.hpp>
++
++#include <iostream>
++#include <string>
++
++namespace {
++constexpr int MAX_PLATFORMS = 8;
++constexpr int MAX_DEVICES   = 8;
++}  // namespace
++
++int main() {
++    using namespace spla;
++    // Initialize the library explicitly, upfront, rather than relying on the
++    // incidental Library::get() that the first LOG_MSG inside set_platform /
++    // set_device would otherwise trigger. finalize() releases the library's
++    // own accelerator at the end (must be the last library call).
++    Library::get();
++    CLAccelerator acc;
++    for (int p = 0; p < MAX_PLATFORMS; ++p) {
++        std::string platform_name;
++        try {
++            if (acc.set_platform(p) != Status::Ok) break;
++            platform_name = acc.get_platform().getInfo<CL_PLATFORM_NAME>();
++        } catch (...) {
++            break;
++        }
++        std::cout << "P\t" << p << "\t" << platform_name << "\n";
++        for (int d = 0; d < MAX_DEVICES; ++d) {
++            std::string device_name;
++            std::string vendor_code;
++            try {
++                if (acc.set_device(d) != Status::Ok) break;
++                device_name = acc.get_device().getInfo<CL_DEVICE_NAME>();
++                vendor_code = acc.get_vendor_code();
++            } catch (...) {
++                break;
++            }
++            std::cout << "D\t" << p << "\t" << d << "\t" << device_name << "\t" << vendor_code << "\n";
++        }
++    }
++    Library::get()->finalize();
++    return 0;
++}

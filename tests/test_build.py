@@ -112,22 +112,33 @@ def test_gunrock_build_dir_per_backend():
 def test_preflight_missing_lists_tools(monkeypatch, capsys):
     _which(monkeypatch, set())
     with pytest.raises(SystemExit) as exc:
-        preflight.check_tools({"ninja": "spla build", "cmake": "all builds"})
+        preflight.check_tools({"make": "build", "cmake": "configure"})
     assert exc.value.code == 1
     out = capsys.readouterr().out
-    assert "ninja" in out and "cmake" in out
-    assert "spla build" in out
+    assert "make" in out and "cmake" in out
+    assert "build" in out
 
 
 def test_preflight_all_present(monkeypatch):
-    _which(monkeypatch, {"ninja", "cmake"})
-    preflight.check_tools({"ninja": "spla build", "cmake": "all builds"})  # no exit
+    _which(monkeypatch, {"make", "cmake"})
+    preflight.check_tools({"make": "build", "cmake": "configure"})  # no exit
 
 
 def test_preflight_partial(monkeypatch):
     _which(monkeypatch, {"cmake"})
-    miss = preflight.missing({"ninja": "spla build", "cmake": "all builds"})
-    assert miss == {"ninja": "spla build"}
+    miss = preflight.missing({"make": "build", "cmake": "configure"})
+    assert miss == {"make": "build"}
+
+
+def test_default_jobs_tracks_cpu_count(monkeypatch):
+    # Default build jobs track the CPU count (nproc); fall back to 4 when the
+    # count is undeterminable.
+    monkeypatch.setattr(config.os, "cpu_count", lambda: 16)
+    assert config.default_jobs() == 16
+    monkeypatch.setattr(config.os, "cpu_count", lambda: 1)
+    assert config.default_jobs() == 1
+    monkeypatch.setattr(config.os, "cpu_count", lambda: None)
+    assert config.default_jobs() == 4
 
 
 # --- toolchain preflight (CUDA/host-compiler, ROCm prefix) --------------------
@@ -169,6 +180,104 @@ def test_detect_rocm_root_no_config(monkeypatch, tmp_path):
 def test_detect_rocm_root_not_on_path(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda t: None)
     assert build_gunrock.detect_rocm_root() is None
+
+
+# --- ROCm release-version detection + rocm-libraries ref ----------------------
+
+
+def _fake_rocm_versioned(tmp_path, dirname, version=None):
+    """A <tmp>/<dirname> ROCm layout; optionally write .info/version."""
+    rocm = tmp_path / dirname
+    (rocm / "bin").mkdir(parents=True)
+    (rocm / "bin" / "hipcc").write_text("#!/bin/sh\n")
+    (rocm / "lib" / "cmake" / "hip").mkdir(parents=True)
+    (rocm / "lib" / "cmake" / "hip" / "hip-config.cmake").write_text("# fake")
+    if version is not None:
+        (rocm / ".info").mkdir(parents=True)
+        (rocm / ".info" / "version").write_text(version + "\n")
+    return rocm
+
+
+def test_detect_rocm_version_from_info_file(monkeypatch, tmp_path):
+    rocm = _fake_rocm_versioned(tmp_path, "rocm", version="7.2.4")
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() == "7.2.4"
+
+
+def test_detect_rocm_version_from_dir_name(monkeypatch, tmp_path):
+    # No .info/version, but a versioned install dir name -> parsed from the path.
+    rocm = _fake_rocm_versioned(tmp_path, "rocm-6.4.2", version=None)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() == "6.4.2"
+
+
+def test_detect_rocm_version_info_file_wins_over_dir_name(monkeypatch, tmp_path):
+    # .info/version is authoritative even when the dir name disagrees.
+    rocm = _fake_rocm_versioned(tmp_path, "rocm-9.9.9", version="7.2.4")
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() == "7.2.4"
+
+
+def test_detect_rocm_version_ignores_malformed_info_file(monkeypatch, tmp_path):
+    # A non-numeric .info/version falls back to the dir name (or None).
+    rocm = _fake_rocm_versioned(tmp_path, "rocm", version="not-a-version")
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_version() is None
+
+
+def test_detect_rocm_version_none_without_rocm(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda t: None)
+    assert build_gunrock.detect_rocm_version() is None
+
+
+def _ns(extra_cmake=None, rocm_ref=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(extra_cmake=extra_cmake or [], rocm_ref=rocm_ref)
+
+
+def test_resolve_rocm_ref_auto_detect(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "7.2.4")
+    assert build_gunrock.resolve_rocm_ref(_ns()) == "rocm-7.2.4"
+    assert "Auto-detected ROCm 7.2.4" in capsys.readouterr().out
+
+
+def test_resolve_rocm_ref_explicit_flag_wins(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "7.2.4")
+    assert build_gunrock.resolve_rocm_ref(_ns(rocm_ref="rocm-7.0.1")) == "rocm-7.0.1"
+    # The explicit flag suppresses the auto-detect message.
+    assert "Auto-detected" not in capsys.readouterr().out
+
+
+def test_resolve_rocm_ref_extra_cmake_wins(monkeypatch):
+    # An explicit -DROCM_LIBRARIES_REF already in extra_cmake is respected as-is
+    # (resolve returns None so build() does not append a duplicate).
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "7.2.4")
+    assert (
+        build_gunrock.resolve_rocm_ref(_ns(extra_cmake=["-DROCM_LIBRARIES_REF=rocm-7.1.1"])) is None
+    )
+
+
+def test_resolve_rocm_ref_non7x_warns(monkeypatch, capsys):
+    # rocm-libraries only publishes rocm-7.x tags; a 6.x install still yields
+    # rocm-<ver> (closest intent) but with a warning that the tag may not exist.
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: "6.4.2")
+    assert build_gunrock.resolve_rocm_ref(_ns()) == "rocm-6.4.2"
+    assert "may not exist" in capsys.readouterr().out
+
+
+def test_resolve_rocm_ref_undetected_warns(monkeypatch, capsys):
+    monkeypatch.setattr(build_gunrock, "detect_rocm_version", lambda: None)
+    assert build_gunrock.resolve_rocm_ref(_ns()) is None
+    assert "could not auto-detect" in capsys.readouterr().out
 
 
 def test_add_rocm_to_prefix_path_appends(monkeypatch, tmp_path, capsys):
@@ -542,7 +651,7 @@ def test_purge_stale_build_dir_nvidia_uses_cuda_compiler(tmp_path):
 
 
 def test_build_all_dispatches_detected_tools(monkeypatch, capsys):
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(
@@ -555,7 +664,7 @@ def test_build_all_dispatches_detected_tools(monkeypatch, capsys):
 
 
 def test_build_all_skips_gunrock_without_toolkit(monkeypatch, capsys):
-    _which(monkeypatch, {"cmake", "ninja", "patch"})
+    _which(monkeypatch, {"cmake", "patch"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(build_all.build_gunrock, "build", lambda args: calls.append("gunrock") or 0)
@@ -567,7 +676,7 @@ def test_build_all_skips_gunrock_without_toolkit(monkeypatch, capsys):
 
 
 def test_build_all_tool_filter(monkeypatch):
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(build_all.build_gunrock, "build", lambda args: calls.append("gunrock") or 0)
@@ -580,7 +689,7 @@ def test_build_all_tool_filter(monkeypatch):
 def test_build_all_dual_backend_builds_both(monkeypatch):
     # Both toolkits present (as on the self-hosted runner): gunrock is built
     # for EACH backend, into its own build dir.
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc", "hipcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc", "hipcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(
@@ -593,7 +702,7 @@ def test_build_all_dual_backend_builds_both(monkeypatch):
 
 
 def test_build_all_backend_filter_with_both_toolkits(monkeypatch):
-    _which(monkeypatch, {"cmake", "ninja", "patch", "nvcc", "hipcc"})
+    _which(monkeypatch, {"cmake", "patch", "nvcc", "hipcc"})
     calls = []
     monkeypatch.setattr(build_all.build_spla, "build", lambda args: calls.append("spla") or 0)
     monkeypatch.setattr(
@@ -606,11 +715,11 @@ def test_build_all_backend_filter_with_both_toolkits(monkeypatch):
 
 
 def test_build_all_preflight_failure(monkeypatch, capsys):
-    _which(monkeypatch, {"cmake"})  # ninja missing
+    _which(monkeypatch, set())  # cmake missing
     with pytest.raises(SystemExit) as exc:
         build_all.main([])
     assert exc.value.code == 1
-    assert "ninja" in capsys.readouterr().out
+    assert "cmake" in capsys.readouterr().out
 
 
 # --- GraphBLAS configure ------------------------------------------------------

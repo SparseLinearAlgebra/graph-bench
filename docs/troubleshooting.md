@@ -7,8 +7,6 @@ lists every missing tool and why it is needed. Install the named toolchain
 and re-run — the build stage resumes, so already-built tools are not
 rebuilt.
 
-- `ninja` missing → `sudo apt install ninja-build` (or your distro's
-  equivalent).
 - `nvcc` / `hipcc` missing → install the CUDA / ROCm toolkit. gunrock is
   then simply skipped by `build`/`run` until the toolkit is present.
 - `patch` missing → `sudo apt install patch`.

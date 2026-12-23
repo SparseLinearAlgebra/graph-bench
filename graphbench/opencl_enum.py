@@ -1,4 +1,4 @@
-"""Enumerate OpenCL platforms/devices AS SEEN BY THE SPLA BINARY.
+"""Enumerate OpenCL platforms/devices AS SEEN BY SPLA'S EMBEDDED ICD LOADER.
 
 spla statically links the Khronos ICD loader, which enumerates the vendor
 ICD files in raw readdir() order (unsorted). That order can differ from
@@ -8,30 +8,20 @@ can be stale. A stale mapping silently runs on the wrong device (or,
 worse, on a CPU-only platform spla falls back to CPU-only mode with
 `env: none` and no error).
 
-This module determines the authoritative mapping by running the actual
-spla `bfs` binary and parsing the `env:` line it prints. That is exactly
-what spla sees and uses - no dlopen/ctypes fragility.
+This module determines the authoritative mapping by running a small
+``opencl_enum`` tool built as part of spla (added by
+patches/spla-opencl-enum.patch) that links spla's own ICD loader. The tool
+drives ``spla::CLAccelerator::set_platform``/``set_device`` - the exact
+calls the runtime makes - and reports each platform/device together with
+the vendor code spla assigns (nvidia/amd/intel/img, or pocl_cpu for PoCL
+CPU devices, spla >= b7d2159, gh-235). Because it reuses spla's own logic,
+the result is authoritative: no graph file is needed, no algorithm runs,
+and a single process launch suffices. (The previous approach ran the full
+``bfs`` binary once per platform/device and parsed its ``env:`` line.)
 
-How it works
-------------
-On startup `spla::Library::get()` initializes the OpenCL accelerator with
-platform/device taken from the SPLA_OPENCL_PLATFORM / SPLA_OPENCL_DEVICE
-environment variables (default 0/0). spla's set_device prefers GPU-type
-devices and falls back to CPU devices (e.g. PoCL) when the platform has
-no GPU (spla >= b7d2159, gh-235); if the platform has no device at all,
-initialization fails and the library falls back to CPU-only, printing
-`env: none`.
-
-So probing platform p with SPLA_OPENCL_PLATFORM=p yields:
-  env: none                                      -> p has no device
-  env: OpenCL Acc <P> device: <D> vendor:<v> ... -> p has a device;
-      v in {nvidia, amd, intel, img} -> GPU, v == pocl_cpu -> PoCL CPU
-
-Device index d > 0 on a working platform is probed with --device=d; if
-the resulting env line is unchanged (stale), device d does not exist.
-
-Probes run with --run-cpu=false --run-gpu=false on a tiny graph, so they
-never execute an algorithm and finish in well under a second.
+The tool prints tab-separated lines, one per platform and per device:
+  P\t<platform_index>\t<platform_name>
+  D\t<platform_index>\t<device_index>\t<device_name>\t<vendor_code>
 
 Used by:
   - graphbench opencl  (human-readable table / hosts.json audit)
@@ -41,23 +31,15 @@ Used by:
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 from pathlib import Path
 
 from . import config, hostmatch
 
-MAX_PLATFORMS = 8
-MAX_DEVICES = 4
-PROBE_TIMEOUT = 60  # seconds; a hung probe counts as "no device"
+ENUM_TIMEOUT = 60  # seconds; a hung enumeration is a hard error
 
 GPU_VENDORS = ("nvidia", "amd", "intel", "img")
 POCL_VENDOR = "pocl_cpu"  # spla's vendor code for PoCL CPU devices
-
-ENV_RE = re.compile(
-    r"^env: OpenCL Acc (?P<platform>.+) device: (?P<device>.+) "
-    r"vendor:(?P<vendor>\S+) mcu:\d+ wave:\d+ mwgs:\d+\s*$"
-)
 
 
 class OpenCLEnumError(Exception):
@@ -65,7 +47,13 @@ class OpenCLEnumError(Exception):
 
 
 def find_spla_bin(repo_root: Path) -> Path:
-    """Path to the spla bfs binary (honors BENCH_DRIVER_SPLA like the driver)."""
+    """Path to the spla bfs binary (honors BENCH_DRIVER_SPLA like the driver).
+
+    Used as the "is spla built" gate: if bfs is present, spla can run, so the
+    OpenCL mapping MUST be verified. (A missing opencl_enum binary then makes
+    enumerate() raise, which the caller turns into a hard exit - never run
+    spla on an unverified device.)
+    """
     try:
         exec_dir = Path(os.environ["BENCH_DRIVER_SPLA"])
     except KeyError:
@@ -76,75 +64,84 @@ def find_spla_bin(repo_root: Path) -> Path:
     return bin_path
 
 
-def _probe(repo_root: Path, platform: int, device: int) -> str | None:
-    """Run one probe; return the raw `env:` line, or None on failure/timeout."""
-    bin_path = find_spla_bin(repo_root)
-    graph = config.DATASET / "synth1k.mtx"
-    if not graph.exists():
-        raise OpenCLEnumError(f"probe graph not found: {graph}")
-    env = dict(os.environ)
-    env["SPLA_OPENCL_PLATFORM"] = str(platform)
-    env["SPLA_OPENCL_DEVICE"] = "0"
+def find_enum_bin(repo_root: Path) -> Path:
+    """Path to the opencl_enum binary (honors BENCH_DRIVER_SPLA like the driver).
+
+    The device-enumeration tool built as part of spla (see
+    patches/spla-opencl-enum.patch); it links spla's own ICD loader, so it
+    reports the authoritative platform/device order.
+    """
+    try:
+        exec_dir = Path(os.environ["BENCH_DRIVER_SPLA"])
+    except KeyError:
+        exec_dir = repo_root / "deps" / "spla" / "build"
+    bin_path = exec_dir / ("opencl_enum" + config.EXECUTABLE_EXT)
+    if not bin_path.exists():
+        raise OpenCLEnumError(f"opencl_enum binary not found: {bin_path} (build spla first)")
+    return bin_path
+
+
+def _run_enum(repo_root: Path) -> str:
+    """Run the opencl_enum tool once; return its stdout.
+
+    Raises OpenCLEnumError if the binary is missing, times out, or exits
+    non-zero. A successful run with no platforms yields empty stdout (parsed
+    to an empty mapping by the caller) - that is a valid "no OpenCL" result,
+    not an error.
+    """
+    bin_path = find_enum_bin(repo_root)
     try:
         proc = subprocess.run(
-            [
-                str(bin_path),
-                f"--mtxpath={graph}",
-                f"--platform={platform}",
-                f"--device={device}",
-                "--niters=1",
-                "--run-cpu=false",
-                "--run-gpu=false",
-            ],
+            [str(bin_path)],
             capture_output=True,
             text=True,
-            timeout=PROBE_TIMEOUT,
-            env=env,
+            timeout=ENUM_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        return None
+        raise OpenCLEnumError(f"opencl_enum timed out after {ENUM_TIMEOUT}s") from None
     if proc.returncode != 0:
-        return None
-    for line in (proc.stdout + proc.stderr).splitlines():
-        if line.startswith("env: "):
-            return line
-    return None
+        detail = (proc.stderr or proc.stdout).strip()[:200]
+        raise OpenCLEnumError(f"opencl_enum exited with code {proc.returncode}: {detail}")
+    return proc.stdout
 
 
-def _parse_env(line: str | None):
-    """Parse an env line; return (platform_name, device_name, vendor) or None."""
-    if line is None or line == "env: none":
-        return None
-    m = ENV_RE.match(line)
-    if not m:
-        return None
-    return m.group("platform"), m.group("device"), m.group("vendor")
+def _parse_enum_output(text: str):
+    """Parse opencl_enum's tab-separated output into the mapping structure.
+
+    Lines are ``P\\t<pidx>\\t<platform_name>`` and
+    ``D\\t<pidx>\\t<didx>\\t<device_name>\\t<vendor_code>``. Platforms are
+    returned in the order the tool emitted them (spla's ICD-loader order),
+    restricted to those with at least one device.
+    """
+    platforms: dict[int, dict] = {}
+    order: list[int] = []
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if not parts or not parts[0]:
+            continue
+        if parts[0] == "P" and len(parts) >= 3:
+            pidx = int(parts[1])
+            if pidx not in platforms:
+                platforms[pidx] = {"platform": pidx, "name": parts[2], "devices": []}
+                order.append(pidx)
+        elif parts[0] == "D" and len(parts) >= 5:
+            pidx = int(parts[1])
+            plat = platforms.get(pidx)
+            if plat is None:  # defensive: a D line with no preceding P line
+                plat = {"platform": pidx, "name": "", "devices": []}
+                platforms[pidx] = plat
+                order.append(pidx)
+            plat["devices"].append({"device": int(parts[2]), "name": parts[3], "vendor": parts[4]})
+    return [platforms[p] for p in order if platforms[p]["devices"]]
 
 
 def enumerate(repo_root: Path):
     """Return [{platform, name, devices: [{device, name, vendor}]}] for every
-    platform that has at least one device, as seen by the spla binary.
-    GPU devices carry vendor in {nvidia, amd, intel, img}; PoCL CPU
-    devices carry vendor 'pocl_cpu' (spla >= b7d2159, gh-235)."""
-    mapping = []
-    for p in range(MAX_PLATFORMS):
-        line0 = _probe(repo_root, p, 0)
-        parsed = _parse_env(line0)
-        if parsed is None:
-            continue
-        platform_name, dev0_name, vendor = parsed
-        devices = [{"device": 0, "name": dev0_name, "vendor": vendor}]
-        prev_line = line0
-        for d in range(1, MAX_DEVICES):
-            line = _probe(repo_root, p, d)
-            parsed_d = _parse_env(line)
-            # stale env line (== device 0) or probe failure -> no such device
-            if parsed_d is None or line == prev_line:
-                break
-            devices.append({"device": d, "name": parsed_d[1], "vendor": parsed_d[2]})
-            prev_line = line
-        mapping.append({"platform": p, "name": platform_name, "devices": devices})
-    return mapping
+    platform that has at least one device, as seen by spla's embedded ICD
+    loader (the authoritative order). GPU devices carry vendor in
+    {nvidia, amd, intel, img}; PoCL CPU devices carry vendor 'pocl_cpu'
+    (spla >= b7d2159, gh-235)."""
+    return _parse_enum_output(_run_enum(repo_root))
 
 
 def lookup(mapping, platform: int, device: int):

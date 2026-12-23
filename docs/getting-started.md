@@ -9,7 +9,7 @@ is missing:
 
 | Tool | Toolchain | Notes |
 |:-----|:----------|:------|
-| spla | `cmake`, `ninja`, an OpenCL ICD | the ICD is a GPU vendor driver (NVIDIA/AMD/Intel) and/or [PoCL](https://portablecl.org/) for the CPU device |
+| spla | `cmake`, an OpenCL ICD | the ICD is a GPU vendor driver (NVIDIA/AMD/Intel) and/or [PoCL](https://portablecl.org/) for the CPU device |
 | gunrock | `cmake`, `patch`, `nvcc` (CUDA) and/or `hipcc` (ROCm) | one build per detected toolkit; both when both are present |
 | lagraph | `cmake`, a C compiler | SuiteSparse:GraphBLAS is cloned and built automatically on first run |
 
