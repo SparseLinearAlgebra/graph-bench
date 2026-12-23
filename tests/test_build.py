@@ -73,6 +73,26 @@ def test_detect_hip_arch(monkeypatch):
     assert build_gunrock.detect_hip_arch() == "gfx1031"
 
 
+def test_detect_hip_arch_letter_suffix(monkeypatch):
+    # Letter-suffixed gfx targets (gfx90a on MI100/MI200, gfx90c on MI250)
+    # must match too -- the old \bgfx\d+\b pattern required a digit at the
+    # end, so detection failed on those hosts.
+    rocminfo = (
+        "ROCm software version = 6.2.0\n"
+        "Agent 1\n\n  Name:                    gfx90a\n"
+        "  Target:                    gfx90a\n"
+    )
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: rocminfo)
+    assert build_gunrock.detect_hip_arch() == "gfx90a"
+    rocminfo = (
+        "ROCm software version = 6.4.0\n"
+        "Agent 1\n\n  Name:                    gfx90c\n"
+        "  Target:                    gfx90c\n"
+    )
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: rocminfo)
+    assert build_gunrock.detect_hip_arch() == "gfx90c"
+
+
 def test_detect_hip_arch_unavailable(monkeypatch):
     monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: None)
     assert build_gunrock.detect_hip_arch() is None
@@ -90,12 +110,59 @@ def test_resolve_arch_auto(monkeypatch, capsys):
     assert "Auto-detected" in capsys.readouterr().out
 
 
-def test_resolve_arch_fallback_warns(monkeypatch, capsys):
+def test_resolve_arch_fails_when_detection_fails(monkeypatch):
+    # No explicit --arch and detection impossible -> fail with an actionable
+    # error (a guessed arch compiles but cannot run on a newer GPU, e.g.
+    # Blackwell sm_121, so the old silent fallback was a trap).
     monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
-    assert build_gunrock.resolve_arch("nvidia", None) == "70"
+    with pytest.raises(build_gunrock.ArchDetectionError) as exc:
+        build_gunrock.resolve_arch("nvidia", None)
+    msg = str(exc.value)
+    assert "--arch" in msg
+    assert "121" in msg  # concrete Blackwell example
+    assert "gfx90a" in msg  # concrete AMD example
     monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: None)
-    assert build_gunrock.resolve_arch("amd", None) == "gfx90a"
-    assert "warning" in capsys.readouterr().out
+    with pytest.raises(build_gunrock.ArchDetectionError):
+        build_gunrock.resolve_arch("amd", None)
+
+
+def test_resolve_arch_explicit_wins_when_detection_fails(monkeypatch):
+    # An explicit --arch always wins, even when auto-detection is impossible.
+    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
+    assert build_gunrock.resolve_arch("nvidia", "121") == "121"
+    monkeypatch.setattr(build_gunrock, "detect_hip_arch", lambda: None)
+    assert build_gunrock.resolve_arch("amd", "gfx90a") == "gfx90a"
+
+
+def test_build_fails_before_cmake_when_arch_undetected(monkeypatch, capsys):
+    # build() converts the detection failure into a clean error BEFORE
+    # invoking CMake (no guessed-arch build that later fails at runtime).
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(preflight, "check_tools", lambda tools: None)
+    monkeypatch.setattr(build_gunrock, "apply_patches", lambda: 0)
+    monkeypatch.setattr(build_gunrock, "_apply_msvc_stdcxxfs_patch", lambda: 0)
+    monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(build_gunrock, "detect_cuda_arch", lambda: None)
+
+    def no_cmake(*args, **kwargs):
+        raise AssertionError("cmake must not be invoked when the arch is undetected")
+
+    monkeypatch.setattr(build_gunrock.subprocess, "check_call", no_cmake)
+    args = SimpleNamespace(
+        backend="nvidia",
+        arch=None,
+        cc=None,
+        cxx=None,
+        cudacxx=None,
+        tests=None,
+        extra_cmake=[],
+        j=4,
+    )
+    assert build_gunrock.build(args) == 1
+    out = capsys.readouterr().out
+    assert "error" in out
+    assert "--arch" in out
 
 
 # --- build dir naming (A2 fix) ----------------------------------------------
@@ -147,6 +214,13 @@ def test_default_jobs_tracks_cpu_count(monkeypatch):
 def _run_cmd_by_tool(monkeypatch, mapping):
     """Mock _run_cmd to return mapping[cmd[0]] (None when the tool is absent)."""
     monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: mapping.get(cmd[0]))
+
+
+def _linux_x86_64(monkeypatch):
+    """Force the platform to Linux x86_64 so the GCC-table tests are
+    independent of the host running them (the check is platform-gated)."""
+    monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(build_gunrock.platform, "machine", lambda: "x86_64")
 
 
 def _fake_rocm(tmp_path, with_config=True):
@@ -315,6 +389,7 @@ def test_max_supported_gcc_table():
 def test_cuda_host_compat_incompatible(monkeypatch, capsys):
     # CUDA 12.0 (max GCC 11) + system GCC 13 -> the exact failure we hit on the
     # runner; must fail fast with an actionable message, not 100 nvcc errors.
+    _linux_x86_64(monkeypatch)
     _run_cmd_by_tool(
         monkeypatch,
         {
@@ -330,6 +405,7 @@ def test_cuda_host_compat_incompatible(monkeypatch, capsys):
 
 def test_cuda_host_compat_ok(monkeypatch):
     # CUDA 12.8 supports up to GCC 14, so GCC 13 is fine.
+    _linux_x86_64(monkeypatch)
     _run_cmd_by_tool(
         monkeypatch,
         {
@@ -341,6 +417,7 @@ def test_cuda_host_compat_ok(monkeypatch):
 
 
 def test_cuda_host_compat_skip_no_nvcc(monkeypatch):
+    _linux_x86_64(monkeypatch)
     _run_cmd_by_tool(monkeypatch, {})  # nvcc absent -> version undeterminable -> skip
     assert build_gunrock._check_cuda_host_compat({}) == 0
 
@@ -348,6 +425,7 @@ def test_cuda_host_compat_skip_no_nvcc(monkeypatch):
 def test_cuda_host_compat_respects_cudacxx(monkeypatch):
     # Default g++ (13) is incompatible with CUDA 12.0, but an explicit
     # CUDAHOSTCXX pointing at g++-11 (GCC 11) is compatible.
+    _linux_x86_64(monkeypatch)
     _run_cmd_by_tool(
         monkeypatch,
         {
@@ -358,6 +436,57 @@ def test_cuda_host_compat_respects_cudacxx(monkeypatch):
     )
     assert build_gunrock._check_cuda_host_compat({}) == 1
     assert build_gunrock._check_cuda_host_compat({"CUDAHOSTCXX": "g++-11"}) == 0
+
+
+def test_cuda_host_compat_skipped_on_non_linux(monkeypatch, capsys):
+    # The GCC table is Linux x86_64-only: on Windows (where nvcc uses MSVC as
+    # the host compiler) a MinGW g++ on PATH must not trigger a spurious
+    # failure, even though the same pair fails the table on Linux x86_64.
+    monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(build_gunrock.platform, "machine", lambda: "AMD64")
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.0, V12.0.140\n",
+            "g++": "g++ (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 13.2.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 0
+    assert "skipping" in capsys.readouterr().out
+
+
+def test_cuda_host_compat_skipped_on_non_x86_64(monkeypatch, capsys):
+    # ARM (e.g. NVIDIA DGX Spark / Jetson): a vendor-supported GCC+CUDA pair
+    # must not be rejected by the x86_64 table.
+    monkeypatch.setattr(build_gunrock.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(build_gunrock.platform, "machine", lambda: "aarch64")
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.0, V12.0.140\n",
+            "g++": "g++ (Ubuntu 13.3.0-6ubuntu2) 13.3.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 0
+    assert "skipping" in capsys.readouterr().out
+
+
+def test_cuda_host_compat_skipped_for_msvc_host(monkeypatch, capsys):
+    # MSVC (cl) as the effective host compiler: the GCC table is irrelevant,
+    # so the check is skipped even on Linux x86_64 (_gcc_major never consulted).
+    _linux_x86_64(monkeypatch)
+    _run_cmd_by_tool(
+        monkeypatch,
+        {"nvcc": "Cuda compilation tools, release 12.0, V12.0.140\n"},
+    )
+
+    def no_gcc_major(compiler):
+        raise AssertionError("_gcc_major must not be consulted for an MSVC host compiler")
+
+    monkeypatch.setattr(build_gunrock, "_gcc_major", no_gcc_major)
+    assert build_gunrock._check_cuda_host_compat({"CUDAHOSTCXX": "cl"}) == 0
+    assert build_gunrock._check_cuda_host_compat({"CUDAHOSTCXX": "C:/msvc/bin/cl.exe"}) == 0
+    assert "skipping" in capsys.readouterr().out
 
 
 # --- bundled rocprim/hipcub version headers (AMD sparse-checkout) -------------
@@ -753,3 +882,26 @@ def test_build_graphblas_configures_compact(monkeypatch, tmp_path):
     build_lagraph.build_graphblas(str(out), {}, 4, False)
     cmake_calls = [c for c in calls if c[0] == "cmake"]
     assert cmake_calls == [["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"]]
+
+
+# --- prebuilt GraphBLAS download guard (x86-64 only) --------------------------
+
+
+def test_gb_download_warns_on_arm(monkeypatch, capsys):
+    # The prebuilt conda-forge tarball is x86-64-only; on ARM (aarch64/arm64)
+    # the --gb_download path must warn loudly (but still let the user proceed).
+    for machine in ("aarch64", "arm64"):
+        monkeypatch.setattr(build_lagraph.platform, "machine", lambda m=machine: m)
+        assert build_lagraph.warn_if_prebuilt_unsupported() is True
+        out = capsys.readouterr().out
+        assert "WARNING" in out
+        assert machine in out
+        assert "--gb_build" in out
+
+
+def test_gb_download_no_warning_on_x86_64(monkeypatch, capsys):
+    # The x86-64 --gb_download path works exactly as before: no warning.
+    for machine in ("x86_64", "AMD64"):
+        monkeypatch.setattr(build_lagraph.platform, "machine", lambda m=machine: m)
+        assert build_lagraph.warn_if_prebuilt_unsupported() is False
+        assert capsys.readouterr().out == ""

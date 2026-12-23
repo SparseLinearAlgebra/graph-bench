@@ -6,6 +6,7 @@ HTTP is mocked (no network); disk/RAM probes are injected or mocked.
 import gzip
 import hashlib
 import io
+import urllib.error
 
 import pytest
 
@@ -34,15 +35,28 @@ def _entry(gid, data=None, md5=None, size=None):
 
 
 def _opener(payloads):
-    """Fake urlopen: returns BytesIO payloads in order (last one repeats)."""
+    """Fake urlopen: returns BytesIO payloads in order (last one repeats).
+    An element that is an exception instance is raised instead."""
     calls = []
 
-    def opener(url):
+    def opener(url, timeout=None):
         calls.append(url)
         payload = payloads[min(len(calls) - 1, len(payloads) - 1)]
-        return io.BytesIO(payload)
+        if isinstance(payload, BaseException):
+            raise payload
+        if isinstance(payload, (bytes, bytearray)):
+            return io.BytesIO(payload)
+        return payload  # response-like object (e.g. _Resp)
 
     return opener, calls
+
+
+class _Resp(io.BytesIO):
+    """BytesIO with a headers mapping, like a urlopen response."""
+
+    def __init__(self, data, content_length):
+        super().__init__(data)
+        self.headers = {"Content-Length": str(content_length)}
 
 
 def test_committed_manifest_shape():
@@ -140,6 +154,127 @@ def test_download_graph_corrupt_twice_fails(tmp_path):
     assert "MD5" in str(exc.value)
     assert len(calls) == 2  # original + one re-fetch, then fail
     assert not (tmp_path / "g1.mtx").exists()
+
+
+# ---------------------------------------------------------------------------
+# fetch(): timeout, retry on transient errors, Content-Length check
+# ---------------------------------------------------------------------------
+
+
+def test_fetch_passes_timeout_to_opener(tmp_path):
+    payload = _gz(SMALL)
+    seen = []
+
+    def opener(url, timeout=None):
+        seen.append(timeout)
+        return io.BytesIO(payload)
+
+    dest = tmp_path / "g1.mtx.gz"
+    download.fetch("https://example.org/g1.mtx.gz", dest, opener=opener)
+    assert seen == [download.FETCH_TIMEOUT]
+    assert dest.read_bytes() == payload
+
+
+def test_fetch_retries_transient_errors_then_succeeds(tmp_path, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
+    payload = _gz(SMALL)
+    opener, calls = _opener(
+        [
+            urllib.error.URLError("connection reset by peer"),
+            ConnectionError("network unreachable"),
+            payload,
+        ]
+    )
+    dest = tmp_path / "g1.mtx.gz"
+    download.fetch("https://example.org/g1.mtx.gz", dest, opener=opener)
+    assert len(calls) == 3  # two failures, then success
+    assert dest.read_bytes() == payload
+    assert sleeps == [download.RETRY_BACKOFF_S, 2 * download.RETRY_BACKOFF_S]
+    assert not dest.with_name(dest.name + ".part").exists()
+
+
+def test_fetch_timeout_retries_then_fails_cleanly(tmp_path, monkeypatch):
+    # A stalled connection must not hang: it raises after FETCH_ATTEMPTS
+    # attempts (with backoff) and leaves no file behind.
+    sleeps = []
+    monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
+    opener, calls = _opener([TimeoutError("timed out")])  # repeats
+    dest = tmp_path / "g1.mtx.gz"
+    with pytest.raises(TimeoutError):
+        download.fetch("https://example.org/g1.mtx.gz", dest, opener=opener)
+    assert len(calls) == download.FETCH_ATTEMPTS
+    assert sleeps == [download.RETRY_BACKOFF_S, 2 * download.RETRY_BACKOFF_S]
+    assert not dest.exists()
+    assert not dest.with_name(dest.name + ".part").exists()  # no stale partial
+
+
+def test_fetch_http_404_fails_fast(tmp_path, monkeypatch):
+    # A definitive 4xx (except 429) is not retried.
+    sleeps = []
+    monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
+    opener, calls = _opener([urllib.error.HTTPError("u", 404, "Not Found", None, None)])
+    with pytest.raises(urllib.error.HTTPError):
+        download.fetch("https://example.org/g1.mtx.gz", tmp_path / "g1.mtx.gz", opener=opener)
+    assert len(calls) == 1
+    assert sleeps == []
+
+
+def test_fetch_http_503_and_429_are_retried(tmp_path, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
+    payload = _gz(SMALL)
+    opener, calls = _opener(
+        [
+            urllib.error.HTTPError("u", 503, "Service Unavailable", None, None),
+            urllib.error.HTTPError("u", 429, "Too Many Requests", None, None),
+            payload,
+        ]
+    )
+    dest = tmp_path / "g1.mtx.gz"
+    download.fetch("https://example.org/g1.mtx.gz", dest, opener=opener)
+    assert len(calls) == 3
+    assert dest.read_bytes() == payload
+    assert len(sleeps) == 2
+
+
+def test_fetch_wrong_content_length_fails_fast(tmp_path, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("time.sleep", lambda s: sleeps.append(s))
+    payload = _gz(SMALL)
+    opener, calls = _opener([_Resp(payload, len(payload) + 1)])
+    dest = tmp_path / "g1.mtx.gz"
+    with pytest.raises(RuntimeError) as exc:
+        download.fetch(
+            "https://example.org/g1.mtx.gz", dest, expected_size=len(payload), opener=opener
+        )
+    assert "Content-Length" in str(exc.value)
+    assert len(calls) == 1  # definitive mismatch: no retry
+    assert sleeps == []
+    assert not dest.exists()
+    assert not dest.with_name(dest.name + ".part").exists()
+
+
+def test_fetch_matching_content_length_ok(tmp_path):
+    payload = _gz(SMALL)
+    opener, _ = _opener([_Resp(payload, len(payload))])
+    dest = tmp_path / "g1.mtx.gz"
+    download.fetch("https://example.org/g1.mtx.gz", dest, expected_size=len(payload), opener=opener)
+    assert dest.read_bytes() == payload
+
+
+def test_download_graph_fails_fast_on_content_length_mismatch(tmp_path):
+    # The manifest size is threaded into fetch: a wrong-length body fails
+    # before the body is streamed/hashed.
+    m = _manifest({"g1": _entry("g1")})
+    payload = _gz(SMALL)
+    opener, calls = _opener([_Resp(payload, 12345)])
+    with pytest.raises(RuntimeError) as exc:
+        download.download_graph(
+            "g1", manifest=m, cache_dir=tmp_path / "cache", dataset_dir=tmp_path, opener=opener
+        )
+    assert "Content-Length" in str(exc.value)
+    assert len(calls) == 1
 
 
 def test_free_ram_gb_parses_meminfo(tmp_path):

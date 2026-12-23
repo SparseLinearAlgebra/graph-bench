@@ -486,7 +486,17 @@ def main(argv=None):
         _prepare_graphs(missing)
 
     # 4. Bench (resume from the per-host working file unless --rerun).
-    graphs = {algo: feasible for algo in algos}
+    # By default respect the per-algo catalog, which deliberately excludes
+    # OOM-prone cells (e.g. tc on twitter7 / mycielskian19). `feasible` is the
+    # union over algos, so assigning it wholesale to every algo would bench
+    # cells outside that algo's catalog. An explicit --graph overrides the
+    # catalog: the user asked for that specific cell, so run it for every
+    # requested algo (matching `bench`'s behavior).
+    if args.graph is None:
+        catalog_ids = {algo: {g.id for g in dataset.GRAPHS[algo]} for algo in algos}
+        graphs = {algo: [g for g in feasible if g.id in catalog_ids[algo]] for algo in algos}
+    else:
+        graphs = {algo: feasible for algo in algos}
     params = {
         "num_iterations": args.num_iterations,
         "source": args.source,

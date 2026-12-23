@@ -8,6 +8,7 @@ Exits non-zero if any problem is found.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +22,9 @@ ALGOS = {"bfs", "sssp", "pr", "tc"}
 STATUSES = {"ok", "error", "skipped"}
 NUMERIC_FIELDS = ("warmup_ms", "avg_ms", "sd_ms", "min_ms", "max_ms")
 REQUIRED_RECORD_FIELDS = ("ts", "host", "device", "tool", "algo", "graph", "status")
+# Canonical ts format (stats.utc_now_iso): strict ISO-8601 UTC, second
+# precision. A malformed ts also breaks merge's latest-ts ranking.
+TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 
 def validate_hosts(doc):
@@ -39,6 +43,7 @@ def validate_hosts(doc):
             errors.append(f"hosts.json: host '{hid}' has no devices")
             continue
         seen_devs = set()
+        seen_opencl: dict[tuple[int, int], str] = {}
         for d in devices:
             did = d.get("id", "<no id>")
             for f in ("id", "vendor", "type", "name"):
@@ -77,6 +82,17 @@ def validate_hosts(doc):
                         errors.append(
                             f"hosts.json: host '{hid}' device '{did}' opencl.{f} must be int"
                         )
+                # Two devices must not point at the same physical OpenCL
+                # device (same platform + device indices).
+                if isinstance(oc.get("platform"), int) and isinstance(oc.get("device"), int):
+                    oc_key = (oc["platform"], oc["device"])
+                    if oc_key in seen_opencl:
+                        errors.append(
+                            f"hosts.json: host '{hid}' device '{did}' duplicates opencl "
+                            f"(platform, device) {oc_key!r} of device '{seen_opencl[oc_key]}'"
+                        )
+                    else:
+                        seen_opencl[oc_key] = did
                 # spla targets both GPU devices and PoCL CPU devices
                 # (spla >= b7d2159, gh-235), so opencl mappings are valid
                 # on any device type.
@@ -87,17 +103,44 @@ def validate_runs(runs, hosts):
     errors = []
     hosts_by_id = {h.get("id"): h for h in hosts}
     graphs = set(dataset.GRAPHS_DATA.keys())
+    seen_keys: dict[tuple[object, ...], int] = {}
     for i, r in enumerate(runs, start=1):
         where = f"runs.jsonl line {i}"
         for f in REQUIRED_RECORD_FIELDS:
             if f not in r:
                 errors.append(f"{where}: missing field '{f}'")
+        # Dedup invariant: at most one record per (host, device, tool, algo,
+        # graph); consumers resolve duplicates by latest ts, so the canonical
+        # file should never contain them.
+        key = (r.get("host"), r.get("device"), r.get("tool"), r.get("algo"), r.get("graph"))
+        if key in seen_keys:
+            errors.append(
+                f"{where}: duplicate key (host, device, tool, algo, graph) {key!r} "
+                f"(first seen at line {seen_keys[key]})"
+            )
+        else:
+            seen_keys[key] = i
         if r.get("host") not in hosts_by_id:
             errors.append(f"{where}: unknown host '{r.get('host')}'")
         else:
-            dev_ids = {d.get("id") for d in hosts_by_id[r["host"]].get("devices", [])}
-            if r.get("device") not in dev_ids:
+            devices_by_id = {d.get("id"): d for d in hosts_by_id[r["host"]].get("devices", [])}
+            device = devices_by_id.get(r.get("device"))
+            if device is None:
                 errors.append(f"{where}: host '{r['host']}' has no device '{r.get('device')}'")
+            else:
+                # Tool/device applicability: lagraph is CPU-only (it runs on
+                # the native host CPU, never on a GPU or PoCL device); spla
+                # needs the device's opencl mapping to target it.
+                if r.get("tool") == "lagraph" and r.get("device") != "host-cpu":
+                    errors.append(
+                        f"{where}: lagraph is CPU-only: device must be 'host-cpu', "
+                        f"got '{r.get('device')}'"
+                    )
+                if r.get("tool") == "spla" and "opencl" not in device:
+                    errors.append(
+                        f"{where}: spla requires an opencl mapping, but host '{r['host']}' "
+                        f"device '{r.get('device')}' has none"
+                    )
         if r.get("tool") not in TOOLS:
             errors.append(f"{where}: unknown tool '{r.get('tool')}'")
         if r.get("algo") not in ALGOS:
@@ -111,6 +154,15 @@ def validate_runs(runs, hosts):
                 v = r.get(f)
                 if not isinstance(v, (int, float)) or isinstance(v, bool) or v < 0:
                     errors.append(f"{where}: field '{f}' must be a non-negative number, got {v!r}")
+        if r.get("status") in ("error", "skipped") and "error" not in r:
+            errors.append(
+                f"{where}: status '{r.get('status')}' record is missing the 'error' field"
+            )
+        ts = r.get("ts")
+        if "ts" in r and not (isinstance(ts, str) and TS_RE.fullmatch(ts)):
+            errors.append(
+                f"{where}: ts must be an ISO-8601 UTC timestamp (YYYY-MM-DDTHH:MM:SSZ), got {ts!r}"
+            )
     return errors
 
 
