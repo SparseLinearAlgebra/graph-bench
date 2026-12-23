@@ -107,3 +107,28 @@ an RX 6750 XT).
 - **nvidia-smi works but CUDA apps fail** → driver/CUDA toolkit version
   skew; check `nvidia-smi`'s "Driver Version" against the installed CUDA
   toolkit.
+
+## AMD/gunrock ROCm build failure
+
+Symptom: the AMD (HIP) gunrock build fails inside rocthrust/rocPRIM/hipCUB
+with `use of undeclared identifier '__CUDA_ARCH__'` / `__HIP_DEVICE_COMPILE__`,
+or host-only calls (`throw`, `hipMalloc`, `std::system_error`) firing "compiling
+for gfxNNNN" (the device pass).
+
+Two distinct causes, both handled automatically by `graphbench build gunrock`:
+
+- **`NV_IF_TARGET` host/device mis-routing.** rocthrust's `libcxx.h` includes
+  `<cuda/std/version>` before its own HIP-aware `nv/target.h`, so the
+  system-installed CCCL wins the shared `_NV__TARGET_MACROS` guard. That CCCL
+  detection only recognizes NVCC/NVC++/clang-CUDA; under clang-based HIP it
+  falls back to host-only, so `NV_IF_TARGET(NV_IS_HOST, …)` always takes the
+  host branch in device code. Fixed by
+  [`patches/rocm-libraries-hip-nv-if-target.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/rocm-libraries-hip-nv-if-target.patch),
+  which re-asserts the dispatch from `__HIP_DEVICE_COMPILE__` (defined only in
+  the device pass). Note `__CUDA_ARCH__` is **intentionally absent** from the
+  HIP device pass by design (clang gates it on `!LangOpts.HIP`) — it is not a
+  regression and downgrading ROCm does not change it.
+- **rocm-libraries / ROCm version skew.** The rocm-libraries sparse-checkout
+  (pinned by `gunrock-rocm-libraries-ref.patch`) must match the installed ROCm
+  runtime; a mismatch surfaces as `__hip_assert` / `__hip_bfloat162` errors.
+  Align the pin (`-DROCM_LIBRARIES_REF=rocm-X.Y.Z`) with the installed ROCm.

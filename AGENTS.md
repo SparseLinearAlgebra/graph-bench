@@ -46,7 +46,7 @@ hardware needs **no code changes** — just new records.
 | `site/` | Combined Pages site build dir: dashboard at `/`, docs at `/docs/` (**gitignored**). |
 | `.github/workflows/ci.yml` | CI: unit tests (3.10/3.15 matrix) + lint (ruff, mypy) + `mkdocs build --strict` on PRs. |
 | `.github/workflows/dashboard.yml` | CI: validate on PR; build + deploy the combined site (dashboard at `/`, docs at `/docs/`) to Pages on push-main. |
-| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push-main (build all tools + `graphbench smoke --fresh`). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
+| `.github/workflows/smoke.yml` | CI: self-hosted smoke bench on push to main/dev + PRs (`graphbench smoke --fresh`; incremental builds via the persistent workspace, no cache). Runner = the curated `i7-4790-gt1030-rx6750xt` host (gotcha #9). |
 | `.github/dependabot.yml` | Dependabot (weekly): gitsubmodule (`deps/`), `uv` (`uv.lock`), github-actions. |
 | `metafiles/smoke_expectations.json` | Expected-capability floor for the smoke runner (data, not code). |
 
@@ -156,11 +156,13 @@ One JSON object per line:
    with `git checkout` / `git submodule update`; that removes the
    instrumentation and the Gunrock bug fix. To change a tool, write a patch in
    `patches/`.
-2. **Patch application is split.** Only `gunrock-v2.2.0-atomic-fix.patch` is
-   auto-applied (by `build_gunrock.py`, idempotent). The three verification
-   patches (`spla-answer-dump`, `gunrock-answer-dump`, `lagraph-answer-check`)
-   are applied **on demand** for verify builds (`lagraph_verify.sh` automates
-   the LAGraph one).
+2. **Patch application is split.** Two gunrock patches are auto-applied by
+   `build_gunrock.py` (both idempotent): `gunrock-v2.2.0-atomic-fix.patch`
+   (all backends) and `gunrock-rocm-libraries-ref.patch` (AMD only; pins the
+   rocm-libraries sparse-checkout to a ROCm-matching release). The three
+   verification patches (`spla-answer-dump`, `gunrock-answer-dump`,
+   `lagraph-answer-check`) are applied **on demand** for verify builds
+   (`lagraph_verify.sh` automates the LAGraph one).
 3. **OpenCL platform indices are unstable.** spla statically links its own ICD
    loader, which enumerates vendor `.icd` files in raw `readdir()` order — this
    differs from `clinfo -l` (alphabetical) and can change between runs. A stale

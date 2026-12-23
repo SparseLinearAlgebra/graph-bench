@@ -1,29 +1,37 @@
 # Self-hosted smoke CI: pipeline regression test on the benchmark runner.
 #
-#   push to main / manual dispatch -> build all tools -> LAGraph
-#   verify-capable rebuild -> `graphbench smoke` (tiny graphs on every
-#   available cell + expected-capability floor, see
+#   push to main/dev / pull request / manual dispatch -> build all tools ->
+#   LAGraph verify-capable rebuild -> `graphbench smoke` (tiny graphs on
+#   every available cell + expected-capability floor, see
 #   metafiles/smoke_expectations.json).
 #
-# Modeled on spla's self-hosted workflow (checkout with submodules, path
-# filters). The runner is the only machine with the full GPU stack, so this
-# is where build + smoke verification happens (dev machines stay lean).
+# Modeled on spla's self-hosted workflow (checkout with submodules). The
+# runner is the only machine with the full GPU stack, so this is where build
+# + smoke verification happens (dev machines stay lean).
+#
+# PRs: fork PRs cannot run on self-hosted runners (GitHub restriction), but
+# this repo's workflow pushes branches directly, so every PR is eligible.
+#
+# No build cache: the runner's workspace is persistent across runs, so
+# `graphbench build` is incremental in the steady state (a few minutes).
+# A cold build (~30 min) only happens on a fresh/wiped workspace or after
+# a submodule bump -- acceptable for a single-machine self-hosted runner.
+# The build logic is still idempotent (graphblas/lagraph skip when their
+# outputs exist; spla/gunrock's cmake+ninja is a no-op on a consistent
+# tree; both patches apply idempotently), so re-runs stay cheap.
 
 name: smoke
 
 on:
+  # No path filter: the smoke runs on EVERY push to main/dev and every PR,
+  # so the merged/integrated state is always validated (not just pushes that
+  # happen to touch pipeline files). Feature branches are covered by the
+  # pull_request trigger, so they don't double-run here.
   push:
     branches:
       - main
-    paths:
-      - ".github/workflows/smoke.yml"
-      - "graphbench/**"
-      - "deps/**"
-      - "patches/**"
-      - "metafiles/**"
-      - "results/hosts.json"
-      - "pyproject.toml"
-      - "uv.lock"
+      - dev
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -34,11 +42,48 @@ jobs:
     # queues forever.
     runs-on: self-hosted
     timeout-minutes: 120
+    # The runner is a single machine: a new push to the same branch cancels
+    # the superseded run instead of letting stale runs queue.
+    concurrency:
+      group: smoke-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
+
+      # The runner's *ambient* PATH is not a reliable CI dependency: the
+      # runner snapshots PATH into a `.path` file at install (see the runner
+      # runbook) and that snapshot can go stale. So the workflow declares its
+      # own toolchain needs: prepend the standard bin dirs to GITHUB_PATH
+      # (applies to subsequent steps). Missing dirs are skipped, so a runner
+      # without a given toolkit just omits that backend.
+      - name: Set up GPU toolchain PATH
+        run: |
+          for d in /usr/local/cuda/bin /opt/rocm/bin; do
+            if [ -d "$d" ]; then echo "$d" >> "$GITHUB_PATH"; fi
+          done
+
+      # The smoke floor requires BOTH gunrock backends (nvcc for CUDA, hipcc
+      # for AMD). Fail fast with an actionable message if a toolchain is
+      # missing, instead of building for minutes and failing at the floor.
+      - name: Check GPU toolchain availability
+        run: |
+          missing=""
+          for t in nvcc hipcc; do
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GPU toolchain(s) on PATH:$missing"
+            echo "Expected the toolchains at /usr/local/cuda/bin (nvcc) and"
+            echo "/opt/rocm/bin (hipcc). Install the CUDA/ROCm toolkits on the"
+            echo "runner, or check those dirs exist (the step above adds them"
+            echo "to PATH only if present)."
+            exit 1
+          fi
+          echo "nvcc : $(command -v nvcc)"
+          echo "hipcc: $(command -v hipcc)"
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -51,6 +96,10 @@ jobs:
       # The floor requires lagraph verify-PASS, which needs the answer-check
       # instrumentation (LG_CHECK_RESULT=1 + ANSWER_DUMP). Apply the patch and
       # rebuild the 4 benchmark demos (mirrors scripts/lagraph_verify.sh).
+      # Grep-guarded: the persistent workspace keeps the tree patched across
+      # runs, so the patch is skipped then; the CMake reconfigure is cheap
+      # (seconds) and the existing object files make the demo rebuild
+      # incremental.
       - name: LAGraph verify-capable build (answer-check patch)
         run: |
           cd deps/lagraph

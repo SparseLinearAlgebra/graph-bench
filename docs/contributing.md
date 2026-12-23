@@ -44,8 +44,8 @@ Weekly, three ecosystems:
   `actions/*` updates are batched into one PR per cycle.
 
 Reviewing a submodule bump: read the upstream changelog between the pinned
-and proposed commits, re-run the self-hosted smoke (it path-triggers on
-`deps/**`), and watch the capability floor.
+and proposed commits, re-run the self-hosted smoke (it runs on every PR),
+and watch the capability floor.
 
 ## Adding a graph
 

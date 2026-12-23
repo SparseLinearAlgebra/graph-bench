@@ -5,12 +5,22 @@ Applies the v2.2.0 atomic fix (idempotent), auto-detects the target arch
 four algorithm targets into deps/gunrock/build-<backend>/ -- the directory
 the drivers and verify already look in. Gunrock v2.x builds exactly one
 backend at a time; a host with both toolkits gets one build per backend.
+
+Toolchain preflight: the NVIDIA backend fails fast when nvcc's version can't
+compile with the effective host C++ compiler (an incompatible pair otherwise
+surfaces as ~100 cryptic `__half`/avx512fp16intrin.h errors mid-build); the
+AMD backend derives the ROCm root from hipcc and adds it to CMAKE_PREFIX_PATH
+so find_package(hip) works on non-default ROCm prefixes, and ensures the
+bundled rocprim/hipcub version headers exist (gunrock's sparse-checkout
+fallback generates rocthrust's but not theirs).
 """
 
 import argparse
 import itertools
 import os
+import pathlib
 import re
+import shutil
 import subprocess
 
 from . import config, preflight
@@ -20,6 +30,14 @@ GUNROCK_TARGETS = ["bfs", "sssp", "pr", "tc"]
 GUNROCK_PATCH = config.ROOT / "patches" / "gunrock-v2.2.0-atomic-fix.patch"
 # Marker string that indicates the atomic fix is already present in math.hxx.
 _ATOMIC_FIX_MARKER = "defined(__HIP_DEVICE_COMPILE__) || defined(__CUDA_ARCH__)"
+# Pins the rocm-libraries sparse-checkout to a ROCm-matching release (AMD).
+GUNROCK_ROCM_REF_PATCH = config.ROOT / "patches" / "gunrock-rocm-libraries-ref.patch"
+# Marker indicating the ref-pinning patch is already present in the CMake.
+_ROCM_REF_MARKER = 'REF "${ROCM_LIBRARIES_REF}"'
+# Fixes rocthrust's NV_IF_TARGET host/device dispatch under clang-based HIP (AMD).
+GUNROCK_ROCM_NVIF_TARGET_PATCH = config.ROOT / "patches" / "rocm-libraries-hip-nv-if-target.patch"
+# Marker indicating the dispatch fix is already present in rocthrust's libcxx.h.
+_ROCM_NVIF_TARGET_MARKER = "HIP host/device dispatch fix."
 
 
 def _run_cmd(cmd):
@@ -66,6 +84,23 @@ def detect_hip_arch():
         return None
     m = re.search(r"\bgfx\d+\b", out)
     return m.group(0) if m else None
+
+
+def detect_rocm_root():
+    """ROCm install root derived from hipcc's resolved path, or None.
+
+    hipcc lives at ``<rocm>/bin/hipcc`` and the CMake config at
+    ``<rocm>/lib/cmake/hip/hip-config.cmake``. We verify the latter exists
+    before trusting the derived root, so a non-standard layout yields None
+    (and a downstream warning) rather than a silently-wrong CMAKE_PREFIX_PATH.
+    """
+    hipcc = shutil.which("hipcc")
+    if not hipcc:
+        return None
+    root = os.path.dirname(os.path.dirname(os.path.realpath(hipcc)))
+    if os.path.exists(os.path.join(root, "lib", "cmake", "hip", "hip-config.cmake")):
+        return root
+    return None
 
 
 def resolve_arch(backend: str, arch):
@@ -122,6 +157,320 @@ def apply_patches():
     return 0
 
 
+def _apply_rocm_ref_patch():
+    """Apply the rocm-libraries ref-pinning patch (idempotent, AMD backend).
+
+    Gunrock's FetchThrustCUB.cmake checks out the rocm-libraries monorepo at
+    'develop', which targets a newer ROCm and is incompatible with the runner's
+    ROCm (it uses __hip_assert / bfloat16 operators absent in older runtimes).
+    The patch pins the checkout to a release tag (rocm-7.2.4 by default,
+    overridable via -DROCM_LIBRARIES_REF) and drops the 'reuse existing clone'
+    guard so a stale 'develop' checkout in a persistent workspace is corrected.
+    """
+    cmake_file = GUNROCK_PATH / "cmake" / "FetchThrustCUB.cmake"
+    if not cmake_file.exists():
+        print(f"WARNING: {cmake_file} not found; skipping rocm ref patch")
+        return 0
+    if _ROCM_REF_MARKER in cmake_file.read_text():
+        print("rocm-libraries ref patch already applied; skipping")
+        return 0
+    if not GUNROCK_ROCM_REF_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_ROCM_REF_PATCH}")
+        return 1
+    print(f"Applying {GUNROCK_ROCM_REF_PATCH.name} to gunrock...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_ROCM_REF_PATCH)],
+        cwd=str(GUNROCK_PATH),
+        capture_output=True,
+        text=True,
+    )
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply rocm ref patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("rocm-libraries ref patch applied")
+    return 0
+
+
+def _apply_rocm_nv_if_target_patch():
+    """Fix rocthrust's NV_IF_TARGET host/device dispatch under clang-based HIP.
+
+    rocthrust's ``thrust/detail/config/libcxx.h`` includes ``<cuda/std/version>``
+    before its own HIP-aware ``nv/target.h``, so the system-installed CCCL wins
+    the shared ``_NV__TARGET_MACROS`` include guard. That CCCL detection only
+    recognizes NVCC / NVC++ / clang-CUDA (it requires ``__CUDA__`` and/or
+    ``__CUDA_ARCH__``); under clang-based HIP neither is defined, so it falls
+    back to host-only and ``NV_IF_TARGET(NV_IS_HOST, ...)`` always selects the
+    host branch -- even in the device pass -- instantiating host-only calls
+    (``throw``, ``hipMalloc``, ``hipGetLastError``, ...) in device code and
+    breaking the build. (``__CUDA_ARCH__`` is intentionally absent from the HIP
+    device pass by design; the CCCL simply does not know about
+    ``__HIP_DEVICE_COMPILE__``.)
+
+    The patch re-asserts the ``_NV_TARGET_BOOL___NV_IS_HOST/_DEVICE`` dispatch
+    values from ``__HIP_DEVICE_COMPILE__`` (defined only in the device pass).
+    It targets a file in the rocm-libraries sparse checkout, which exists only
+    after CMake configure, so this runs post-configure / pre-build. Idempotent;
+    a no-op when the sparse checkout is absent (the find_package path).
+    """
+    libcxx = (
+        GUNROCK_PATH
+        / "externals"
+        / "rocm_libraries-src"
+        / "projects"
+        / "rocthrust"
+        / "thrust"
+        / "detail"
+        / "config"
+        / "libcxx.h"
+    )
+    if not libcxx.is_file():
+        print("rocm-libraries sparse checkout not present; skipping NV_IF_TARGET patch")
+        return 0
+    if _ROCM_NVIF_TARGET_MARKER in libcxx.read_text(errors="replace"):
+        print("rocthrust NV_IF_TARGET dispatch fix already applied; skipping")
+        return 0
+    if not GUNROCK_ROCM_NVIF_TARGET_PATCH.exists():
+        print(f"ERROR: patch not found: {GUNROCK_ROCM_NVIF_TARGET_PATCH}")
+        return 1
+    # The patch paths are relative to the rocm-libraries clone root (the
+    # directory containing 'projects/').
+    src_root = next((p for p in libcxx.parents if (p / "projects").is_dir()), None)
+    if src_root is None:
+        print("WARNING: could not locate rocm-libraries clone root; skipping NV_IF_TARGET patch")
+        return 0
+    print(f"Applying {GUNROCK_ROCM_NVIF_TARGET_PATCH.name} to rocm-libraries...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(GUNROCK_ROCM_NVIF_TARGET_PATCH)],
+        cwd=str(src_root),
+        capture_output=True,
+        text=True,
+    )
+    # 0 = all hunks applied, 1 = some hunks already applied (safe with --forward)
+    if result.returncode not in (0, 1):
+        print("Failed to apply rocthrust NV_IF_TARGET patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("rocthrust NV_IF_TARGET dispatch fix applied")
+    return 0
+
+
+def _purge_stale_build_dir(bdir, backend):
+    """Wipe a build dir whose cached compiler no longer exists.
+
+    The self-hosted runner's workspace persists between runs. When the
+    toolchain changes (e.g. a ROCm upgrade removes /opt/rocm-6.4.2), a stale
+    CMakeCache.txt still points CMake at the old compiler and the configure
+    aborts with 'CMAKE_HIP_COMPILER ... is not a full path to an existing
+    compiler tool'. Detect that and wipe the build dir so CMake reconfigures
+    against the current toolchain. No-op when the build dir is absent or its
+    cached compiler still exists.
+    """
+    cache = bdir / "CMakeCache.txt"
+    if not cache.is_file():
+        return
+    key = "CMAKE_HIP_COMPILER" if backend == "amd" else "CMAKE_CUDA_COMPILER"
+    try:
+        text = cache.read_text(errors="replace")
+    except OSError:
+        return
+    m = re.search(rf"^{re.escape(key)}:FILEPATH=(.+)$", text, re.MULTILINE)
+    if not m:
+        return
+    compiler = m.group(1).strip()
+    if compiler and not os.path.exists(compiler):
+        print(
+            f"stale {backend} build dir: cached {key} '{compiler}' no longer exists; "
+            f"wiping {bdir} and reconfiguring"
+        )
+        shutil.rmtree(bdir, ignore_errors=True)
+
+
+def _max_supported_gcc(cuda_major, cuda_minor):
+    """Highest GCC major the given CUDA release supports as host compiler
+    (Linux x86_64), or None when unknown (the check is then skipped)."""
+    if cuda_major == 11:
+        return 11
+    if cuda_major == 12:
+        if cuda_minor <= 1:
+            return 11
+        if cuda_minor <= 5:
+            return 12
+        if cuda_minor <= 7:
+            return 13
+        return 14  # 12.8+
+    if cuda_major >= 13:
+        return 14
+    return None
+
+
+def _nvcc_version():
+    """(major, minor) parsed from `nvcc --version`, or None."""
+    out = _run_cmd(["nvcc", "--version"])
+    if not out:
+        return None
+    m = re.search(r"release (\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _gcc_major(compiler):
+    """Major version of a GCC/G++ host compiler, or None if not GCC / undeterminable."""
+    out = _run_cmd([compiler, "--version"])
+    if not out:
+        return None
+    first = out.splitlines()[0]
+    low = first.lower()
+    if "gcc" not in low and "g++" not in low:
+        return None  # not a GCC compiler (e.g. clang) -- skip the check
+    m = re.search(r"(\d+)\.\d+", first)
+    return int(m.group(1)) if m else None
+
+
+def _check_cuda_host_compat(env):
+    """Fail fast when nvcc cannot compile with the effective host C++ compiler.
+
+    An incompatible pair (e.g. CUDA 12.0 + GCC 13) otherwise surfaces as ~100
+    cryptic `__half`/avx512fp16intrin.h errors deep into the build. Returns 0
+    on OK or when a version can't be determined (skip), 1 on incompatible.
+    """
+    host_cc = env.get("CUDAHOSTCXX") or env.get("CXX") or "g++"
+    cuda = _nvcc_version()
+    if cuda is None:
+        return 0
+    host_major = _gcc_major(host_cc)
+    if host_major is None:
+        return 0
+    max_gcc = _max_supported_gcc(*cuda)
+    if max_gcc is None or host_major <= max_gcc:
+        return 0
+    print(
+        f"error: nvcc (CUDA {cuda[0]}.{cuda[1]}) does not support host compiler "
+        f"GCC {host_major} (max supported: GCC {max_gcc})."
+    )
+    print(f"  Effective host compiler: {host_cc}")
+    print("  Fix: use a newer CUDA toolkit (e.g. CUDA >= 12.6 supports GCC 13), or")
+    print("  point the build at a compatible host compiler via --cc/--cxx/--cudacxx.")
+    return 1
+
+
+def _add_rocm_to_prefix_path(env):
+    """Append the auto-detected ROCm root to CMAKE_PREFIX_PATH so Gunrock's
+    `find_package(hip)` can locate hip-config.cmake on non-default prefixes."""
+    root = detect_rocm_root()
+    if root is None:
+        print(
+            "warning: could not auto-detect the ROCm root from hipcc; if the AMD build "
+            'fails with "Could not find a package configuration file provided by '
+            '"hip", set CMAKE_PREFIX_PATH to your ROCm install (e.g. /opt/rocm)'
+        )
+        return
+    existing = env.get("CMAKE_PREFIX_PATH")
+    env["CMAKE_PREFIX_PATH"] = f"{existing}:{root}" if existing else root
+    print(f"ROCm root: {root} (added to CMAKE_PREFIX_PATH)")
+
+
+def _defines_single_int_version(path, lib):
+    """True if *path* exists and defines <lib>_VERSION as a bare integer token.
+
+    The bundled config.hpp token-pastes the version macro into an inline
+    namespace, so it must be a single integer (e.g. 300400), never an
+    expression (e.g. '2 * 100000 + 13 * 100 + 1'). Used to decide whether an
+    existing header is already correct or must be regenerated.
+    """
+    try:
+        content = path.read_text(errors="replace")
+    except OSError:
+        return False
+    return re.search(rf"^\s*#\s*define\s+{lib}_VERSION\s+\d+\s*$", content, re.M) is not None
+
+
+def _ensure_rocm_version_headers(externals=None):
+    """Ensure the bundled rocprim/hipcub version headers exist (AMD backend).
+
+    Gunrock's FetchThrustCUB.cmake sparse-checkout fallback generates
+    rocthrust_version.hpp but not the rocprim/hipcub siblings, so the bundled
+    config.hpp fails to compile ('hipcub_version.hpp file not found' /
+    'ROCPRIM_VERSION undeclared'). For each bundled <lib>/config.hpp that
+    includes <lib>_version.hpp, ensure that header exists next to it.
+
+    The version macro MUST be a single integer token (major*100000 + minor*100
+    + patch): the bundled develop-branch config.hpp token-pastes it into an
+    inline namespace (e.g. ROCPRIM_300400_NS), so an expression like
+    '2 * 100000 + 13 * 100 + 1' (the format of packaged version headers) breaks
+    the token-paste. We therefore never copy a system header; instead we render
+    the bundled <lib>_version.hpp.in template (mirroring gunrock's rocthrust
+    handling) or, if the template is absent, emit a minimal single-integer stub.
+    No-op when the sparse-checkout is absent (find_package path). An existing
+    header is kept only if it already defines the version as a single integer;
+    a stale header in the wrong (expression) format -- e.g. left behind in the
+    persistent self-hosted runner workspace by an earlier run -- is regenerated.
+    """
+    if externals is None:
+        externals = GUNROCK_PATH / "externals"
+    externals = pathlib.Path(externals)
+    if not externals.is_dir():
+        return
+    # Single-integer version, mirroring gunrock's rocthrust default. The value
+    # only feeds the inline-namespace name and any #if version guards, so a
+    # recent, realistic default suffices. 300400 == 3.4.0 (the example in the
+    # develop-branch config.hpp comment).
+    major, minor, patch = 3, 4, 0
+    number = major * 100000 + minor * 100 + patch
+    for lib in ("rocprim", "hipcub"):
+        LIB = lib.upper()
+        for config_hpp in externals.rglob(f"{lib}/config.hpp"):
+            try:
+                includes_ver = f"{lib}_version.hpp" in config_hpp.read_text(errors="replace")
+            except OSError:
+                continue
+            if not includes_ver:
+                continue  # this config.hpp does not pull in the version header
+            d = config_hpp.parent
+            ver_hpp = d / f"{lib}_version.hpp"
+            if _defines_single_int_version(ver_hpp, LIB):
+                continue  # already correct (cache restore or a prior run)
+            template = d / f"{lib}_version.hpp.in"
+            if template.is_file():
+                content = template.read_text(errors="replace")
+                # The version placeholders use the lowercase lib name; the
+                # hipcub CCCL placeholders are uppercase.
+                for key, val in (
+                    (f"@{lib}_VERSION_NUMBER@", str(number)),
+                    (f"@{lib}_VERSION_MAJOR@", str(major)),
+                    (f"@{lib}_VERSION_MINOR@", str(minor)),
+                    (f"@{lib}_VERSION_PATCH@", str(patch)),
+                    ("@HIPCUB_CCCL_VERSION_NUMBER@", "300003"),
+                    ("@HIPCUB_CCCL_VERSION_MAJOR@", "3"),
+                    ("@HIPCUB_CCCL_VERSION_MINOR@", "0"),
+                    ("@HIPCUB_CCCL_VERSION_PATCH@", "3"),
+                ):
+                    content = content.replace(key, val)
+                ver_hpp.write_text(content)
+                print(f"generated {lib}_version.hpp from template {template}")
+            else:
+                stub = (
+                    f"#ifndef {LIB}_VERSION_HPP_\n"
+                    f"#define {LIB}_VERSION_HPP_\n"
+                    f"#define {LIB}_VERSION {number}\n"
+                    f"#define {LIB}_VERSION_MAJOR {major}\n"
+                    f"#define {LIB}_VERSION_MINOR {minor}\n"
+                    f"#define {LIB}_VERSION_PATCH {patch}\n"
+                )
+                if lib == "hipcub":
+                    stub += (
+                        "#define HIPCUB_CCCL_VERSION 300003\n"
+                        "#define HIPCUB_CCCL_VERSION_MAJOR 3\n"
+                        "#define HIPCUB_CCCL_VERSION_MINOR 0\n"
+                        "#define HIPCUB_CCCL_VERSION_PATCH 3\n"
+                    )
+                stub += f"#endif // {LIB}_VERSION_HPP_\n"
+                ver_hpp.write_text(stub)
+                print(f"generated minimal {lib}_version.hpp stub at {ver_hpp}")
+
+
 def build(args):
     preflight.check_tools(
         {
@@ -132,8 +481,11 @@ def build(args):
     )
     if apply_patches() != 0:
         return 1
+    if args.backend == "amd" and _apply_rocm_ref_patch() != 0:
+        return 1
     arch = resolve_arch(args.backend, args.arch)
     bdir = build_dir(args.backend)
+    _purge_stale_build_dir(bdir, args.backend)
     try:
         env = os.environ.copy()
         if args.cc:
@@ -142,6 +494,13 @@ def build(args):
             env["CXX"] = args.cxx
         if args.cudacxx:
             env["CUDAHOSTCXX"] = args.cudacxx
+
+        # Backend-specific toolchain checks (fail fast with an actionable error).
+        if args.backend == "nvidia":
+            if _check_cuda_host_compat(env) != 0:
+                return 1
+        else:
+            _add_rocm_to_prefix_path(env)
 
         # Gunrock v2.x ("essentials") requires exactly one backend to be ON.
         if args.backend == "nvidia":
@@ -173,6 +532,10 @@ def build(args):
             ],
             env=env,
         )
+        if args.backend == "amd":
+            _ensure_rocm_version_headers()
+            if _apply_rocm_nv_if_target_patch() != 0:
+                return 1
         subprocess.check_call(
             ["cmake", "--build", str(bdir)]
             + list(itertools.chain(*[["-t", t] for t in GUNROCK_TARGETS]))
