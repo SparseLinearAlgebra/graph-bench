@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apply the lagraph verification patch (LG_CHECK_RESULT=1 + ANSWER_DUMP),
-# rebuild the 4 benchmark demos, and run verify.py --tool lagraph.
+# rebuild the 4 benchmark demos, and run graphbench verify --tool lagraph.
 # Usage: lagraph_verify.sh <host-id>
 set -eu
 HOST_ID=$1
@@ -20,5 +20,5 @@ rm -f CMakeCache.txt
 cmake .. -DGRAPHBLAS_INCLUDE_DIR=../../graphblas/Include \
          -DGRAPHBLAS_LIBRARY=../../graphblas/build/libgraphblas.so
 cmake --build . --target bfs_demo sssp_demo tc_demo gappagerank_demo -j"$(nproc)"
-cd "$ROOT/scripts"
-python3 verify.py --host "$HOST_ID" --device host-cpu --tool lagraph --niters 1
+cd "$ROOT"
+python3 -m graphbench verify --host "$HOST_ID" --device host-cpu --tool lagraph --niters 1

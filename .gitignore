@@ -1,6 +1,10 @@
 /.idea
 /a.out
 /**/__pycache__/
+# uv-managed virtualenv + tool caches
+/.venv/
+/.mypy_cache/
+/.ruff_cache/
 /dataset/*
 !/dataset/instructions.txt
 /**/*.csv
