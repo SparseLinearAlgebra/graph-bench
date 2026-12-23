@@ -6,7 +6,7 @@ Three tracks, in three workflows:
 |:---------|:------|:-----|:-----|
 | [`ci.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/ci.yml) | GitHub-hosted | every PR + push | unit tests (Python 3.10 + 3.15 matrix), lint (ruff check, ruff format, mypy), docs build (`mkdocs build --strict`) |
 | [`dashboard.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/dashboard.yml) | GitHub-hosted | PR: validate · push to `main` / manual: deploy | validate `results/`; build the combined site (dashboard at `/`, docs at `/docs/`) and deploy to GitHub Pages |
-| [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` (path-filtered) / manual | build all tools + `graphbench smoke --fresh` against the expected-capability floor |
+| [`smoke.yml`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/.github/workflows/smoke.yml) | **self-hosted** runner | push to `main` + `dev` + PRs (no path filter) / manual | build all tools (incremental via the persistent workspace) + `graphbench smoke --fresh` against the expected-capability floor |
 
 All steps run through `uv` with `--locked`, so a stale `uv.lock` fails the
 build (complements Dependabot's `uv.lock` tracking).
@@ -40,11 +40,34 @@ so build + smoke verification happen there; dev machines stay lean.
 
 - `runs-on: self-hosted` — the runner advertises the generic `self-hosted`
   **label**, not its hostname; matching anything else queues forever.
-- 120-minute timeout; path filters limit runs to pipeline-relevant changes
-  (`graphbench/**`, `deps/**`, `patches/**`, `metafiles/**`,
-  `results/hosts.json`, `pyproject.toml`, `uv.lock`, the workflow itself).
-- Steps: checkout (with submodules) → build all tools → **LAGraph
-  verify-capable rebuild** (apply
+- Triggers: push to `main` and `dev`, **pull requests**, and manual dispatch
+  — **no path filter**, so every push/PR runs the smoke and the merged /
+  integrated state is always validated (not just pushes that happen to touch
+  pipeline files). Feature branches are covered by the `pull_request`
+  trigger, so they don't double-run on the `push` trigger. Fork PRs can't
+  reach self-hosted runners (GitHub restriction); this repo pushes branches
+  directly, so every PR is eligible.
+- 120-minute timeout. `concurrency` (grouped per `github.ref`,
+  `cancel-in-progress: true`): a new push to the same branch cancels the
+  superseded run — the runner is a single machine, so stale runs must not
+  queue.
+- **No build cache:** the runner's workspace is persistent across runs, so
+  `graphbench build` is incremental in the steady state (a few minutes). A
+  cold build (~30 min) only happens on a fresh/wiped workspace or after a
+  submodule bump — acceptable for a single-machine self-hosted runner. The
+  build logic is idempotent (graphblas/lagraph skip when their outputs
+  exist; spla/gunrock's cmake+ninja is a no-op on a consistent tree; both
+  patches apply idempotently), so re-runs stay cheap.
+- **Toolchain PATH + preflight:** the runner's *ambient* PATH is not a
+  reliable CI dependency (the runner snapshots PATH into a `.path` file at
+  install, and that snapshot can go stale — see the runner runbook). So the
+  workflow declares its own needs: a step prepends `/usr/local/cuda/bin` +
+  `/opt/rocm/bin` to `GITHUB_PATH` (skipping missing dirs), and a preflight
+  step then checks that `nvcc` and `hipcc` resolve (the smoke floor requires
+  both gunrock backends), failing fast with an actionable message if not.
+- Steps: checkout (with submodules) → set up GPU toolchain PATH → check GPU
+  toolchain availability → build all tools → **LAGraph verify-capable
+  rebuild** (apply
   [`patches/lagraph-answer-check.patch`](https://github.com/SparseLinearAlgebra/graph-bench/blob/main/patches/lagraph-answer-check.patch),
   drop the stale CMake cache, rebuild the four benchmark demos — the floor
   requires lagraph verify-PASS) → **clean stale smoke results**

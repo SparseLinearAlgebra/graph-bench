@@ -1,5 +1,6 @@
 """Unit tests for build automation (backend/arch detection, build dir, preflight)."""
 
+import os
 import shutil
 
 import pytest
@@ -127,6 +128,414 @@ def test_preflight_partial(monkeypatch):
     _which(monkeypatch, {"cmake"})
     miss = preflight.missing({"ninja": "spla build", "cmake": "all builds"})
     assert miss == {"ninja": "spla build"}
+
+
+# --- toolchain preflight (CUDA/host-compiler, ROCm prefix) --------------------
+
+
+def _run_cmd_by_tool(monkeypatch, mapping):
+    """Mock _run_cmd to return mapping[cmd[0]] (None when the tool is absent)."""
+    monkeypatch.setattr(build_gunrock, "_run_cmd", lambda cmd: mapping.get(cmd[0]))
+
+
+def _fake_rocm(tmp_path, with_config=True):
+    """Create a minimal <tmp>/rocm layout; return the rocm root Path."""
+    rocm = tmp_path / "rocm"
+    (rocm / "bin").mkdir(parents=True)
+    (rocm / "bin" / "hipcc").write_text("#!/bin/sh\n")
+    if with_config:
+        (rocm / "lib" / "cmake" / "hip").mkdir(parents=True)
+        (rocm / "lib" / "cmake" / "hip" / "hip-config.cmake").write_text("# fake")
+    return rocm
+
+
+def test_detect_rocm_root(monkeypatch, tmp_path):
+    rocm = _fake_rocm(tmp_path)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_root() == os.path.realpath(str(rocm))
+
+
+def test_detect_rocm_root_no_config(monkeypatch, tmp_path):
+    # hipcc present but no hip-config.cmake under the derived root -> not trusted.
+    rocm = _fake_rocm(tmp_path, with_config=False)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    assert build_gunrock.detect_rocm_root() is None
+
+
+def test_detect_rocm_root_not_on_path(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda t: None)
+    assert build_gunrock.detect_rocm_root() is None
+
+
+def test_add_rocm_to_prefix_path_appends(monkeypatch, tmp_path, capsys):
+    rocm = _fake_rocm(tmp_path)
+    monkeypatch.setattr(
+        shutil, "which", lambda t: str(rocm / "bin" / "hipcc") if t == "hipcc" else None
+    )
+    env = {"CMAKE_PREFIX_PATH": "/existing"}
+    build_gunrock._add_rocm_to_prefix_path(env)
+    assert env["CMAKE_PREFIX_PATH"] == f"/existing:{os.path.realpath(str(rocm))}"
+    assert "ROCm root" in capsys.readouterr().out
+
+
+def test_add_rocm_to_prefix_path_warns_when_undetected(monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda t: None)
+    env = {}
+    build_gunrock._add_rocm_to_prefix_path(env)
+    assert "CMAKE_PREFIX_PATH" not in env
+    assert "warning" in capsys.readouterr().out
+
+
+def test_max_supported_gcc_table():
+    f = build_gunrock._max_supported_gcc
+    assert f(11, 8) == 11
+    assert f(12, 0) == 11
+    assert f(12, 1) == 11
+    assert f(12, 2) == 12
+    assert f(12, 5) == 12
+    assert f(12, 6) == 13
+    assert f(12, 7) == 13
+    assert f(12, 8) == 14
+    assert f(13, 0) == 14
+
+
+def test_cuda_host_compat_incompatible(monkeypatch, capsys):
+    # CUDA 12.0 (max GCC 11) + system GCC 13 -> the exact failure we hit on the
+    # runner; must fail fast with an actionable message, not 100 nvcc errors.
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.0, V12.0.140\n",
+            "g++": "g++ (Ubuntu 13.3.0-6ubuntu2) 13.3.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 1
+    out = capsys.readouterr().out
+    assert "does not support host compiler" in out
+    assert "GCC 13" in out
+
+
+def test_cuda_host_compat_ok(monkeypatch):
+    # CUDA 12.8 supports up to GCC 14, so GCC 13 is fine.
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.8, V12.8.93\n",
+            "g++": "g++ (Ubuntu 13.3.0-6ubuntu2) 13.3.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 0
+
+
+def test_cuda_host_compat_skip_no_nvcc(monkeypatch):
+    _run_cmd_by_tool(monkeypatch, {})  # nvcc absent -> version undeterminable -> skip
+    assert build_gunrock._check_cuda_host_compat({}) == 0
+
+
+def test_cuda_host_compat_respects_cudacxx(monkeypatch):
+    # Default g++ (13) is incompatible with CUDA 12.0, but an explicit
+    # CUDAHOSTCXX pointing at g++-11 (GCC 11) is compatible.
+    _run_cmd_by_tool(
+        monkeypatch,
+        {
+            "nvcc": "Cuda compilation tools, release 12.0, V12.0.140\n",
+            "g++": "g++ (Ubuntu 13.3.0) 13.3.0\n",
+            "g++-11": "g++-11 (Ubuntu 11.4.0) 11.4.0\n",
+        },
+    )
+    assert build_gunrock._check_cuda_host_compat({}) == 1
+    assert build_gunrock._check_cuda_host_compat({"CUDAHOSTCXX": "g++-11"}) == 0
+
+
+# --- bundled rocprim/hipcub version headers (AMD sparse-checkout) -------------
+
+
+def test_ensure_rocm_version_headers_stub_single_integer(tmp_path):
+    # config.hpp pulls in the version header but it is absent and no template
+    # exists -> a minimal stub is generated. The version macro MUST be a single
+    # integer token (the bundled config.hpp token-pastes it into an inline
+    # namespace), never an arithmetic expression.
+    externals = tmp_path / "externals"
+    inc = (
+        externals
+        / "rocm_libraries-src"
+        / "projects"
+        / "rocprim"
+        / "rocprim"
+        / "include"
+        / "rocprim"
+    )
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "rocprim_version.hpp"\n')
+    build_gunrock._ensure_rocm_version_headers(externals)
+    ver = inc / "rocprim_version.hpp"
+    assert ver.is_file()
+    text = ver.read_text()
+    assert "#define ROCPRIM_VERSION 300400" in text
+    # The version line must be a bare integer, not an expression.
+    ver_line = next(
+        line for line in text.splitlines() if line.startswith("#define ROCPRIM_VERSION ")
+    )
+    assert "*" not in ver_line and "+" not in ver_line
+
+
+def test_ensure_rocm_version_headers_renders_template(tmp_path):
+    # A bundled .hpp.in template is present -> it is rendered with a
+    # single-integer version (mirroring gunrock's rocthrust handling).
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
+    (inc / "hipcub_version.hpp.in").write_text(
+        "#define HIPCUB_VERSION @hipcub_VERSION_NUMBER@\n"
+        "#define HIPCUB_VERSION_MAJOR @hipcub_VERSION_MAJOR@\n"
+        "#define HIPCUB_CCCL_VERSION @HIPCUB_CCCL_VERSION_NUMBER@\n"
+    )
+    build_gunrock._ensure_rocm_version_headers(externals)
+    text = (inc / "hipcub_version.hpp").read_text()
+    assert "#define HIPCUB_VERSION 300400" in text
+    assert "#define HIPCUB_VERSION_MAJOR 3" in text
+    assert "#define HIPCUB_CCCL_VERSION 300003" in text
+    assert "@" not in text  # every placeholder was substituted
+
+
+def test_ensure_rocm_version_headers_stub_includes_cccl_for_hipcub(tmp_path):
+    # The hipcub stub must also define HIPCUB_CCCL_VERSION (the develop
+    # config.hpp references it); rocprim does not need it.
+    externals = tmp_path / "externals"
+    hinc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
+    rinc = externals / "y" / "rocprim" / "rocprim" / "include" / "rocprim"
+    hinc.mkdir(parents=True)
+    rinc.mkdir(parents=True)
+    (hinc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
+    (rinc / "config.hpp").write_text('#include "rocprim_version.hpp"\n')
+    build_gunrock._ensure_rocm_version_headers(externals)
+    assert "HIPCUB_CCCL_VERSION" in (hinc / "hipcub_version.hpp").read_text()
+    assert "CCCL" not in (rinc / "rocprim_version.hpp").read_text()
+
+
+def test_ensure_rocm_version_headers_noop_when_present(tmp_path):
+    # The header already exists with a single-integer version (e.g. cache
+    # restore or a prior run) -> left untouched.
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "hipcub" / "hipcub" / "include" / "hipcub"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "hipcub_version.hpp"\n')
+    (inc / "hipcub_version.hpp").write_text("#define HIPCUB_VERSION 1\n")
+    build_gunrock._ensure_rocm_version_headers(externals)
+    assert (inc / "hipcub_version.hpp").read_text() == "#define HIPCUB_VERSION 1\n"
+
+
+def test_ensure_rocm_version_headers_regenerates_stale_expression(tmp_path):
+    # A stale header in the wrong (expression) format -- e.g. left in the
+    # persistent runner workspace by an earlier system-copy run -- is detected
+    # and regenerated as a single integer.
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "rocprim" / "rocprim" / "include" / "rocprim"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text('#include "rocprim_version.hpp"\n')
+    (inc / "rocprim_version.hpp").write_text("#define ROCPRIM_VERSION 2 * 100000 + 13 * 100 + 1\n")
+    build_gunrock._ensure_rocm_version_headers(externals)
+    text = (inc / "rocprim_version.hpp").read_text()
+    assert "#define ROCPRIM_VERSION 300400" in text
+    assert "2 * 100000" not in text
+
+
+def test_ensure_rocm_version_headers_ignores_unrelated_config(tmp_path):
+    # A config.hpp that does NOT include the version header is ignored.
+    externals = tmp_path / "externals"
+    inc = externals / "x" / "rocprim" / "rocprim" / "include" / "rocprim"
+    inc.mkdir(parents=True)
+    (inc / "config.hpp").write_text("// no version include\n")
+    build_gunrock._ensure_rocm_version_headers(externals)
+    assert not (inc / "rocprim_version.hpp").exists()
+
+
+# --- rocm-libraries ref pinning (AMD) ----------------------------------------
+
+
+def test_apply_rocm_ref_patch_skips_when_marker_present(tmp_path, monkeypatch):
+    # Idempotency: the CMake already carries the pinned-ref marker (e.g. a
+    # persistent workspace from a prior run) -> the patch is not re-applied,
+    # and the patch file is never even consulted.
+    gunrock = tmp_path / "gunrock"
+    cmake = gunrock / "cmake"
+    cmake.mkdir(parents=True)
+    cmake_file = cmake / "FetchThrustCUB.cmake"
+    cmake_file.write_text('REF "${ROCM_LIBRARIES_REF}"\n')
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_ref_patch() == 0
+    assert cmake_file.read_text() == 'REF "${ROCM_LIBRARIES_REF}"\n'
+
+
+def test_apply_rocm_ref_patch_skips_when_cmake_absent(tmp_path, monkeypatch):
+    # No gunrock checkout (e.g. submodule not initialized) -> graceful no-op.
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_ref_patch() == 0
+
+
+def test_apply_rocm_ref_patch_errors_when_patch_missing(tmp_path, monkeypatch, capsys):
+    # The CMake needs the patch but the patch file is absent from the repo ->
+    # fail loudly (return 1) rather than silently build against the wrong ref.
+    gunrock = tmp_path / "gunrock"
+    cmake = gunrock / "cmake"
+    cmake.mkdir(parents=True)
+    (cmake / "FetchThrustCUB.cmake").write_text("REF develop\n")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_ref_patch() == 1
+    assert "patch not found" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("patch") is None, reason="patch(1) not available")
+def test_apply_rocm_ref_patch_applies(tmp_path, monkeypatch):
+    # A CMake still on 'develop' plus a present patch -> the patch is applied
+    # and the pinned-ref marker appears (the 'develop' ref is gone).
+    gunrock = tmp_path / "gunrock"
+    cmake = gunrock / "cmake"
+    cmake.mkdir(parents=True)
+    cmake_file = cmake / "FetchThrustCUB.cmake"
+    cmake_file.write_text("line1\nline2\n      REF develop\nline4\nline5\n")
+    patch_file = tmp_path / "ref.patch"
+    patch_file.write_text(
+        "--- a/cmake/FetchThrustCUB.cmake\n"
+        "+++ b/cmake/FetchThrustCUB.cmake\n"
+        "@@ -3 +3 @@\n"
+        "-      REF develop\n"
+        '+      REF "${ROCM_LIBRARIES_REF}"\n'
+    )
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", gunrock)
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_REF_PATCH", patch_file)
+    assert build_gunrock._apply_rocm_ref_patch() == 0
+    text = cmake_file.read_text()
+    assert 'REF "${ROCM_LIBRARIES_REF}"' in text
+    assert "REF develop" not in text
+
+
+# --- rocthrust NV_IF_TARGET host/device dispatch fix (clang-based HIP) -------
+
+
+def _nvif_libcxx(tmp_path):
+    libcxx = (
+        tmp_path
+        / "gunrock"
+        / "externals"
+        / "rocm_libraries-src"
+        / "projects"
+        / "rocthrust"
+        / "thrust"
+        / "detail"
+        / "config"
+        / "libcxx.h"
+    )
+    libcxx.parent.mkdir(parents=True)
+    return libcxx
+
+
+def test_apply_rocm_nv_if_target_patch_skips_when_marker_present(tmp_path, monkeypatch):
+    # Idempotency: libcxx.h already carries the dispatch-fix marker (e.g. a
+    # persistent workspace from a prior run) -> the patch is not re-applied,
+    # and the patch file is never even consulted.
+    libcxx = _nvif_libcxx(tmp_path)
+    libcxx.write_text("// HIP host/device dispatch fix.\n")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 0
+    assert libcxx.read_text() == "// HIP host/device dispatch fix.\n"
+
+
+def test_apply_rocm_nv_if_target_patch_skips_when_checkout_absent(tmp_path, monkeypatch):
+    # No rocm-libraries sparse checkout (the find_package path) -> graceful no-op.
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 0
+
+
+def test_apply_rocm_nv_if_target_patch_errors_when_patch_missing(tmp_path, monkeypatch, capsys):
+    # libcxx.h needs the patch but the patch file is absent from the repo ->
+    # fail loudly (return 1) rather than silently build against the broken dispatch.
+    libcxx = _nvif_libcxx(tmp_path)
+    libcxx.write_text("#include <cuda/std/version>\n")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", tmp_path / "missing.patch")
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 1
+    assert "patch not found" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("patch") is None, reason="patch(1) not available")
+def test_apply_rocm_nv_if_target_patch_applies(tmp_path, monkeypatch):
+    # A libcxx.h without the marker plus a present patch -> the patch is applied
+    # and the dispatch-fix marker appears.
+    libcxx = _nvif_libcxx(tmp_path)
+    libcxx.write_text("line1\nline2\nline3\n")
+    patch_file = tmp_path / "nvif.patch"
+    patch_file.write_text(
+        "--- a/projects/rocthrust/thrust/detail/config/libcxx.h\n"
+        "+++ b/projects/rocthrust/thrust/detail/config/libcxx.h\n"
+        "@@ -1,3 +1,4 @@\n"
+        " line1\n"
+        " line2\n"
+        " line3\n"
+        "+// HIP host/device dispatch fix.\n"
+    )
+    monkeypatch.setattr(build_gunrock, "GUNROCK_PATH", tmp_path / "gunrock")
+    monkeypatch.setattr(build_gunrock, "GUNROCK_ROCM_NVIF_TARGET_PATCH", patch_file)
+    assert build_gunrock._apply_rocm_nv_if_target_patch() == 0
+    assert "HIP host/device dispatch fix." in libcxx.read_text()
+
+
+# --- stale build-dir purge (persistent workspace + toolchain change) ---------
+
+
+def test_purge_stale_build_dir_wipes_when_compiler_missing(tmp_path):
+    # A persistent-workspace build dir whose cached compiler was removed by a
+    # toolchain upgrade (e.g. ROCm 6.4.2 -> 7.2.4) is wiped so CMake
+    # reconfigures against the current toolchain.
+    bdir = tmp_path / "build-amd"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(
+        "CMAKE_HIP_COMPILER:FILEPATH=/nonexistent/rocm-6.4.2/lib/llvm/bin/clang++\n"
+        "CMAKE_HIP_ARCHITECTURES:UNINITIALIZED=gfx1031\n"
+    )
+    (bdir / "artifact.o").write_text("x")
+    build_gunrock._purge_stale_build_dir(bdir, "amd")
+    assert not bdir.exists()
+
+
+def test_purge_stale_build_dir_keeps_when_compiler_exists(tmp_path):
+    # The cached compiler still exists -> the build dir is left intact (a
+    # normal incremental build).
+    bdir = tmp_path / "build-amd"
+    bdir.mkdir()
+    fake_compiler = tmp_path / "clang++"
+    fake_compiler.write_text("#!/bin/sh\n")
+    (bdir / "CMakeCache.txt").write_text(f"CMAKE_HIP_COMPILER:FILEPATH={fake_compiler}\n")
+    (bdir / "artifact.o").write_text("x")
+    build_gunrock._purge_stale_build_dir(bdir, "amd")
+    assert bdir.is_dir()
+    assert (bdir / "artifact.o").is_file()
+
+
+def test_purge_stale_build_dir_noop_when_absent(tmp_path):
+    # No build dir (fresh checkout) -> graceful no-op, no exception.
+    build_gunrock._purge_stale_build_dir(tmp_path / "build-amd", "amd")
+
+
+def test_purge_stale_build_dir_nvidia_uses_cuda_compiler(tmp_path):
+    # The nvidia backend keys off CMAKE_CUDA_COMPILER, not CMAKE_HIP_COMPILER.
+    bdir = tmp_path / "build-nvidia"
+    bdir.mkdir()
+    (bdir / "CMakeCache.txt").write_text(
+        "CMAKE_CUDA_COMPILER:FILEPATH=/nonexistent/cuda/bin/nvcc\n"
+    )
+    build_gunrock._purge_stale_build_dir(bdir, "nvidia")
+    assert not bdir.exists()
 
 
 # --- bare `graphbench build` dispatch ----------------------------------------
