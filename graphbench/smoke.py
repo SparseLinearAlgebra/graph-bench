@@ -27,7 +27,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import benchmark, config, dataset, run, stats, verify
+from . import benchmark, collect, config, dataset, opencl_enum, run, stats, verify
 
 EXPECTATIONS = config.METAFILES / "smoke_expectations.json"
 
@@ -118,6 +118,26 @@ def _ensure_smoke_data(graphs):
         prepare_dataset.cmd_convert(need_conv)
 
 
+def _save_host_devices(host):
+    """Write the host's (possibly updated) devices back to results/hosts.json."""
+    doc = json.loads(collect.HOSTS_FILE.read_text())
+    for h in doc["hosts"]:
+        if h.get("id") == host["id"]:
+            h["devices"] = host["devices"]
+            break
+    collect.HOSTS_FILE.write_text(json.dumps(doc, indent=2) + "\n")
+
+
+def bootstrap_opencl(host, mapping):
+    """Populate missing opencl mappings for the host from the enumerated
+    mapping (first run on a runner whose committed entry lacks them), and
+    persist the change to results/hosts.json. Returns the populated ids."""
+    populated = opencl_enum.populate_opencl(mapping, host)
+    if populated:
+        _save_host_devices(host)
+    return populated
+
+
 def _verify_cell(device, tool, graph, algos, niters, source, timeout):
     """Run the verify checks for one (tool, device) across all algos; return
     the aggregate status."""
@@ -176,9 +196,19 @@ def main(argv=None):
         default=300,
         help="Per-verify-run timeout in seconds (0 = no timeout)",
     )
+    ap.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Delete the per-host smoke file first (no resume). The file is "
+        "gitignored but persists on the self-hosted runner, so CI passes this "
+        "to keep exercising the bench stage on every run.",
+    )
     args = ap.parse_args(argv)
 
     expectations = load_expectations(args.expectations)
+    unknown = [g for g in expectations["graphs"] if g not in dataset.GRAPHS_DATA]
+    if unknown:
+        sys.exit(f"smoke expectations {args.expectations}: unknown graph id(s) {unknown}")
     smoke_graphs = [dataset.GRAPHS_DATA[g] for g in expectations["graphs"]]
     verify_graph = smoke_graphs[0]
 
@@ -189,6 +219,25 @@ def main(argv=None):
     host = run.resolve_or_register(args)
     devices = host["devices"]
     out = str(config.ROOT / "results" / f"smoke_{host['id']}.jsonl")
+    if args.fresh and Path(out).exists():
+        Path(out).unlink()
+        print(f"Removed stale smoke file: {out}")
+
+    # 2b. OpenCL bootstrap: a freshly committed runner entry has no opencl
+    # indices (they can only be learned by running spla on the box). Enumerate
+    # as spla sees it, fill in the missing mappings, and persist so the next
+    # run - and the committed registry - is correct.
+    missing = [d["id"] for d in devices if d.get("id") != "host-cpu" and "opencl" not in d]
+    if missing:
+        try:
+            mapping = opencl_enum.enumerate(config.ROOT)
+        except opencl_enum.OpenCLEnumError as e:
+            print(f"opencl bootstrap skipped ({e}); spla cells will be unavailable")
+        else:
+            print(f"== OpenCL bootstrap ({', '.join(missing)}) ==")
+            populated = bootstrap_opencl(host, mapping)
+            if populated:
+                print(f"Populated opencl mappings for: {populated} (saved to results/hosts.json)")
     params = {
         "num_iterations": args.num_iterations,
         "source": args.source,

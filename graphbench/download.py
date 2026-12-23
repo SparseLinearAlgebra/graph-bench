@@ -19,6 +19,7 @@ import gzip
 import hashlib
 import json
 import shutil
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -107,15 +108,20 @@ def download_graph(
     return "downloaded" if did_work else "skipped"
 
 
-def free_ram_gb(meminfo_path="/proc/meminfo") -> float:
-    """Available system RAM in GB (MemAvailable), 0.0 when undetectable."""
+def free_ram_gb(meminfo_path="/proc/meminfo") -> float | None:
+    """Available system RAM in GB (MemAvailable), None when undetectable.
+
+    None (not 0.0): a silent 0.0 made plan() mark every graph infeasible
+    with a bogus "0.0 GB available" reason, and `run` benched nothing
+    without saying why.
+    """
     try:
         for line in Path(meminfo_path).read_text().splitlines():
             if line.startswith("MemAvailable:"):
                 return int(line.split()[1]) / 1024 / 1024
     except Exception:
         pass
-    return 0.0
+    return None
 
 
 def free_disk_gb(path=config.DATASET) -> float:
@@ -145,13 +151,21 @@ def plan(
     manifest = manifest or load_manifest()
     if ram_gb is None:
         ram_gb = free_ram_gb()
+        if ram_gb is None:
+            print(
+                "warning: free RAM undetectable (/proc/meminfo missing); "
+                "treating every graph as infeasible",
+                file=sys.stderr,
+            )
     if disk_gb is None:
         disk_gb = free_disk_gb()
     out = []
     for gid, entry in manifest["graphs"].items():
         reasons = []
         ram = est_peak_ram_gb(entry)
-        if ram > ram_gb:
+        if ram_gb is None:
+            reasons.append("free RAM undetectable (/proc/meminfo missing)")
+        elif ram > ram_gb:
             reasons.append(f"needs ~{ram:.1f} GB RAM, {ram_gb:.1f} GB available")
         disk_need = (entry["size"] + est_decompressed_bytes(entry["size"])) / 1e9
         if disk_need > disk_gb:

@@ -375,10 +375,22 @@ Rendering the static figures needs the optional `figures` extra
 
 A self-hosted smoke CI (`.github/workflows/smoke.yml`) runs on every push to
 `main` on the benchmark runner: it builds all tools (plus a LAGraph
-verify-capable rebuild), then runs `graphbench smoke` — tiny synthetic graphs
-on every available cell, checked against the expected-capability floor in
+verify-capable rebuild), cleans the stale per-host smoke file, then runs
+`graphbench smoke --fresh` — tiny synthetic graphs on every available cell,
+checked against the expected-capability floor in
 [`metafiles/smoke_expectations.json`](./metafiles/smoke_expectations.json).
 Runner hardware changes are a data change in that file, not a code change.
+
+The runner is a curated host in the registry
+(`i7-4790-gt1030-rx6750xt` in `results/hosts.json`), so the smoke run
+resolves to it by fingerprint instead of auto-registering a throwaway entry.
+Its `opencl` platform/device indices are deliberately absent from the
+committed entry: spla's ICD-loader ordering can only be learned by running
+spla on the box. The first `graphbench smoke` run on the runner enumerates
+the mapping, fills in the missing indices, and saves them to the local
+`hosts.json` (the CI working copy is discarded — commit the updated file
+after the first run to make it permanent). Until then, the spla cells are
+simply unavailable on that host.
 
 ## License
 
