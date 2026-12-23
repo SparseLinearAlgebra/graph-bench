@@ -208,8 +208,8 @@ TEMPLATE = r"""<!DOCTYPE html>
 <header>
   <div class="head">
     <h1>graph-bench — results dashboard</h1>
-    <!-- Relative: the dashboard deploys at the site root, docs at /docs/ -->
-    <a class="doclink" href="docs/">Documentation</a>
+    <!-- Relative: the dashboard deploys at /dashboard/, docs at /docs/ -->
+    <a class="doclink" href="../docs/">Documentation</a>
   </div>
   <div class="sub" id="subtitle"></div>
   <nav class="gtabs" id="gtabs"></nav>

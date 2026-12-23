@@ -3,10 +3,10 @@
 #   pull_request      -> validate results/ (hosts.json + runs.jsonl) and
 #                        render the dashboard (catches publish-path
 #                        regressions before merge)
-#   push main         -> validate, build the COMBINED site (dashboard at /,
-#                        docs at /docs/), upload the dashboard as an Actions
-#                        artifact, and deploy the combined site to GitHub
-#                        Pages
+#   push main         -> validate, build the COMBINED site (hub at /,
+#                        dashboard at /dashboard/, docs at /docs/), upload
+#                        the dashboard as an Actions artifact, and deploy
+#                        the combined site to GitHub Pages
 #   workflow_dispatch -> same as push main (manual re-deploy)
 #
 # Runs through uv (the pipeline is pure-stdlib Python; uv only manages the
@@ -50,18 +50,22 @@ jobs:
       # render_dashboard.py (Python) or the inline JS used to pass CI,
       # merge, deploy, and could blank the public site. Mirrors the
       # deploy job's render invocation (pure stdlib, ~1 s; dashboard/
-      # is gitignored, so nothing is committed).
+      # and hub/ are gitignored, so nothing is committed).
       - name: Render dashboard
         run: uv run --locked graphbench render dashboard
-      - name: Check inlined dashboard data parses
+      - name: Render hub
+        run: uv run --locked graphbench render hub
+      - name: Check inlined data scripts parse
         run: |
           uv run --locked python - <<'PY'
           import json, re
-          html = open("dashboard/index.html").read()
-          m = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
-          assert m, "data script not found"
-          json.loads(m.group(1))
-          print("dashboard data script parses OK")
+          for path, label in (("dashboard/index.html", "dashboard"),
+                              ("hub/index.html", "hub")):
+              html = open(path).read()
+              m = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
+              assert m, f"{label}: data script not found"
+              json.loads(m.group(1))
+              print(f"{label} data script parses OK")
           PY
 
   dashboard:
@@ -79,11 +83,17 @@ jobs:
           enable-cache: true
       - name: Render dashboard
         run: uv run --locked graphbench render dashboard
+      - name: Render hub
+        run: uv run --locked graphbench render hub
       - name: Build docs
         run: uv run --locked --extra docs mkdocs build --site-dir site/docs
       - name: Assemble combined site
-        # Dashboard at /, docs at /docs/ (mkdocs already wrote site/docs).
-        run: cp dashboard/index.html site/index.html
+        # Hub at /, dashboard at /dashboard/, docs at /docs/ (mkdocs already
+        # wrote site/docs).
+        run: |
+          mkdir -p site/dashboard
+          cp hub/index.html site/index.html
+          cp dashboard/index.html site/dashboard/index.html
       - name: Upload dashboard artifact
         uses: actions/upload-artifact@v7
         with:

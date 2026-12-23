@@ -23,11 +23,12 @@ links or nav entries fail the PR.
 
 - **PR:** `graphbench validate` on the committed `results/` — a PR that
   breaks the dataset does not merge.
-- **push to `main` / `workflow_dispatch`:** render the dashboard
-  (`dashboard/index.html`), build the docs (`mkdocs build --site-dir
-  site/docs`), assemble the combined tree (dashboard at `/`, docs at
-  `/docs/`), upload the dashboard as an Actions artifact, and deploy the
-  combined site to GitHub Pages
+- **push to `main` / `workflow_dispatch`:** render the hub
+  (`hub/index.html`) and the dashboard (`dashboard/index.html`), build the
+  docs (`mkdocs build --site-dir site/docs`), assemble the combined tree
+  (hub at `/`, dashboard at `/dashboard/`, docs at `/docs/`), upload the
+  dashboard as an Actions artifact, and deploy the combined site to GitHub
+  Pages
   (<https://sparselinearalgebra.github.io/graph-bench/>).
 
 GitHub Pages is configured with *Build and deployment → Source: GitHub
