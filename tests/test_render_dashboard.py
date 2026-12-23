@@ -172,3 +172,14 @@ def test_render_dashboard_empty_registry_shows_no_data(patched):
     assert "if (hostIds.length)" in html
     payload = json.loads(data_script(html))
     assert payload["hosts"] == {}
+
+
+def test_render_dashboard_header_links_to_docs(patched):
+    # The dashboard deploys at the site root with the docs at /docs/, so the
+    # header carries a relative "Documentation" link (works on the deployed
+    # site and a local site/ build; the standalone dashboard/ copy is not the
+    # distribution channel).
+    d = patched()
+    rd.main([])
+    html = (d / "index.html").read_text()
+    assert '<a class="doclink" href="docs/">Documentation</a>' in html
