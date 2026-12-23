@@ -63,6 +63,17 @@ def detect_cpu():
     return platform.processor() or "unknown"
 
 
+def detect_ram_gib(meminfo_path="/proc/meminfo"):
+    """Total system RAM in GiB (rounded), or None when undetectable."""
+    try:
+        for line in Path(meminfo_path).read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                return round(int(line.split()[1]) / 1024 / 1024)
+    except Exception:
+        pass
+    return None
+
+
 def detect_opencl_clinfo():
     """Parse `clinfo -l` into [{platform, device, name, type}].
 
@@ -183,6 +194,7 @@ DEVICE_ALIAS = (
     ("v100", "v100"),
     ("iris", "irisxe"),
     ("6750 xt", "rx6750xt"),
+    ("gt 1030", "gt1030"),
     ("powervr", "powervr"),
 )
 POCL_CPU_ID = "pocl-cpu"
@@ -277,8 +289,9 @@ def _names_match(a, b):
     return common >= 2
 
 
-def build_entry(host_id, tool_versions, existing=None):
-    detected = detect_opencl()
+def build_entry(host_id, tool_versions, existing=None, detected=None):
+    if detected is None:
+        detected = detect_opencl()
 
     if existing is not None:
         # Idempotent merge: keep curated device ids AND names, refresh the
@@ -307,6 +320,19 @@ def build_entry(host_id, tool_versions, existing=None):
                 )
                 if match is None:
                     match = next((m for m in devices if m.get("opencl") == d["opencl"]), None)
+            elif d.get("type") == "gpu":
+                # GPU without an opencl mapping (invisible to OpenCL): match
+                # a curated GPU by name so re-runs stay idempotent.
+                match = next(
+                    (
+                        m
+                        for m in devices
+                        if "opencl" not in m
+                        and m.get("type") == "gpu"
+                        and _names_match(m.get("name", ""), d["name"])
+                    ),
+                    None,
+                )
             else:
                 # CPU-only OpenCL device: match a curated non-native cpu entry
                 match = next(

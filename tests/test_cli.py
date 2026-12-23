@@ -35,8 +35,25 @@ def test_help_exits_zero():
 
 
 def test_bare_group_returns_two():
-    # A group with no subcommand prints its subcommand list and fails.
-    assert cli.main(["build"]) == 2
+    # A group with no subcommand prints its subcommand list and fails
+    # (render; bare `build` is the exception - it builds everything).
+    assert cli.main(["render"]) == 2
+
+
+def test_bare_build_dispatches_to_build_all(monkeypatch):
+    from graphbench import build_all
+
+    calls = []
+    monkeypatch.setattr(build_all, "main", lambda argv: calls.append(argv) or 0)
+    assert cli.main(["build"]) == 0
+    assert calls == [[]]
+
+
+@pytest.mark.parametrize("cmd", ["detect", "register", "run", "smoke"])
+def test_new_subcommand_help_exits_zero(cmd):
+    with pytest.raises(SystemExit) as exc:
+        cli.main([cmd, "--help"])
+    assert exc.value.code == 0
 
 
 def test_unknown_group_subcommand_returns_two():

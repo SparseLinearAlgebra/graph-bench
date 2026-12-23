@@ -19,11 +19,10 @@ GPU-less platforms, so the table also lists PoCL CPU devices (marked
 
 import argparse
 import json
-import socket
 import sys
 from pathlib import Path
 
-from . import opencl_enum
+from . import hostmatch, opencl_enum
 
 
 def main(argv=None):
@@ -33,7 +32,11 @@ def main(argv=None):
         action="store_true",
         help="audit the current host's entries in results/hosts.json",
     )
-    parser.add_argument("--host", default=None, help="host id to audit (default: this hostname)")
+    parser.add_argument(
+        "--host",
+        default=None,
+        help="host id to audit (default: auto-detect via hardware fingerprint)",
+    )
     args = parser.parse_args(argv)
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -46,19 +49,15 @@ def main(argv=None):
     print(opencl_enum.format_table(mapping))
 
     if args.audit:
-        host_id = args.host or socket.gethostname()
         hosts_file = repo_root / "results" / "hosts.json"
         if not hosts_file.exists():
             sys.exit(f"error: {hosts_file} not found")
-        hosts = json.loads(hosts_file.read_text())
-        host = next((h for h in hosts["hosts"] if h["id"] == host_id), None)
-        if host is None and host_id == socket.gethostname():
-            host = next((h for h in hosts["hosts"] if h.get("hostname") == host_id), None)
-        if host is None:
-            sys.exit(
-                f"error: host '{host_id}' not in {hosts_file.name} "
-                f"(available: {[h['id'] for h in hosts['hosts']]})"
-            )
+        hosts = json.loads(hosts_file.read_text())["hosts"]
+        try:
+            host = hostmatch.resolve_host(hosts, explicit=args.host)
+        except hostmatch.HostResolutionError as e:
+            sys.exit(f"error: {e}")
+        host_id = host["id"]
         print(f"\nAuditing hosts.json entries for '{host_id}':")
         bad = 0
         for dev in host["devices"]:

@@ -1,0 +1,223 @@
+"""Unit tests for benchmark: fingerprint host resolution, per-host default
+out file, and resume/skip logic (A1/A7/A8)."""
+
+import json
+
+import pytest
+
+from graphbench import benchmark, config, dataset, hostmatch
+
+I7_4790 = "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz"
+
+HOSTS = [
+    {
+        "id": "testhost",
+        "cpu": I7_4790,
+        "devices": [
+            {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+        ],
+        "tools": {},
+    }
+]
+
+
+def _ok_rec(**over):
+    rec = {
+        "ts": "2026-01-01T00:00:00Z",
+        "host": "testhost",
+        "device": "host-cpu",
+        "tool": "lagraph",
+        "algo": "bfs",
+        "graph": "synth1k",
+        "status": "ok",
+        "warmup_ms": 1.0,
+        "avg_ms": 1.0,
+        "sd_ms": 0.0,
+        "min_ms": 1.0,
+        "max_ms": 1.0,
+    }
+    rec.update(over)
+    return rec
+
+
+def _bench_env(monkeypatch):
+    monkeypatch.setattr(benchmark, "load_hosts", lambda: HOSTS)
+    monkeypatch.setattr(hostmatch, "live_fingerprint", lambda: (I7_4790, []))
+
+
+def _read(path):
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+
+
+def test_default_out_is_per_host_working_file():
+    assert benchmark.default_out("i7-rx6750xt") == str(
+        config.ROOT / "results" / "runs_i7-rx6750xt.jsonl"
+    )
+
+
+def test_completed_cells_ok_only(tmp_path):
+    p = tmp_path / "runs.jsonl"
+    p.write_text(
+        "\n".join(
+            json.dumps(r)
+            for r in (
+                _ok_rec(),
+                _ok_rec(status="error", error="boom"),
+                _ok_rec(status="skipped"),
+                _ok_rec(graph="synth10k"),
+            )
+        )
+        + "\n"
+    )
+    assert benchmark.completed_cells(p) == {
+        ("testhost", "host-cpu", "lagraph", "bfs", "synth1k"),
+        ("testhost", "host-cpu", "lagraph", "bfs", "synth10k"),
+    }
+
+
+def test_completed_cells_missing_file(tmp_path):
+    assert benchmark.completed_cells(tmp_path / "nope.jsonl") == set()
+
+
+def test_bench_resolves_host_by_fingerprint(tmp_path, monkeypatch):
+    _bench_env(monkeypatch)
+    out = tmp_path / "runs_testhost.jsonl"
+    # lagraph binary is absent here: the cell must be recorded as an error,
+    # proving the host was resolved (no --host passed) and the loop ran.
+    benchmark.main(
+        [
+            "--device",
+            "host-cpu",
+            "--tool",
+            "lagraph",
+            "--algo",
+            "bfs",
+            "--graph",
+            "synth1k",
+            "--num-iterations",
+            "3",
+            "--timeout",
+            "5",
+            "--out",
+            str(out),
+        ]
+    )
+    recs = _read(out)
+    assert len(recs) == 1
+    assert recs[0]["host"] == "testhost"
+    assert recs[0]["status"] == "error"
+
+
+def test_bench_unknown_explicit_host_exits(tmp_path, monkeypatch):
+    _bench_env(monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        benchmark.main(["--host", "nope", "--out", str(tmp_path / "x.jsonl")])
+    assert "nope" in str(exc.value.code)
+    assert "testhost" in str(exc.value.code)  # available ids listed
+
+
+def test_bench_resume_skips_done_cells(tmp_path, monkeypatch, capsys):
+    _bench_env(monkeypatch)
+    out = tmp_path / "runs_testhost.jsonl"
+    out.write_text(json.dumps(_ok_rec()) + "\n")
+    benchmark.main(
+        [
+            "--device",
+            "host-cpu",
+            "--tool",
+            "lagraph",
+            "--algo",
+            "bfs",
+            "--graph",
+            "synth1k",
+            "--num-iterations",
+            "3",
+            "--timeout",
+            "5",
+            "--out",
+            str(out),
+            "--resume",
+        ]
+    )
+    assert len(_read(out)) == 1  # skipped: no new record
+    assert "Skip (done)" in capsys.readouterr().out
+
+
+def test_bench_rerun_overrides_resume(tmp_path, monkeypatch):
+    _bench_env(monkeypatch)
+    out = tmp_path / "runs_testhost.jsonl"
+    out.write_text(json.dumps(_ok_rec()) + "\n")
+    benchmark.main(
+        [
+            "--device",
+            "host-cpu",
+            "--tool",
+            "lagraph",
+            "--algo",
+            "bfs",
+            "--graph",
+            "synth1k",
+            "--num-iterations",
+            "3",
+            "--timeout",
+            "5",
+            "--out",
+            str(out),
+            "--resume",
+            "--rerun",
+        ]
+    )
+    assert len(_read(out)) == 2  # re-ran despite the ok record
+
+
+def test_run_bench_cells_allowlist(tmp_path, monkeypatch):
+    _bench_env(monkeypatch)
+    out = tmp_path / "runs_testhost.jsonl"
+    host = HOSTS[0]
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    # Empty allowlist: nothing runs.
+    benchmark.run_bench(host, host["devices"], ["bfs"], None, graphs, params, str(out), cells=set())
+    assert _read(out) == []
+    # The allowlisted cell runs (lagraph binary absent here -> an error record
+    # proves the loop reached it).
+    benchmark.run_bench(
+        host,
+        host["devices"],
+        ["bfs"],
+        None,
+        graphs,
+        params,
+        str(out),
+        cells={("lagraph", "host-cpu")},
+    )
+    recs = _read(out)
+    assert len(recs) == 1
+    assert (recs[0]["tool"], recs[0]["device"]) == ("lagraph", "host-cpu")
+
+
+def test_bench_without_resume_reruns(tmp_path, monkeypatch):
+    _bench_env(monkeypatch)
+    out = tmp_path / "runs_testhost.jsonl"
+    out.write_text(json.dumps(_ok_rec()) + "\n")
+    benchmark.main(
+        [
+            "--device",
+            "host-cpu",
+            "--tool",
+            "lagraph",
+            "--algo",
+            "bfs",
+            "--graph",
+            "synth1k",
+            "--num-iterations",
+            "3",
+            "--timeout",
+            "5",
+            "--out",
+            str(out),
+        ]
+    )
+    assert len(_read(out)) == 2  # default behavior unchanged: re-runs

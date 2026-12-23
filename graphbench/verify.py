@@ -27,11 +27,10 @@ import argparse
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 
-from . import config, dataset
+from . import config, dataset, hostmatch
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 SPLA_BUILD = config.DEPS / "spla" / "build"
@@ -200,7 +199,11 @@ def check_lagraph(graph, algo, niters, source, timeout):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="graphbench verify", description=__doc__)
-    ap.add_argument("--host", default=socket.gethostname())
+    ap.add_argument(
+        "--host",
+        default=None,
+        help="Host id from results/hosts.json (default: auto-detect via hardware fingerprint)",
+    )
     ap.add_argument("--device", default="all")
     ap.add_argument("--algo", default="all")
     ap.add_argument("--tool", default="all")
@@ -218,11 +221,10 @@ def main(argv=None):
     timeout = args.timeout or None
 
     hosts = load_hosts()
-    host = next((h for h in hosts if h["id"] == args.host), None) or next(
-        (h for h in hosts if h.get("hostname") == args.host), None
-    )
-    if host is None:
-        sys.exit(f"Host '{args.host}' not found in {HOSTS_FILE}")
+    try:
+        host = hostmatch.resolve_host(hosts, explicit=args.host)
+    except hostmatch.HostResolutionError as e:
+        sys.exit(str(e))
 
     devices = (
         host["devices"]
