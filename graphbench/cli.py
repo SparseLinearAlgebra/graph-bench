@@ -15,10 +15,14 @@ _COMMANDS = {
     "bench": ("benchmark", "Run benchmarks on this host (appends to runs.jsonl)"),
     "collect": ("collect", "Survey this host and register it in results/hosts.json"),
     "convert": ("convert", "Convert dataset .mtx graphs to .conv (needs built spla)"),
-    "data": ("prepare_dataset", "Materialize the dataset from dataset.zip"),
+    "data": ("prepare_dataset", "Materialize the dataset (Zenodo download / dataset.zip)"),
+    "detect": ("detect", "Survey this machine's hardware (read-only; suggests a host id)"),
     "label": ("label_devices", "Set human-readable device display labels"),
     "opencl": ("discover_opencl", "Enumerate/audit the OpenCL platform-device mapping"),
+    "register": ("register", "Register this machine in results/hosts.json (fingerprint-driven)"),
     "reference": ("reference", "Reference implementations and output comparison"),
+    "run": ("run", "One-command pipeline: build -> register -> data -> bench"),
+    "smoke": ("smoke", "Smoke bench: tiny graphs on every available cell + capability floor"),
     "summarize": ("summarize_results", "Print a markdown summary of results/runs.jsonl"),
     "synth": ("gen_smoke_graphs", "Generate small synthetic smoke-test graphs"),
     "validate": ("validate", "Validate results/hosts.json and results/runs.jsonl"),
@@ -90,15 +94,24 @@ def main(argv=None) -> int:
         _root_parser().print_help(sys.stderr)
         return 2
     if ns.command in _GROUPS:
-        if not rest or rest[0] in ("-h", "--help"):
-            _group_parser(ns.command).print_help(sys.stdout if rest else sys.stderr)
-            return 0 if rest else 2
-        sub = rest[0]
-        if sub not in _GROUPS[ns.command]:
-            print(f"graphbench {ns.command}: unknown subcommand '{sub}'", file=sys.stderr)
-            return 2
-        module, _ = _GROUPS[ns.command][sub]
-        rest = rest[1:]
+        if not rest:
+            # Bare `build` builds every tool this host can build (build_all);
+            # the other groups just show their subcommand help.
+            if ns.command == "build":
+                module = "build_all"
+            else:
+                _group_parser(ns.command).print_help(sys.stderr)
+                return 2
+        elif rest[0] in ("-h", "--help"):
+            _group_parser(ns.command).print_help(sys.stdout)
+            return 0
+        else:
+            sub = rest[0]
+            if sub not in _GROUPS[ns.command]:
+                print(f"graphbench {ns.command}: unknown subcommand '{sub}'", file=sys.stderr)
+                return 2
+            module, _ = _GROUPS[ns.command][sub]
+            rest = rest[1:]
     else:
         module, _ = _COMMANDS[ns.command]
     fn = importlib.import_module(f"graphbench.{module}").main

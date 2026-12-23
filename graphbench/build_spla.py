@@ -2,7 +2,7 @@ import argparse
 import itertools
 import subprocess
 
-from . import config
+from . import config, preflight
 
 SPLA_PATH = config.DEPS / "spla"
 SPLA_BUILD = SPLA_PATH / "build"
@@ -10,6 +10,7 @@ SPLA_TARGETS = ["bfs", "sssp", "pr", "tc", "convert"]
 
 
 def build(args):
+    preflight.check_tools({"cmake": "spla build", "ninja": "spla build (Ninja generator)"})
     try:
         print(f"Build spla inside {SPLA_PATH} directory")
         subprocess.check_call(

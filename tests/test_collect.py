@@ -15,6 +15,7 @@ def test_derive_id_alias_table():
     assert collect.derive_id("Intel(R) Iris(R) Xe Graphics") == "irisxe"
     assert collect.derive_id("AMD Radeon RX 6750 XT") == "rx6750xt"
     assert collect.derive_id("PowerVR Rogue B-Series-GE8") == "powervr"
+    assert collect.derive_id("NVIDIA GeForce GT 1030") == "gt1030"
 
 
 def test_derive_id_pocl_cpu():

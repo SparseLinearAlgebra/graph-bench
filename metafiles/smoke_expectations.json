@@ -1,0 +1,13 @@
+{
+  "runner": "jbLabSelfHostedCI",
+  "comment": "Expected-capability floor for the self-hosted smoke runner (i7-4790, GT 1030 CC6.1, RX 6750 XT gfx1031, PoCL; CUDA AND HIP both supported). Every (tool, device) pair in 'floor' must produce ok-timings AND verify-PASS during `graphbench smoke`; other available cells are informational (warn-skip). Runner changes are a data change here, not a code change.",
+  "graphs": ["synth1k", "synth10k"],
+  "floor": [
+    {"tool": "spla", "device": "gt1030"},
+    {"tool": "spla", "device": "rx6750xt"},
+    {"tool": "spla", "device": "pocl-cpu"},
+    {"tool": "gunrock", "device": "gt1030"},
+    {"tool": "gunrock", "device": "rx6750xt"},
+    {"tool": "lagraph", "device": "host-cpu"}
+  ]
+}

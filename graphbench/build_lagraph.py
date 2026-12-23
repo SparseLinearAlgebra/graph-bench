@@ -69,7 +69,11 @@ def build_graphblas(
     for env_var, env_value in env_vars.items():
         env[env_var] = env_value
 
-    subprocess.check_call(["cmake", ".."], cwd=gb_build, env=env)
+    # GRAPHBLAS_COMPACT=ON skips the ~2200 FactoryKernels/*.c compile units
+    # (64% of the tree) in favor of the CPU JIT, which covers the standard
+    # semirings our benchmarks use (bfs/sssp/pr/tc). Roughly halves the
+    # GraphBLAS compile phase on small hosts.
+    subprocess.check_call(["cmake", "..", "-DGRAPHBLAS_COMPACT=ON"], cwd=gb_build, env=env)
     make_jobs_arg = []
     if jobs != 0:
         make_jobs_arg.append(f"-j{jobs}")
