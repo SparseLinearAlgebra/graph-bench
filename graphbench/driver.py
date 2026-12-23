@@ -1,3 +1,10 @@
+"""Driver interface: one implementation per tool under test.
+
+A driver knows how to invoke the tool's benchmark executable for each
+algorithm and parse its timing output into an ExecutionResult (warm-up +
+timed iterations).
+"""
+
 import abc
 import dataclasses
 import statistics

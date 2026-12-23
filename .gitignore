@@ -10,14 +10,13 @@
 /**/*.csv
 /**/*.pdf
 /dashboard/
+# combined Pages site (dashboard at /, docs at /docs/), built in CI
+/site/
 # large canonical dataset archive (kept per-host, never committed)
 /dataset.zip
 # mock smoke graphs: regenerable via scripts/gen_smoke_graphs.py (SEED=42)
 /dataset-mock/
-# per-host working files for the final benchmark; the merged
-# results/runs.jsonl is the canonical committed artifact
-/results/runs_*_final.jsonl
-# per-host working files written by `graphbench bench`/`run` (A7); the
+# per-host working files written by `graphbench bench`/`run`; the
 # canonical results/runs.jsonl is only touched by merge
 /results/runs_*.jsonl
 # Zenodo download cache (per-graph .mtx.gz, MD5-verified)

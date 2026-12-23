@@ -34,7 +34,7 @@ Steps:
      results/ locations, ignoring --hosts/--runs)
 
 Usage:
-  python3 -m graphbench merge                          # results/runs_<hostname>.jsonl
+  python3 -m graphbench merge                          # the sole results/runs_<host>.jsonl
   python3 -m graphbench merge results/runs_zhigul.jsonl
   python3 -m graphbench merge --rename zhigul=ryzen-v100 --yes
   python3 -m graphbench merge other-host.jsonl --no-refresh   # records only
@@ -44,7 +44,6 @@ import argparse
 import json
 import os
 import re
-import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -253,7 +252,10 @@ def main(argv=None):
         "working_file",
         nargs="?",
         default=None,
-        help="Per-host working file to merge (default: results/runs_<hostname>.jsonl)",
+        help=(
+            "Per-host working file to merge (default: the sole results/runs_<host>.jsonl, "
+            "when exactly one exists)"
+        ),
     )
     parser.add_argument(
         "--rename",
@@ -297,19 +299,27 @@ def main(argv=None):
         old, new = args.rename.split("=", 1)
         rename = (old.strip(), new.strip())
 
-    # 1. Resolve the working file.
+    # 1. Resolve the working file. With no argument, use the sole
+    #    results/runs_*.jsonl (the pattern cannot match the canonical
+    #    runs.jsonl); refuse when there is nothing or more than one.
     wf = args.working_file
     if wf is None:
         results_dir = config.ROOT / "results"
-        wf = str(results_dir / f"runs_{socket.gethostname()}.jsonl")
-        if not Path(wf).exists():
-            avail = (
-                sorted(p.name for p in results_dir.glob("runs_*.jsonl"))
-                if results_dir.exists()
-                else []
+        candidates = sorted(results_dir.glob("runs_*.jsonl")) if results_dir.exists() else []
+        if len(candidates) == 1:
+            wf = candidates[0]
+            print(f"No working file given; using the sole one found: {wf}")
+        elif not candidates:
+            sys.exit(
+                "no per-host working files found in results/ "
+                "(expected runs_<host>.jsonl from `graphbench run`/`bench`)"
             )
-            hint = f" (found: {', '.join(avail)})" if avail else ""
-            sys.exit(f"default working file not found: {wf}{hint}; pass a path explicitly")
+        else:
+            sys.exit(
+                "multiple per-host working files found in results/: "
+                + ", ".join(p.name for p in candidates)
+                + "; pass a path explicitly"
+            )
     wf = Path(wf)
     if not wf.exists():
         sys.exit(f"working file not found: {wf}")

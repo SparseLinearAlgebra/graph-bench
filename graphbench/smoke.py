@@ -182,7 +182,10 @@ def main(argv=None):
         help="Timed iterations per cell (spla needs >= 3)",
     )
     ap.add_argument(
-        "--source", default=config.DEFAULT_SOURCE_VERTEX, type=int, help="Source vertex"
+        "--source",
+        default=config.DEFAULT_SOURCE_VERTEX,
+        type=int,
+        help="Source vertex for bfs, sssp, etc.",
     )
     ap.add_argument(
         "--timeout",

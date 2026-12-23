@@ -116,8 +116,8 @@ def validate_runs(runs, hosts):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="graphbench validate", description=__doc__)
-    parser.add_argument("--hosts", default=str(HOSTS_FILE))
-    parser.add_argument("--runs", default=str(RUNS_FILE))
+    parser.add_argument("--hosts", default=str(HOSTS_FILE), help="Registry file to validate")
+    parser.add_argument("--runs", default=str(RUNS_FILE), help="Records file to validate")
     args = parser.parse_args(argv)
 
     errors = []

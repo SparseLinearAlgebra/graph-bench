@@ -1,12 +1,15 @@
 # Results pipeline CI.
 #
 #   pull_request      -> validate results/ (hosts.json + runs.jsonl)
-#   push main         -> validate, build dashboard/index.html, upload it as
-#                        an Actions artifact, and deploy it to GitHub Pages
+#   push main         -> validate, build the COMBINED site (dashboard at /,
+#                        docs at /docs/), upload the dashboard as an Actions
+#                        artifact, and deploy the combined site to GitHub
+#                        Pages
 #   workflow_dispatch -> same as push main (manual re-deploy)
 #
 # Runs through uv (the pipeline is pure-stdlib Python; uv only manages the
-# interpreter and the editable project install).
+# interpreter and the editable project install). The docs build uses the
+# `docs` extra (mkdocs-material).
 #
 # GitHub Pages: set Settings -> Pages -> Build and deployment -> Source to
 # "GitHub Actions" so this workflow can deploy (actions/deploy-pages).
@@ -57,6 +60,11 @@ jobs:
           enable-cache: true
       - name: Render dashboard
         run: uv run --locked graphbench render dashboard
+      - name: Build docs
+        run: uv run --locked --extra docs mkdocs build --site-dir site/docs
+      - name: Assemble combined site
+        # Dashboard at /, docs at /docs/ (mkdocs already wrote site/docs).
+        run: cp dashboard/index.html site/index.html
       - name: Upload dashboard artifact
         uses: actions/upload-artifact@v7
         with:
@@ -68,7 +76,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: dashboard
+          path: site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
