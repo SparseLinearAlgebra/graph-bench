@@ -62,6 +62,8 @@ def main(argv=None):
     backends = [args.backend] if args.backend else detect_backends()
 
     # Preflight for everything we are about to build (clear errors up front).
+    # Deliberately fail-fast (unlike `run`'s best-effort skip): `build` is an
+    # explicit build command, so a missing toolchain is a hard error here.
     needed = {"cmake": "all builds"}
     if "gunrock" in tools:
         needed["patch"] = "gunrock atomic-fix patch"

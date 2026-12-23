@@ -9,16 +9,19 @@ re-fetch on mismatch, then fail), and decompresses it to
 skipped without any network traffic.
 
 The feasibility planner (``plan``) estimates, per graph, whether this host
-can handle it from free RAM (/proc/meminfo) and free disk
-(shutil.disk_usage): the manifest's measured ``peak_ram_gb`` wins when
-present, otherwise a documented heuristic (compressed size * GZIP_RATIO *
-RAM_FACTOR) is used.
+can handle it from free RAM (/proc/meminfo on Linux, with macOS/Windows
+fallbacks) and free disk (shutil.disk_usage): the manifest's measured
+``peak_ram_gb`` wins when present, otherwise a documented heuristic
+(compressed size * GZIP_RATIO * RAM_FACTOR) is used.
 """
 
+import ctypes
 import gzip
 import hashlib
 import json
+import platform
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -169,12 +172,64 @@ def download_graph(
     return "downloaded" if did_work else "skipped"
 
 
-def free_ram_gb(meminfo_path="/proc/meminfo") -> float | None:
-    """Available system RAM in GB (MemAvailable), None when undetectable.
+def _ram_bytes_macos() -> int | None:
+    """macOS total physical RAM in bytes (`sysctl -n hw.memsize`).
 
-    None (not 0.0): a silent 0.0 made plan() mark every graph infeasible
-    with a bogus "0.0 GB available" reason, and `run` benched nothing
-    without saying why.
+    Total, not available: the available figure needs psutil (vm_stat
+    parsing); total is a sound upper bound for the feasibility planner,
+    which only has to reject graphs that cannot possibly fit.
+    """
+    try:
+        out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], stderr=subprocess.DEVNULL)
+        return int(out.decode().strip())
+    except Exception:
+        return None
+
+
+def _ram_bytes_windows(field: str) -> int | None:
+    """Windows RAM in bytes from GlobalMemoryStatusEx.
+
+    ``field`` selects ``"ullAvailPhys"`` (available) or ``"ullTotalPhys"``
+    (total). None when the API call fails or this is not Windows.
+    """
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    windll = getattr(ctypes, "windll", None)  # Windows-only attribute
+    if windll is None:
+        return None
+    try:
+        kernel32 = windll.kernel32
+    except AttributeError:
+        return None
+    stat = MEMORYSTATUSEX()
+    stat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    if not kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+        return None
+    return getattr(stat, field)
+
+
+def free_ram_gb(meminfo_path="/proc/meminfo") -> float | None:
+    """Available system RAM in GB, None when undetectable.
+
+    Probes in order: /proc/meminfo's MemAvailable (Linux; the true
+    available figure), then platform fallbacks -- macOS `sysctl -n
+    hw.memsize` (TOTAL physical RAM, an upper bound: the available figure
+    needs psutil) and Windows GlobalMemoryStatusEx's ullAvailPhys (true
+    available). None (not 0.0): a silent 0.0 made plan() mark every graph
+    infeasible with a bogus "0.0 GB available" reason, and `run` benched
+    nothing without saying why.
     """
     try:
         for line in Path(meminfo_path).read_text().splitlines():
@@ -182,7 +237,14 @@ def free_ram_gb(meminfo_path="/proc/meminfo") -> float | None:
                 return int(line.split()[1]) / 1024 / 1024
     except Exception:
         pass
-    return None
+    system = platform.system()
+    if system == "Darwin":
+        nbytes = _ram_bytes_macos()
+    elif system == "Windows":
+        nbytes = _ram_bytes_windows("ullAvailPhys")
+    else:
+        return None
+    return nbytes / 1024**3 if nbytes is not None else None
 
 
 def free_disk_gb(path=config.DATASET) -> float:
@@ -213,9 +275,13 @@ def plan(
     if ram_gb is None:
         ram_gb = free_ram_gb()
         if ram_gb is None:
+            # The planner is a predictor: an undetectable RAM budget is
+            # UNKNOWN, not infeasible. Fabricated "skipped" records are wrong
+            # data; a real OOM surfaces as an honest status:"error" record at
+            # bench time. The disk check still applies.
             print(
-                "warning: free RAM undetectable (/proc/meminfo missing); "
-                "treating every graph as infeasible",
+                "warning: free RAM undetectable; treating the RAM constraint "
+                "as unknown (a real OOM surfaces as an error record at bench time)",
                 file=sys.stderr,
             )
     if disk_gb is None:
@@ -224,9 +290,7 @@ def plan(
     for gid, entry in manifest["graphs"].items():
         reasons = []
         ram = est_peak_ram_gb(entry)
-        if ram_gb is None:
-            reasons.append("free RAM undetectable (/proc/meminfo missing)")
-        elif ram > ram_gb:
+        if ram_gb is not None and ram > ram_gb:
             reasons.append(f"needs ~{ram:.1f} GB RAM, {ram_gb:.1f} GB available")
         disk_need = (entry["size"] + est_decompressed_bytes(entry["size"])) / 1e9
         if disk_need > disk_gb:

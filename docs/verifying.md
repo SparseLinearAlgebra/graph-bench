@@ -23,9 +23,13 @@ python3 -m graphbench verify --host <host-id> --device <device> --tool <tool>
   built-in slow-reference checks (`LG_check_bfs` / `LG_check_sssp`) on trial
   0; tc compares the demo's count against the brute-force `LG_check_tri`; pr
   has no built-in check, so the demo's `ANSWER_DUMP` ranks are sanity-checked
-  (sum ≈ 1, all ≥ 0). PageRank is checked **sink-aware**: LAGraph's GAP
-  method ignores sinks, so the expected rank sum is `1 − d·N/n` when the
-  graph has isolated vertices.
+  against a bound: the rank sum S must lie in `[1 − d, 1]` (damping
+  d = 0.85, so 0.15 ≤ S ≤ 1) and every rank must be ≥ 0. LAGraph's GAP
+  method ignores sinks, so rank mass leaks at vertices with no outgoing
+  edges and S < 1; exactly how much leaks depends on how much rank reaches
+  the sinks, so the check uses the bound rather than a point estimate (the
+  old `1 − d·N/n` formula assumed sinks receive no inflow and false-FAILED
+  sink-heavy graphs).
 
 Small-graph spot checks additionally compare answer dumps against the
 pure-Python reference:

@@ -63,6 +63,9 @@ def build(args):
                 "-B",
                 str(SPLA_BUILD),
                 "-DCMAKE_BUILD_TYPE=Release",
+                # Flatten a multi-config (Windows/VS) build's executables +
+                # DLL into the build root (no-op on single-config platforms).
+                *config.runtime_output_flatten_args(str(SPLA_BUILD)),
                 # Optional override; callers that build via a minimal namespace
                 # (build_all.py, run.py) don't set it, so default to none.
                 *getattr(args, "extra_cmake", []),
@@ -74,8 +77,11 @@ def build(args):
         targets = [
             t for t in SPLA_TARGETS if not (t == "opencl_enum" and platform.system() == "Windows")
         ]
+        # --config Release: multi-config generators (Windows/VS) default to
+        # Debug, which is wrong for benchmark binaries; a no-op on
+        # single-config generators (the build type is fixed at configure).
         subprocess.check_call(
-            ["cmake", "--build", str(SPLA_BUILD)]
+            ["cmake", "--build", str(SPLA_BUILD), "--config", "Release"]
             + list(itertools.chain(*[["-t", t] for t in targets]))
             + ["-j", str(args.j)]
         )

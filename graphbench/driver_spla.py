@@ -101,14 +101,28 @@ class DriverSpla(driver.Driver):
 
     @staticmethod
     def _parse_output(output):
-        """Parse the `gpu(ms):` timing line.
+        """Parse the `env:` accelerator line and the `gpu(ms):` timing line.
 
         The examples print one value per --niters: the first is the warm-up
         (kernel load/compile), the rest are the timed iterations, followed by
         a trailing comma. At least 3 values (1 warm-up + 2 timed) are needed
         for a meaningful stdev, i.e. --num-iterations >= 3.
+
+        The examples also print an `env:` line naming the accelerator actually
+        used. On a CPU fallback (no accelerator available - a stale OpenCL
+        index, or a mid-run ICD failure after the pre-run mapping check) it
+        reads `env: none`, and the `gpu(ms):` timings are then CPU timings
+        mislabeled as GPU; we refuse to parse them so the bench loop records
+        an error cell. An absent `env:` line (older builds) is tolerated.
         """
         lines = output.decode("ASCII").replace("\r", "").split("\n")
+        for line in lines:
+            if line.startswith("env:"):
+                if line.split(":", 1)[1].strip() == "none":
+                    raise ValueError(
+                        "spla ran on CPU fallback (env: none); no accelerator available"
+                    )
+                break
         for line in reversed(lines):
             if line.startswith("gpu(ms):"):
                 vals = [float(v) for v in line.split(":", 1)[1].split(",") if v.strip()]

@@ -8,8 +8,9 @@ A reproducible, cross-hardware benchmark of three graph-analysis frameworks:
 | [Gunrock](https://github.com/gunrock/gunrock) | CUDA / HIP | NVIDIA / AMD GPUs |
 | [LAGraph](https://github.com/GraphBLAS/LAGraph) | SuiteSparse:GraphBLAS, OpenMP | the host CPU (baseline) |
 
-Four algorithms — **bfs, sssp, pr, tc** — are measured on 18 real-world
-sparse graphs, on every (device, tool) cell each host supports. The pipeline
+Four algorithms — **bfs, sssp, pr, tc** — are measured on 18 sparse graphs
+(15 real-world + 3 synthetic), on every (device, tool) cell each host
+supports. The pipeline
 is a pure-stdlib Python package: `python3 -m graphbench run` builds the
 tools, registers the machine by hardware fingerprint, downloads the data the
 host can afford, and benches — resuming where it left off.
