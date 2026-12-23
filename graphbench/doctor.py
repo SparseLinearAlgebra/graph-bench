@@ -30,7 +30,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from . import build_gunrock, collect, config, hostmatch
+from . import build_gunrock, build_spla, collect, config, hostmatch
 from .types import ClinfoRow
 
 # Best-effort minimum CUDA toolkit for recent GPU arches, as (major, minor).
@@ -207,8 +207,17 @@ def _opencl_info() -> dict:
 
 
 def _spla_built(root: Path) -> bool:
-    """Mirror of run.spla_built (kept local so doctor stays dependency-light)."""
-    return (root / "deps" / "spla" / "build" / ("bfs" + config.EXECUTABLE_EXT)).exists()
+    """All required spla binaries exist (same target set as run.spla_built).
+
+    Probing only bfs would report a build that died partway as "built".
+    opencl_enum is gated off on Windows (MSVC), so it is not required there.
+    """
+    build_dir = root / "deps" / "spla" / "build"
+    return all(
+        (build_dir / (t + config.EXECUTABLE_EXT)).exists()
+        for t in build_spla.SPLA_TARGETS
+        if not (t == "opencl_enum" and config.SYSTEM == "windows")
+    )
 
 
 def _gunrock_built(root: Path, backend: str) -> bool:
