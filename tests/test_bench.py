@@ -93,6 +93,51 @@ def test_completed_cells_ok_only(tmp_path):
     }
 
 
+def test_parse_exclusions():
+    assert benchmark.parse_exclusions(None) == set()
+    assert benchmark.parse_exclusions("") == set()
+    assert benchmark.parse_exclusions("twitter7") == {(None, "twitter7")}
+    assert benchmark.parse_exclusions("tc:twitter7, pr:twitter7") == {
+        ("tc", "twitter7"),
+        ("pr", "twitter7"),
+    }
+    with pytest.raises(ValueError, match="Unknown algo"):
+        benchmark.parse_exclusions("bogus:twitter7")
+    with pytest.raises(ValueError, match="Unknown graph"):
+        benchmark.parse_exclusions("tc:no-such-graph")
+
+
+def test_run_bench_excluded_pair_skipped(tmp_path, monkeypatch, capsys):
+    _bench_env(monkeypatch)
+    out = tmp_path / "runs_testhost.jsonl"
+
+    class _OkDriver:
+        def exceptions(self):
+            return {}
+
+        def run(self, graph, algorithm, params):
+            return driver.ExecutionResult(times=[1.0])
+
+    monkeypatch.setattr(benchmark, "drivers_for", lambda: {"lagraph": _OkDriver()})
+    graphs = {
+        "bfs": [dataset.GRAPHS_DATA["synth1k"], dataset.GRAPHS_DATA["synth10k"]],
+        "tc": [dataset.GRAPHS_DATA["synth1k"]],
+    }
+    benchmark.run_bench(
+        HOSTS[0],
+        HOSTS[0]["devices"],
+        ["bfs", "tc"],
+        None,
+        graphs,
+        {"num_iterations": 1},
+        str(out),
+        excluded={("bfs", "synth10k")},
+    )
+    recs = _read(out)
+    assert {(r["algo"], r["graph"]) for r in recs} == {("bfs", "synth1k"), ("tc", "synth1k")}
+    assert "Skip (excluded): host-cpu lagraph bfs synth10k" in capsys.readouterr().out
+
+
 def test_completed_cells_missing_file(tmp_path):
     assert benchmark.completed_cells(tmp_path / "nope.jsonl") == set()
 

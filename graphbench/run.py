@@ -430,6 +430,11 @@ def main(argv=None):
     ap.add_argument(
         "--graph", help="Comma separated graph ids to run (default: all graphs of each algo)"
     )
+    ap.add_argument(
+        "--exclude-graph",
+        help="Comma separated graph ids to skip, as 'graph' (all algos) or "
+        "'algo:graph' (one pair), e.g. --exclude-graph tc:twitter7",
+    )
     ap.add_argument("--num-iterations", default=10, type=int, help="Timed iterations per cell")
     ap.add_argument(
         "--source",
@@ -586,6 +591,10 @@ def main(argv=None):
         "timeout": args.timeout or None,
     }
     completed = benchmark.completed_cells(out) if not args.rerun else set()
+    try:
+        excluded = benchmark.parse_exclusions(args.exclude_graph)
+    except ValueError as e:
+        sys.exit(str(e))
     benchmark.run_bench(
         host,
         devices,
@@ -596,6 +605,7 @@ def main(argv=None):
         out,
         completed,
         available_tools=available,
+        excluded=excluded,
     )
     return 0
 
