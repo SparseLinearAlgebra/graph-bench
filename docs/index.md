@@ -17,7 +17,7 @@ host can afford, and benches — resuming where it left off.
 
 Results from all hosts live in one canonical dataset
 (`results/runs.jsonl` + `results/hosts.json`), visualized by the
-[dashboard](../) (this site's root) and by the three static publication
+[dashboard](../dashboard/) and by the three static publication
 figures below.
 
 ## The publication figures
