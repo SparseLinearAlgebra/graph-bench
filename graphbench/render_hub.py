@@ -23,7 +23,7 @@ DATASET_FILE = config.ROOT / "metafiles" / "dataset.json"
 OUT_FILE = config.ROOT / "hub" / "index.html"
 
 
-def load_payload():
+def load_payload() -> dict:
     """Counts for the hub's stats line, from the canonical data files."""
     hosts = json.loads(HOSTS_FILE.read_text())["hosts"]
     # stats.load_runs tolerates torn final lines and non-object JSON lines
@@ -99,7 +99,17 @@ TEMPLATE = """<!DOCTYPE html>
   <pre>git clone https://github.com/SparseLinearAlgebra/graph-bench.git
 cd graph-bench
 git submodule update --init --recursive
+python3 -m graphbench doctor
 python3 -m graphbench run</pre>
+
+  <h3>Check your machine first</h3>
+  <p class="pitch"><code>python3 -m graphbench doctor</code> is a read-only
+    preflight: it reports your host and registry match, a per-device tool
+    plan (which of spla / Gunrock / LAGraph can target each device, and
+    why not), missing prerequisites, and what <code>run</code> will bench.
+    Run it before <code>run</code> to catch gaps early — it changes
+    nothing. Add <code>--strict</code> to exit non-zero when nothing is
+    runnable, or <code>--json</code> for machine-readable output.</p>
 
   <footer>Data: results/runs.jsonl + results/hosts.json ·
     rendered by graphbench render hub ·
@@ -117,7 +127,7 @@ python3 -m graphbench run</pre>
 """
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] in ("-h", "--help"):
         print(__doc__)
         return 0
@@ -137,6 +147,7 @@ def main(argv=None):
         f"wrote {shown} ({OUT_FILE.stat().st_size / 1024:.0f} KiB, "
         f"{payload['records']} records, {payload['hosts']} hosts)"
     )
+    return 0
 
 
 if __name__ == "__main__":
