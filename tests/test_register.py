@@ -17,7 +17,12 @@ EXISTING_HOST = {
     "ram_gib": 31,
     "devices": [
         {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
-        {"id": "rx6750xt", "vendor": "amd", "type": "gpu", "name": "AMD Radeon RX 6750 XT (gfx1031)"},
+        {
+            "id": "rx6750xt",
+            "vendor": "amd",
+            "type": "gpu",
+            "name": "AMD Radeon RX 6750 XT (gfx1031)",
+        },
     ],
     "tools": {"spla": "b7d2159"},
 }

@@ -124,8 +124,7 @@ def resolve_host(hosts, explicit=None, cpu=None, gpu_names=None):
             host = next((h for h in hosts if h.get("hostname") == explicit), None)
         if host is None:
             raise HostResolutionError(
-                f"host '{explicit}' not found in results/hosts.json "
-                f"(available: {available})"
+                f"host '{explicit}' not found in results/hosts.json (available: {available})"
             )
         return host
     if cpu is None or gpu_names is None:

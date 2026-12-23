@@ -6,7 +6,6 @@ HTTP is mocked (no network); disk/RAM probes are injected or mocked.
 import gzip
 import hashlib
 import io
-import json
 
 import pytest
 
@@ -80,7 +79,9 @@ def test_md5_of(tmp_path):
 def test_download_graph_happy_path(tmp_path):
     m = _manifest({"g1": _entry("g1")})
     opener, calls = _opener([_gz(SMALL)])
-    rc = download.download_graph("g1", manifest=m, cache_dir=tmp_path / "cache", dataset_dir=tmp_path, opener=opener)
+    rc = download.download_graph(
+        "g1", manifest=m, cache_dir=tmp_path / "cache", dataset_dir=tmp_path, opener=opener
+    )
     assert rc == "downloaded"
     assert calls == [m["graphs"]["g1"]["url"]]
     gz = tmp_path / "cache" / "g1.mtx.gz"
@@ -97,7 +98,9 @@ def test_download_graph_idempotent(tmp_path):
     (cache / "g1.mtx.gz").write_bytes(_gz(SMALL))
     (tmp_path / "g1.mtx").write_bytes(SMALL)
     opener, calls = _opener([_gz(SMALL)])
-    rc = download.download_graph("g1", manifest=m, cache_dir=cache, dataset_dir=tmp_path, opener=opener)
+    rc = download.download_graph(
+        "g1", manifest=m, cache_dir=cache, dataset_dir=tmp_path, opener=opener
+    )
     assert rc == "skipped"
     assert calls == []  # no network
 
@@ -108,7 +111,9 @@ def test_download_graph_redecompresses_without_fetch(tmp_path):
     cache.mkdir()
     (cache / "g1.mtx.gz").write_bytes(_gz(SMALL))
     opener, calls = _opener([_gz(SMALL)])
-    rc = download.download_graph("g1", manifest=m, cache_dir=cache, dataset_dir=tmp_path, opener=opener)
+    rc = download.download_graph(
+        "g1", manifest=m, cache_dir=cache, dataset_dir=tmp_path, opener=opener
+    )
     assert rc == "downloaded"
     assert calls == []  # valid cache: no re-fetch
     assert (tmp_path / "g1.mtx").read_bytes() == SMALL
@@ -117,7 +122,9 @@ def test_download_graph_redecompresses_without_fetch(tmp_path):
 def test_download_graph_corrupt_refetches_once_then_ok(tmp_path):
     m = _manifest({"g1": _entry("g1")})
     opener, calls = _opener([b"corrupted", _gz(SMALL)])
-    rc = download.download_graph("g1", manifest=m, cache_dir=tmp_path / "cache", dataset_dir=tmp_path, opener=opener)
+    rc = download.download_graph(
+        "g1", manifest=m, cache_dir=tmp_path / "cache", dataset_dir=tmp_path, opener=opener
+    )
     assert rc == "downloaded"
     assert len(calls) == 2  # one re-fetch on mismatch
     assert (tmp_path / "g1.mtx").read_bytes() == SMALL
@@ -127,7 +134,9 @@ def test_download_graph_corrupt_twice_fails(tmp_path):
     m = _manifest({"g1": _entry("g1")})
     opener, calls = _opener([b"corrupted"])  # repeats
     with pytest.raises(RuntimeError) as exc:
-        download.download_graph("g1", manifest=m, cache_dir=tmp_path / "cache", dataset_dir=tmp_path, opener=opener)
+        download.download_graph(
+            "g1", manifest=m, cache_dir=tmp_path / "cache", dataset_dir=tmp_path, opener=opener
+        )
     assert "MD5" in str(exc.value)
     assert len(calls) == 2  # original + one re-fetch, then fail
     assert not (tmp_path / "g1.mtx").exists()
@@ -149,7 +158,9 @@ def test_est_peak_ram_gb_uses_manifest_value():
 
 def test_est_peak_ram_gb_heuristic_for_null():
     # 100 MB compressed * 6 (gzip ratio) * 2 (working copies) = 1.2 GB
-    assert download.est_peak_ram_gb({"peak_ram_gb": None, "size": 100_000_000}) == pytest.approx(1.2)
+    assert download.est_peak_ram_gb({"peak_ram_gb": None, "size": 100_000_000}) == pytest.approx(
+        1.2
+    )
 
 
 def test_plan_feasible_and_infeasible():
@@ -160,7 +171,7 @@ def test_plan_feasible_and_infeasible():
             "big_disk": _entry("big_disk", size=5_000_000_000),
         }
     )
-    rows = {r["id"]: r for r in download.plan(manifest=m, free_ram_gb=31.0, free_disk_gb=10.0)}
+    rows = {r["id"]: r for r in download.plan(manifest=m, ram_gb=31.0, disk_gb=10.0)}
     assert rows["small"]["feasible"] is True
     assert rows["small"]["reasons"] == []
     assert rows["big_ram"]["feasible"] is False
@@ -170,9 +181,20 @@ def test_plan_feasible_and_infeasible():
 
 
 def test_plan_feasible_ids():
-    m = _manifest({"a": _entry("a", size=1_000), "b": {**_entry("b", size=1_000), "peak_ram_gb": 99.0}})
-    rows = download.plan(manifest=m, free_ram_gb=31.0, free_disk_gb=10.0)
+    m = _manifest(
+        {"a": _entry("a", size=1_000), "b": {**_entry("b", size=1_000), "peak_ram_gb": 99.0}}
+    )
+    rows = download.plan(manifest=m, ram_gb=31.0, disk_gb=10.0)
     assert download.feasible_ids(rows) == ["a"]
+
+
+def test_plan_probes_host_when_no_budgets(monkeypatch):
+    # Regression: the no-arg path must probe the host, not call None.
+    m = _manifest({"a": _entry("a", size=1_000)})
+    monkeypatch.setattr(download, "free_ram_gb", lambda *a: 31.0)
+    monkeypatch.setattr(download, "free_disk_gb", lambda *a: 10.0)
+    rows = download.plan(manifest=m)
+    assert rows[0]["feasible"] is True
 
 
 def test_data_plan_dispatch(monkeypatch, capsys):
@@ -183,7 +205,11 @@ def test_data_plan_dispatch(monkeypatch, capsys):
         "plan",
         lambda: [
             {"id": "bcsstk08", "feasible": True, "reasons": []},
-            {"id": "twitter7", "feasible": False, "reasons": ["needs ~47.0 GB RAM, 31.0 GB available"]},
+            {
+                "id": "twitter7",
+                "feasible": False,
+                "reasons": ["needs ~47.0 GB RAM, 31.0 GB available"],
+            },
         ],
     )
     prepare_dataset.main(["plan"])
@@ -210,7 +236,11 @@ def test_data_download_dispatch_default_uses_feasible(monkeypatch, capsys):
         "plan",
         lambda: [
             {"id": "bcsstk08", "feasible": True, "reasons": []},
-            {"id": "twitter7", "feasible": False, "reasons": ["needs ~47.0 GB RAM, 31.0 GB available"]},
+            {
+                "id": "twitter7",
+                "feasible": False,
+                "reasons": ["needs ~47.0 GB RAM, 31.0 GB available"],
+            },
         ],
     )
     calls = []

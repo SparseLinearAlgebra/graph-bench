@@ -1,5 +1,7 @@
 """Unit tests for hostmatch (live fingerprint matching + host slug derivation)."""
 
+import pytest
+
 from graphbench import hostmatch
 
 # Registry-shaped host entries (subset of the real hosts.json fields).
@@ -45,7 +47,10 @@ def test_cpu_model_key_intel():
 
 
 def test_cpu_model_key_ryzen():
-    assert hostmatch._cpu_model_key("AMD Ryzen 7 PRO 5755G with Radeon Graphics") == "ryzen-7-pro-5755g"
+    assert (
+        hostmatch._cpu_model_key("AMD Ryzen 7 PRO 5755G with Radeon Graphics")
+        == "ryzen-7-pro-5755g"
+    )
 
 
 def test_cpu_model_key_fallback_full_string():
@@ -77,11 +82,15 @@ def test_gpu_set_matches_name_variant():
 def test_gpu_set_mismatch_subset():
     # The smoke runner has BOTH a GT 1030 and the RX 6750 XT: a strict subset
     # of i7-rx6750xt's GPUs must NOT match (it is a different machine).
-    assert not hostmatch.gpu_set_matches(["NVIDIA GeForce GT 1030", RX6750XT], HOST_I7_RX["devices"])
+    assert not hostmatch.gpu_set_matches(
+        ["NVIDIA GeForce GT 1030", RX6750XT], HOST_I7_RX["devices"]
+    )
 
 
 def test_gpu_set_mismatch_superset():
-    assert not hostmatch.gpu_set_matches([RX6750XT, "NVIDIA GeForce GT 1030"], HOST_I7_RX["devices"])
+    assert not hostmatch.gpu_set_matches(
+        [RX6750XT, "NVIDIA GeForce GT 1030"], HOST_I7_RX["devices"]
+    )
 
 
 def test_gpu_set_matches_multiple_gpus_order_insensitive():
@@ -127,12 +136,11 @@ def test_resolve_host_explicit_wins():
 
 def test_resolve_host_explicit_unknown_raises():
     hosts = [HOST_I7_RX]
-    try:
+    with pytest.raises(hostmatch.HostResolutionError) as exc:
         hostmatch.resolve_host(hosts, explicit="nope", cpu=I7_4790, gpu_names=[RX6750XT])
-        assert False, "expected HostResolutionError"
-    except hostmatch.HostResolutionError as e:
-        assert "nope" in str(e)
-        assert "i7-rx6750xt" in str(e)  # available ids listed
+    msg = str(exc.value)
+    assert "nope" in msg
+    assert "i7-rx6750xt" in msg  # available ids listed
 
 
 def test_resolve_host_fingerprint_unique():
@@ -143,30 +151,24 @@ def test_resolve_host_fingerprint_unique():
 
 def test_resolve_host_fingerprint_none_lists_available():
     hosts = [HOST_I7_RX, HOST_RYZEN_V100]
-    try:
+    with pytest.raises(hostmatch.HostResolutionError) as exc:
         hostmatch.resolve_host(hosts, cpu="ARM Cortex-A78", gpu_names=[])
-        assert False, "expected HostResolutionError"
-    except hostmatch.HostResolutionError as e:
-        msg = str(e)
-        assert "i7-rx6750xt" in msg and "ryzen-v100" in msg
-        assert "register" in msg
+    msg = str(exc.value)
+    assert "i7-rx6750xt" in msg and "ryzen-v100" in msg
+    assert "register" in msg
 
 
 def test_resolve_host_fingerprint_ambiguous():
     twin = dict(HOST_I7_RX, id="i7-rx6750xt-b")
     hosts = [HOST_I7_RX, twin]
-    try:
+    with pytest.raises(hostmatch.HostResolutionError) as exc:
         hostmatch.resolve_host(hosts, cpu=I7_4790, gpu_names=[RX6750XT])
-        assert False, "expected HostResolutionError"
-    except hostmatch.HostResolutionError as e:
-        assert "i7-rx6750xt" in str(e) and "i7-rx6750xt-b" in str(e)
+    msg = str(exc.value)
+    assert "i7-rx6750xt" in msg and "i7-rx6750xt-b" in msg
 
 
 def test_derive_host_slug_cpu_plus_gpus_sorted():
-    assert (
-        hostmatch.derive_host_slug(I7_4790, ["rx6750xt", "gt1030"])
-        == "i7-4790-gt1030-rx6750xt"
-    )
+    assert hostmatch.derive_host_slug(I7_4790, ["rx6750xt", "gt1030"]) == "i7-4790-gt1030-rx6750xt"
 
 
 def test_derive_host_slug_single_gpu():
