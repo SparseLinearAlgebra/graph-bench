@@ -9,11 +9,15 @@ import datetime
 import json
 import pathlib
 import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import cast
 
-from . import dataset
+from . import dataset, driver
+from .types import RunRecord
 
 
-def is_number(n):
+def is_number(n: str | int | float) -> bool:
     try:
         float(n)
         return True
@@ -21,7 +25,7 @@ def is_number(n):
         return False
 
 
-def pretty_size(size):
+def pretty_size(size: int) -> str:
     if size < 1000:
         return f"{size:.1f}"
     elif size < 1000 * 1000:
@@ -30,14 +34,17 @@ def pretty_size(size):
         return f"{(size / 1000000.0):.1f}M"
 
 
-def print_table(table):
+def print_table(table: list[list[str | float]]) -> None:
     for row in table:
         print(", ".join([str(v) for v in row]))
 
 
-def build_table(cols: dict, prop):
-    header = ["graph"]
-    rows: dict[str, list] = dict()
+def build_table(
+    cols: dict[str, dict[str, driver.ExecutionResult]],
+    prop: Callable[[driver.ExecutionResult], float],
+) -> list[list[str | float]]:
+    header: list[str | float] = ["graph"]
+    rows: dict[str, list[str | float]] = dict()
 
     for col in cols.values():
         for row_name in col.keys():
@@ -55,7 +62,7 @@ def build_table(cols: dict, prop):
     return [header] + [[row_name] + row_data for row_name, row_data in rows.items()]
 
 
-def output_stats(run_stats: dict):
+def output_stats(run_stats: dict[str, dict[str, dict[str, driver.ExecutionResult]]]) -> None:
     for algo, stats in run_stats.items():
         print("-" * 40 + f" {algo} " + "-" * 40)
         print_table(build_table(stats, lambda x: x.avg()))
@@ -73,11 +80,11 @@ def output_stats(run_stats: dict):
 # ---------------------------------------------------------------------------
 
 
-def utc_now_iso():
+def utc_now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def load_runs(path):
+def load_runs(path: str | Path) -> list[RunRecord]:
     """Load all records from a runs.jsonl file (missing file -> empty list).
 
     Malformed lines (e.g. a torn final line from a kill -9 mid-append) are
@@ -86,7 +93,7 @@ def load_runs(path):
     p = pathlib.Path(path)
     if not p.exists():
         return []
-    runs = []
+    runs: list[RunRecord] = []
     with open(p) as f:
         for lineno, line in enumerate(f, start=1):
             line = line.strip()
@@ -101,7 +108,7 @@ def load_runs(path):
     return runs
 
 
-def append_run(path, record):
+def append_run(path: str | Path, record: RunRecord) -> None:
     """Append a single record to a runs.jsonl file (creates it if missing)."""
     p = pathlib.Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -110,10 +117,21 @@ def append_run(path, record):
 
 
 def make_record(
-    host, device, tool, tool_version, algo, graph, result=None, params=None, status="ok", error=None
-):
+    host: str,
+    device: str,
+    tool: str,
+    tool_version: str | None,
+    algo: str,
+    graph: str,
+    result: driver.ExecutionResult | None = None,
+    params: dict | None = None,
+    status: str = "ok",
+    error: str | Exception | None = None,
+) -> RunRecord:
     """Build a runs.jsonl record from an ExecutionResult (or error info)."""
-    rec = {
+    # tool_version may legitimately be None (tool not yet in host.tools),
+    # which RunRecord does not model; hence the cast at the return.
+    rec: dict[str, object] = {
         "ts": utc_now_iso(),
         "host": host,
         "device": device,
@@ -136,10 +154,10 @@ def make_record(
         )
     if error is not None:
         rec["error"] = str(error)
-    return rec
+    return cast(RunRecord, rec)
 
 
-def output_stats_graphs(file_to_save):
+def output_stats_graphs(file_to_save: str | Path) -> None:
     with open(file_to_save, "w") as file:
         file.write("|Name|Vertices|Edges|Avg Deg|Sd Deg|Min Deg|Max Deg|Link|\n")
         file.write("|:---|-------:|----:|------:|-----:|------:|------:|---:|\n")

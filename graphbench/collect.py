@@ -24,21 +24,23 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+from typing import cast
 
 from . import config
+from .types import ClinfoRow, Device, Host, HostsDoc
 
 HOSTS_FILE = config.ROOT / "results" / "hosts.json"
 TOOLS = ("spla", "gunrock", "lagraph")
 
 
-def run_cmd(cmd):
+def run_cmd(cmd: list[str]) -> str | None:
     try:
         return subprocess.check_output(cmd, stderr=subprocess.DEVNULL).decode("utf-8", "replace")
     except Exception:
         return None
 
 
-def detect_os():
+def detect_os() -> str:
     try:
         for line in Path("/etc/os-release").read_text().splitlines():
             if line.startswith("PRETTY_NAME="):
@@ -48,7 +50,7 @@ def detect_os():
     return platform.platform()
 
 
-def _cpuinfo_lines(path="/proc/cpuinfo"):
+def _cpuinfo_lines(path: str = "/proc/cpuinfo") -> list[str]:
     """Lines of /proc/cpuinfo, or [] when unreadable."""
     try:
         return Path(path).read_text().splitlines()
@@ -56,7 +58,7 @@ def _cpuinfo_lines(path="/proc/cpuinfo"):
         return []
 
 
-def _arm_cpu_name(lines):
+def _arm_cpu_name(lines: list[str]) -> str | None:
     """Stable, descriptive CPU name for ARM cores from /proc/cpuinfo lines.
 
     ARM cpuinfo has no 'model name' line; assemble one from the board
@@ -81,7 +83,7 @@ def _arm_cpu_name(lines):
     return f"{platform.machine()} ({', '.join(bits)})"
 
 
-def detect_cpu():
+def detect_cpu() -> str:
     """CPU model string for the registry.
 
     x86: lscpu's 'Model name', then /proc/cpuinfo's 'model name' (behavior
@@ -104,7 +106,7 @@ def detect_cpu():
     return platform.processor() or "unknown"
 
 
-def detect_ram_gib(meminfo_path="/proc/meminfo"):
+def detect_ram_gib(meminfo_path: str = "/proc/meminfo") -> int | None:
     """Total system RAM in GiB (rounded), or None when undetectable."""
     try:
         for line in Path(meminfo_path).read_text().splitlines():
@@ -115,7 +117,7 @@ def detect_ram_gib(meminfo_path="/proc/meminfo"):
     return None
 
 
-def detect_opencl_clinfo():
+def detect_opencl_clinfo() -> list[ClinfoRow]:
     """Parse `clinfo -l` into [{platform, device, name, type}].
 
     NOTE: clinfo's platform order comes from the system ICD loader and can
@@ -126,7 +128,7 @@ def detect_opencl_clinfo():
     out = run_cmd(["clinfo", "-l"])
     if not out:
         return []
-    devices = []
+    devices: list[ClinfoRow] = []
     plat = None
     for line in out.splitlines():
         m = re.match(r"\s*Platform #(\d+):\s*(.+)", line)
@@ -148,7 +150,7 @@ def detect_opencl_clinfo():
     return devices
 
 
-def detect_opencl():
+def detect_opencl() -> list[Device]:
     """Detect OpenCL devices for the registry.
 
     GPU devices and PoCL CPU devices: authoritative platform/device mapping
@@ -183,7 +185,7 @@ def detect_opencl():
             for d in clinfo_devices
         ]
 
-    devices = []
+    devices: list[Device] = []
     probed_cpu_names = []
     for p in spla_mapping:
         for d in p["devices"]:
@@ -215,7 +217,7 @@ def detect_opencl():
     return devices
 
 
-def detect_tool_version(tool):
+def detect_tool_version(tool: str) -> str | None:
     dep = config.DEPS / tool
     if (dep / ".git").exists():
         out = run_cmd(["git", "-C", str(dep), "describe", "--tags", "--always"])
@@ -224,7 +226,7 @@ def detect_tool_version(tool):
     return None
 
 
-def slug(name):
+def slug(name: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
     return s or "device"
 
@@ -250,7 +252,7 @@ GPU_SPECS_FILE = config.METAFILES / "gpu_specs.json"
 SPEC_FIELDS = ("cores", "memory_gb", "form_factor")
 
 
-def derive_id(name, is_pocl_cpu=False):
+def derive_id(name: str, is_pocl_cpu: bool = False) -> str:
     """Deterministic device id: canonical PoCL id, alias-table match, or slug."""
     if is_pocl_cpu:
         return POCL_CPU_ID
@@ -261,7 +263,7 @@ def derive_id(name, is_pocl_cpu=False):
     return slug(name)
 
 
-def vendor_of(name, dev_type):
+def vendor_of(name: str, dev_type: str) -> str:
     nl = name.lower()
     if "nvidia" in nl:
         return "nvidia"
@@ -312,7 +314,7 @@ DISCRETE_MARKERS = (
 MOBILE_MARKERS = ("laptop", "mobile", "max-q", "max q")
 
 
-def load_gpu_specs(path=None):
+def load_gpu_specs(path: Path | None = None) -> dict:
     """Load the GPU spec table (metafiles/gpu_specs.json): a mapping of
     lowercase device-name substrings to spec dicts (cores / memory_gb /
     form_factor, plus free-form notes). Returns {} when the file is missing
@@ -336,7 +338,7 @@ def load_gpu_specs(path=None):
     return table
 
 
-def gpu_spec_attrs(name, dev_type, path=None):
+def gpu_spec_attrs(name: str, dev_type: str, path: Path | None = None) -> dict:
     """Spec-table attributes (cores / memory_gb / form_factor) for a GPU name:
     the first table key that appears in the lowercased name, or {} for CPUs
     and unknown names. The table is curated data: it overrides the
@@ -351,7 +353,7 @@ def gpu_spec_attrs(name, dev_type, path=None):
     return {}
 
 
-def device_attrs(name, dev_type):
+def device_attrs(name: str, dev_type: str) -> Device:
     """Derive form_factor / mobile for a GPU from its name; {} for CPUs.
 
     - form_factor: "integrated" | "discrete" (omitted when unrecognized)
@@ -370,7 +372,7 @@ def device_attrs(name, dev_type):
     return {}
 
 
-def _names_match(a, b):
+def _names_match(a: str, b: str) -> bool:
     """Fuzzy device-name match: substring, or >=2 significant shared tokens
     (equality or prefix), e.g. 'NVIDIA Tesla V100' ~ 'Tesla V100-SXM2-32GB'."""
     a, b = a.lower(), b.lower()
@@ -387,7 +389,12 @@ def _names_match(a, b):
     return common >= 2
 
 
-def build_entry(host_id, tool_versions, existing=None, detected=None):
+def build_entry(
+    host_id: str,
+    tool_versions: dict[str, str],
+    existing: Host | None = None,
+    detected: list[Device] | None = None,
+) -> Host:
     if detected is None:
         detected = detect_opencl()
 
@@ -403,7 +410,7 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
         # GPU devices match by identity-grade name (hostmatch._identity_match,
         # not the fuzzier collect._names_match) so a same-vendor sibling model
         # (e.g. RX 580 vs RX 6750 XT) cannot absorb another entry's opencl index.
-        devices = [dict(d) for d in existing.get("devices", [])]
+        devices = [cast(Device, dict(d)) for d in existing.get("devices", [])]
         for d in detected:
             match = None
             if d.get("type") == "cpu" and "opencl" in d:
@@ -468,7 +475,10 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
     else:
         devices = [
             # native host CPU (for CPU-only tools like lagraph; not an OpenCL device)
-            {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+            cast(
+                Device,
+                {"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"},
+            )
         ] + detected
 
     tools = {}
@@ -482,26 +492,26 @@ def build_entry(host_id, tool_versions, existing=None, detected=None):
             if v:
                 tools[t] = v
 
-    entry = {"id": host_id, "os": detect_os(), "cpu": detect_cpu()}
+    entry: dict[str, object] = {"id": host_id, "os": detect_os(), "cpu": detect_cpu()}
     # Preserve curated host-level fields (ram_gib, swap_gib, ...) across
     # re-runs; os/cpu/devices/tools are refreshed. hostname is dropped (a
     # local, non-publish-safe string).
     if existing is not None:
-        for k, v in existing.items():
+        for k, val in existing.items():
             if k not in ("id", "os", "cpu", "devices", "tools", "hostname"):
-                entry[k] = v
+                entry[k] = val
     entry["devices"] = devices
     entry["tools"] = tools
-    return entry
+    return cast(Host, entry)
 
 
-def load_hosts_doc():
+def load_hosts_doc() -> HostsDoc:
     if HOSTS_FILE.exists():
         return json.loads(HOSTS_FILE.read_text())
     return {"hosts": []}
 
 
-def _print_followup(host_id, used_default_host):
+def _print_followup(host_id: str, used_default_host: bool) -> None:
     """Print the host id + next-step hint to stderr, so stdout stays pure
     JSON (redirectable / pipeable) while the user still sees the hint."""
     lines = [
@@ -517,7 +527,7 @@ def _print_followup(host_id, used_default_host):
     print("\n".join(lines), file=sys.stderr)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="graphbench collect", description=__doc__)
     parser.add_argument(
         "--host", default=None, help="Host id to register (default: this machine's hostname)"

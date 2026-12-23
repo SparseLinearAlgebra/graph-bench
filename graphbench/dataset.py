@@ -6,44 +6,61 @@ algorithm is benchmarked on.
 """
 
 import json
+from pathlib import Path
 
 from . import config
+from .types import GraphMeta
 
-DATASET_JSON = json.loads((config.METAFILES / "dataset.json").read_text())["graphs"]
+DATASET_JSON: list[GraphMeta] = json.loads((config.METAFILES / "dataset.json").read_text())[
+    "graphs"
+]
 
 
 class Graph:
-    def __init__(self, identifier):
-        self.json = next(filter(lambda d: d["source-file"] == f"{identifier}.mtx", DATASET_JSON))
-        self.identifier = identifier
-        self.meta_info = self.json["meta-info"]
-        self.link = self.json["link"]
-        self.file_name = self.json["source-file"]
-        self.type = self.json["type"]
-        self.dim = tuple(map(int, self.json["size"].split()[0:2]))
-        self.size = int(self.json["size"].split()[2])
-        self.deg_min = self.json["deg-min"]
-        self.deg_max = self.json["deg-max"]
-        self.deg_avg = self.json["deg-avg"]
-        self.deg_sd = self.json["deg-sd"]
-        self.distribution = [tuple(map(float, d.split())) for d in self.json["deg-distribution"]]
+    """A benchmarked graph: its catalog metadata plus parsed size/degree stats.
 
-    def path_original(self):
+    Built from one entry of ``metafiles/dataset.json`` (see ``GraphMeta``); the
+    constructor parses the space-separated ``size`` string and the
+    ``deg-distribution`` rows into typed fields.
+    """
+
+    def __init__(self, identifier: str) -> None:
+        self.json: GraphMeta = next(
+            filter(lambda d: d["source-file"] == f"{identifier}.mtx", DATASET_JSON)
+        )
+        self.identifier: str = identifier
+        self.meta_info: str = self.json["meta-info"]
+        self.link: str = self.json["link"]
+        self.file_name: str = self.json["source-file"]
+        self.type: str = self.json["type"]
+        rows_cols_nnz = self.json["size"].split()
+        self.dim: tuple[int, int] = (int(rows_cols_nnz[0]), int(rows_cols_nnz[1]))
+        self.size: int = int(rows_cols_nnz[2])
+        self.deg_min: int = self.json["deg-min"]
+        self.deg_max: int = self.json["deg-max"]
+        self.deg_avg: float = self.json["deg-avg"]
+        self.deg_sd: float = self.json["deg-sd"]
+        self.distribution: list[tuple[float, float, float]] = [
+            (float(lo), float(hi), float(frac))
+            for lo, hi, frac in (row.split() for row in self.json["deg-distribution"])
+        ]
+
+    def path_original(self) -> Path:
         return config.DATASET / self.file()
 
-    def path(self):
+    def path(self) -> Path:
         return config.DATASET / f"{self.file()}{config.DATASET_SUFFIX}"
 
-    def about(self):
+    def about(self) -> str:
         return self.id
 
-    def file(self):
+    def file(self) -> str:
         return f"{self.id}.mtx"
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.about()
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return self.about()
 
     @property
@@ -165,7 +182,7 @@ GRAPH_synth1k = Graph(GRAPH_NAME_synth1k)
 GRAPH_synth10k = Graph(GRAPH_NAME_synth10k)
 GRAPH_synth100k = Graph(GRAPH_NAME_synth100k)
 
-GRAPHS_DATA = {
+GRAPHS_DATA: dict[str, Graph] = {
     GRAPH_NAME_coAuthorsCiteseer: GRAPH_coAuthorsCiteseer,
     GRAPH_NAME_mycielskian19: GRAPH_mycielskian19,
     GRAPH_NAME_coPapersDBLP: GRAPH_coPapersDBLP,
@@ -267,9 +284,14 @@ GRAPHS_TC = [
     GRAPH_bcsstk33,
 ]
 
-ALGORITHMS = [ALGORITHM_NAME_bfs, ALGORITHM_NAME_sssp, ALGORITHM_NAME_pr, ALGORITHM_NAME_tc]
+ALGORITHMS: list[str] = [
+    ALGORITHM_NAME_bfs,
+    ALGORITHM_NAME_sssp,
+    ALGORITHM_NAME_pr,
+    ALGORITHM_NAME_tc,
+]
 
-GRAPHS = {
+GRAPHS: dict[str, list[Graph]] = {
     ALGORITHM_NAME_bfs: GRAPHS_BFS,
     ALGORITHM_NAME_sssp: GRAPHS_SSSP,
     ALGORITHM_NAME_pr: GRAPHS_PR,
