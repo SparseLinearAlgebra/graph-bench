@@ -370,3 +370,106 @@ def test_run_bench_opencl_check_skipped_when_spla_filtered_out(tmp_path, monkeyp
     )
     # No hard-exit (the test would have raised), and the check was skipped.
     assert "skipping OpenCL mapping check" not in capsys.readouterr().out
+
+
+# --- OpenCL mapping auto-repair (stale index recovered by identity) -----------
+
+
+def _stale_spla_device():
+    # A registry entry whose stored index no longer resolves (ICD order
+    # shifted): the name still identity-matches the enumerated device.
+    return {
+        "id": "rx6750xt",
+        "vendor": "amd",
+        "type": "gpu",
+        "name": "AMD Radeon RX 6750 XT",
+        "opencl": {"platform": 5, "device": 9},  # stale
+    }
+
+
+def _amd_mapping(platform=1, device=0):
+    return [
+        {
+            "platform": platform,
+            "name": "AMD GPU",
+            "devices": [{"device": device, "name": "AMD Radeon RX 6750 XT", "vendor": "amd"}],
+        }
+    ]
+
+
+def test_verify_opencl_mapping_repairs_stale(monkeypatch, capsys):
+    # A stale mapping that match_device CAN resolve by identity is repaired in
+    # memory (no hard-exit); the caller's devices list is corrected in place.
+    from graphbench import opencl_enum
+
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "enumerate", lambda root: _amd_mapping())
+    devices = [_stale_spla_device()]
+    benchmark.verify_opencl_mapping(devices, None, {"spla"})  # no SystemExit
+    assert devices[0]["opencl"] == {"platform": 1, "device": 0}
+    out = capsys.readouterr().out
+    assert "repaired stale opencl mapping for 'rx6750xt'" in out
+    assert "graphbench opencl --fix" in out
+
+
+def test_verify_opencl_mapping_exits_when_unresolvable(monkeypatch):
+    # A stale mapping that match_device CANNOT resolve (two same-vendor
+    # candidates both identity-match the entry name) is left untouched ->
+    # hard-exit (never run spla on a guess).
+    from graphbench import opencl_enum
+
+    ambiguous = [
+        {
+            "platform": 0,
+            "name": "AMD GPU",
+            "devices": [
+                {"device": 0, "name": "AMD Radeon RX 6750 XT", "vendor": "amd"},
+                {"device": 1, "name": "AMD Radeon RX 6750", "vendor": "amd"},
+            ],
+        }
+    ]
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "enumerate", lambda root: ambiguous)
+    devices = [_stale_spla_device()]
+    devices[0]["opencl"] = {"platform": 0, "device": 5}  # stale (non-existent)
+    with pytest.raises(SystemExit):
+        benchmark.verify_opencl_mapping(devices, None, {"spla"})
+    assert devices[0]["opencl"] == {"platform": 0, "device": 5}  # untouched
+
+
+def test_run_bench_opencl_check_repairs_stale_and_proceeds(tmp_path, monkeypatch):
+    # End-to-end: a stale mapping that match_device can resolve is repaired in
+    # memory and the bench proceeds (no hard-exit), writing a record for the
+    # corrected device.
+    from graphbench import opencl_enum
+
+    monkeypatch.setattr(opencl_enum, "find_spla_bin", lambda root: "/fake/bfs")
+    monkeypatch.setattr(opencl_enum, "enumerate", lambda root: _amd_mapping())
+
+    class _OkDriver:
+        def exceptions(self):
+            return {}
+
+        def run(self, *a, **k):
+            return driver.ExecutionResult(warm_up=1.0, times=[1.0, 1.0, 1.0])
+
+    monkeypatch.setattr(benchmark, "drivers_for", lambda: {"spla": _OkDriver()})
+    host = {
+        "id": "splahost",
+        "cpu": I7_4790,
+        "devices": [_stale_spla_device()],
+        "tools": {},
+    }
+    out = tmp_path / "runs.jsonl"
+    graphs = {"bfs": [dataset.GRAPHS_DATA["synth1k"]]}
+    params = {"num_iterations": 3, "source": 0, "timeout": 5}
+    benchmark.run_bench(
+        host, host["devices"], ["bfs"], None, graphs, params, str(out), available_tools={"spla"}
+    )
+    # The stale mapping was repaired in memory...
+    assert host["devices"][0]["opencl"] == {"platform": 1, "device": 0}
+    # ...and the bench proceeded, writing a record for the (repaired) device.
+    recs = _read(out)
+    assert len(recs) == 1
+    assert recs[0]["device"] == "rx6750xt"
+    assert recs[0]["status"] == "ok"

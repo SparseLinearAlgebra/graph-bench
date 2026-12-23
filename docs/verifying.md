@@ -53,17 +53,23 @@ silently runs the benchmark on the wrong device.
 
 Mitigations:
 
-1. **Audit** — `python3 -m graphbench opencl` prints the mapping table as
-   spla sees it; `--audit` checks it against the registry entries and reports
-   mismatches. Fix `hosts.json` to match the table (or re-run after changing
-   the ICD configuration).
-2. **Hard exit** — `benchmark.py` verifies the mapping before running spla and
-   **hard-exits** rather than producing numbers for the wrong device: on a
-   verified mismatch (the registry disagrees with what spla sees), and when the
-   mapping *cannot be verified at all* (the `opencl_enum` tool fails — e.g. spla not
-   built or no OpenCL ICD). Running spla on an unverified mapping risks the
-   wrong device or a silent CPU fallback, so it refuses to continue. (The check
-   is skipped when spla will not run — filtered out or not built.)
+1. **Audit / repair** — `python3 -m graphbench opencl` prints the mapping table
+   as spla sees it; `--audit` checks it against the registry entries and reports
+   mismatches; `--fix` re-resolves each device by identity (vendor + name, never
+   guessing) and rewrites the stale `opencl.platform`/`device` values in
+   `hosts.json` (it also fills in missing mappings). A device that cannot be
+   resolved unambiguously is left untouched and reported for manual attention.
+2. **Auto-repair + hard exit** — `benchmark.py` verifies the mapping before
+   running spla. A *stale* mapping is first repaired by identity (the same
+   never-guess matcher as `--fix`): if that clears every problem, the run
+   continues on the corrected device (in memory only — `hosts.json` is left for
+   `graphbench opencl --fix` to persist). It still **hard-exits** rather than
+   produce numbers for the wrong device when the mapping *cannot be verified at
+   all* (a device that can't be resolved unambiguously, or the `opencl_enum`
+   tool fails — e.g. spla not built or no OpenCL ICD). Running spla on an
+   unverified mapping risks the wrong device or a silent CPU fallback, so it
+   refuses to continue. (The check is skipped when spla will not run — filtered
+   out or not built.)
 
 Since spla ≥ b7d2159 (gh-235), `set_device` falls back to CPU devices on
 GPU-less platforms, so the table also lists PoCL CPU devices (marked

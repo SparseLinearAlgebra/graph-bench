@@ -17,6 +17,7 @@ _COMMANDS = {
     "convert": ("convert", "Convert dataset .mtx graphs to .conv (needs built spla)"),
     "data": ("prepare_dataset", "Materialize the dataset (Zenodo download / dataset.zip)"),
     "detect": ("detect", "Survey this machine's hardware (read-only; suggests a host id)"),
+    "doctor": ("doctor", "Capability preflight: what will `run` do on this host (read-only)"),
     "label": ("label_devices", "Set human-readable device display labels"),
     "opencl": ("discover_opencl", "Enumerate/audit the OpenCL platform-device mapping"),
     "register": ("register", "Register this machine in results/hosts.json (fingerprint-driven)"),

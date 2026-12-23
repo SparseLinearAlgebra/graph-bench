@@ -368,3 +368,91 @@ def test_populate_opencl_keeps_existing_mappings():
     }
     assert opencl_enum.populate_opencl(RUNNER_MAPPING, host) == []
     assert host["devices"][0]["opencl"] == {"platform": 7, "device": 3}
+
+
+# --- opencl auto-repair (sync_opencl) -----------------------------------------
+
+
+def test_sync_opencl_repairs_stale():
+    # A stored index that no longer resolves (ICD order shifted) is corrected
+    # to the identity-matched device.
+    devs = [
+        {
+            "id": "gt1030",
+            "vendor": "nvidia",
+            "type": "gpu",
+            "name": "NVIDIA GeForce GT 1030",
+            "opencl": {"platform": 9, "device": 9},  # stale
+        }
+    ]
+    added, repaired, unresolved = opencl_enum.sync_opencl(RUNNER_MAPPING, devs)
+    assert (added, unresolved) == ([], [])
+    assert repaired == ["gt1030"]
+    assert devs[0]["opencl"] == {"platform": 0, "device": 0}
+
+
+def test_sync_opencl_adds_missing():
+    devs = [{"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GeForce GT 1030"}]
+    added, repaired, unresolved = opencl_enum.sync_opencl(RUNNER_MAPPING, devs)
+    assert (repaired, unresolved) == ([], [])
+    assert added == ["gt1030"]
+    assert devs[0]["opencl"] == {"platform": 0, "device": 0}
+
+
+def test_sync_opencl_add_missing_false_leaves_missing():
+    # The runtime check uses add_missing=False so it never newly enables a
+    # spla cell mid-run: a device without a mapping is left alone.
+    devs = [{"id": "gt1030", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GeForce GT 1030"}]
+    added, repaired, unresolved = opencl_enum.sync_opencl(RUNNER_MAPPING, devs, add_missing=False)
+    assert (added, repaired, unresolved) == ([], [], [])
+    assert "opencl" not in devs[0]
+
+
+def test_sync_opencl_unresolved_stale_left_untouched():
+    # Two same-vendor candidates both identity-match the entry name ->
+    # match_device refuses to guess; the stale mapping is left untouched and
+    # reported as unresolved (the caller hard-exits rather than run on a guess).
+    mapping = [
+        {
+            "platform": 0,
+            "name": "AMD GPU",
+            "devices": [
+                {"device": 0, "name": "AMD Radeon RX 6750 XT", "vendor": "amd"},
+                {"device": 1, "name": "AMD Radeon RX 6750", "vendor": "amd"},
+            ],
+        }
+    ]
+    devs = [
+        {
+            "id": "rx6750xt",
+            "vendor": "amd",
+            "type": "gpu",
+            "name": "AMD Radeon RX 6750 XT",
+            "opencl": {"platform": 0, "device": 5},  # stale (non-existent index)
+        }
+    ]
+    added, repaired, unresolved = opencl_enum.sync_opencl(mapping, devs)
+    assert (added, repaired) == ([], [])
+    assert unresolved == ["rx6750xt"]
+    assert devs[0]["opencl"] == {"platform": 0, "device": 5}  # untouched
+
+
+def test_sync_opencl_skips_host_cpu():
+    devs = [{"id": "host-cpu", "vendor": "unknown", "type": "cpu", "name": "Host CPU (native)"}]
+    added, repaired, unresolved = opencl_enum.sync_opencl(RUNNER_MAPPING, devs)
+    assert (added, repaired, unresolved) == ([], [], [])
+    assert "opencl" not in devs[0]
+
+
+def test_sync_opencl_no_change_when_correct():
+    devs = [
+        {
+            "id": "gt1030",
+            "vendor": "nvidia",
+            "type": "gpu",
+            "name": "NVIDIA GeForce GT 1030",
+            "opencl": {"platform": 0, "device": 0},  # already correct
+        }
+    ]
+    added, repaired, unresolved = opencl_enum.sync_opencl(RUNNER_MAPPING, devs)
+    assert (added, repaired, unresolved) == ([], [], [])
