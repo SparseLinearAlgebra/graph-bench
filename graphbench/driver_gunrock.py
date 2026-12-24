@@ -86,31 +86,40 @@ class DriverGunrock(driver.Driver):
         os.close(fd)
 
         def scan():
-            """Yield (is_dims, i_str, j_str) per data line of the .conv."""
+            """Yield (is_dims, i_str, j_str, weight_str) per data line of the .conv.
+
+            The first non-comment line is the dims line (rows cols nnz);
+            every later line is an edge (i j [w]).
+            """
+            first = True
             with open(path) as f:
                 for line in f:
                     if line.startswith("%") or not line.strip():
                         continue
                     parts = line.split()
-                    if len(parts) == 3:  # dims line: rows cols nnz
-                        yield True, parts[0], parts[1]
+                    if first:
+                        first = False
+                        yield True, parts[0], parts[1], ""
                     elif len(parts) >= 2:
-                        yield False, parts[0], parts[1]
+                        yield False, parts[0], parts[1], parts[2] if len(parts) > 2 else "1"
 
         dims = None
         count = 0
-        for is_dims, i, j in scan():
+        for is_dims, i, j, _w in scan():
             if is_dims:
                 dims = (i, j)
             elif int(i) < int(j):
                 count += 1
 
         with open(tmp, "w") as f:
-            f.write("%%MatrixMarket matrix coordinate pattern symmetric\n")
+            # real (not pattern): preserve edge weights so sssp solves the
+            # same weighted problem as spla/lagraph. The mm loader mirrors
+            # upper-triangle entries, reproducing the undirected graph.
+            f.write("%%MatrixMarket matrix coordinate real symmetric\n")
             f.write(f"{dims[0]} {dims[1]} {count}\n")  # type: ignore[index]  # dims set by the header line
-            for is_dims, i, j in scan():
+            for is_dims, i, j, w in scan():
                 if not is_dims and int(i) < int(j):
-                    f.write(f"{i} {j}\n")
+                    f.write(f"{i} {j} {w}\n")
         return tmp
 
     def run_bfs(

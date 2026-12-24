@@ -138,6 +138,33 @@ def test_run_bench_excluded_pair_skipped(tmp_path, monkeypatch, capsys):
     assert "Skip (excluded): host-cpu lagraph bfs synth10k" in capsys.readouterr().out
 
 
+def test_run_bench_negative_cycle_sssp_skipped(tmp_path, monkeypatch, capsys):
+    _bench_env(monkeypatch)
+    out = tmp_path / "runs_testhost.jsonl"
+
+    class _OkDriver:
+        def exceptions(self):
+            return {}
+
+        def run(self, graph, algorithm, params):
+            return driver.ExecutionResult(times=[1.0])
+
+    monkeypatch.setattr(benchmark, "drivers_for", lambda: {"lagraph": _OkDriver()})
+    graphs = {"sssp": [dataset.GRAPHS_DATA["1138_bus"], dataset.GRAPHS_DATA["synth1k"]]}
+    benchmark.run_bench(
+        HOSTS[0],
+        HOSTS[0]["devices"],
+        ["sssp"],
+        None,
+        graphs,
+        {"num_iterations": 1, "source": 0},
+        str(out),
+    )
+    recs = _read(out)
+    assert {(r["algo"], r["graph"]) for r in recs} == {("sssp", "synth1k")}
+    assert "Skip (negative cycle): host-cpu lagraph sssp 1138_bus" in capsys.readouterr().out
+
+
 def test_completed_cells_missing_file(tmp_path):
     assert benchmark.completed_cells(tmp_path / "nope.jsonl") == set()
 

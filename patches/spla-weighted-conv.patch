@@ -1,0 +1,22 @@
+diff --git a/src/io.cpp b/src/io.cpp
+index 3989bf9..f3dd1cf 100644
+--- a/src/io.cpp
++++ b/src/io.cpp
+@@ -269,7 +269,7 @@ namespace spla {
+             return false;
+         }
+ 
+-        file << "%%MatrixMarket matrix coordinate pattern general\n";
++        file << "%%MatrixMarket matrix coordinate real general\n";
+         file << "%-------------------------------------------------------------------------------\n";
+         file << "%-------------------------------------------------------------------------------\n";
+ 
+@@ -292,7 +292,7 @@ namespace spla {
+         if (!stats_only) {
+             const uint offset = m_base_is_zero ? 1 : 0;
+             for (std::size_t k = 0; k < m_n_values; k++) {
+-                file << m_Ai[k] + offset << " " << m_Aj[k] + offset << "\n";
++                file << m_Ai[k] + offset << " " << m_Aj[k] + offset << " " << m_Aw[k] << "\n";
+             }
+         }
+ 

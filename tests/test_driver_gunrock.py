@@ -47,6 +47,6 @@ def test_symmetric_mtx_upper_triangle(fixture_dir):
             lines = f.read().splitlines()
     finally:
         os.unlink(tmp)
-    assert lines[0] == "%%MatrixMarket matrix coordinate pattern symmetric"
+    assert lines[0] == "%%MatrixMarket matrix coordinate real symmetric"
     assert lines[1] == "4 4 4"
-    assert lines[2:] == ["1 2", "1 3", "2 4", "3 4"]
+    assert lines[2:] == ["1 2 2.5", "1 3 4", "2 4 1.5", "3 4 0.5"]

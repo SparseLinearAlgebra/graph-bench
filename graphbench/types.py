@@ -136,6 +136,11 @@ GraphMeta = TypedDict(
         "deg-avg": float,
         "deg-sd": float,
         "deg-distribution": list[str],
+        # True when a negative cycle is reachable from the default source
+        # (vertex 0): sssp distances are then undefined and every
+        # relaxation-based tool loops forever. Computed once with a
+        # Bellman-Ford probe; see reference.sssp_weighted.
+        "negative-cycle-from-source": bool,
     },
     total=False,
 )
