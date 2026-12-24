@@ -37,6 +37,10 @@ LAGRAPH_TARGETS = [
 SUITESPARSE_GITHUB = "https://github.com/DrTimothyAldenDavis/GraphBLAS"
 SUITESPRSE_BRANCH = "v10.5.3"
 SUITESPRSE_PATH = config.DEPS / "graphblas"
+# Keeps sssp_demo in FP64 instead of force-casting the matrix to INT32
+# (which truncated float weights). Applied at build time, idempotently.
+LAGRAPH_SSSP_FP64_PATCH = config.ROOT / "patches" / "lagraph-sssp-fp64.patch"
+_SSSP_FP64_MARKER = "false, false, false, GrB_FP64, false, argc, argv"
 # Seconds per socket operation for the prebuilt-tarball download: a stalled
 # connection must raise (not wedge the build forever), like download.fetch.
 GRB_FETCH_TIMEOUT = 60
@@ -364,6 +368,39 @@ def install_graphblas(grb_url: str, output_directory: str, ignore_cached: bool) 
     return graphblas_include, graphblas_library
 
 
+def _apply_sssp_fp64_patch(lagraph_root: str) -> str:
+    """Apply the sssp_demo FP64 patch (idempotent).
+
+    Returns "applied" (newly applied), "already" (was present), or
+    "failed". Callers must rebuild when it returns "applied": the
+    already-built shortcut below keys off file existence only.
+    """
+    demo = os.path.join(lagraph_root, "src", "benchmark", "sssp_demo.c")
+    if not os.path.exists(demo):
+        print(f"WARNING: {demo} not found; skipping sssp-fp64 patch")
+        return "already"
+    if _SSSP_FP64_MARKER in open(demo).read():
+        print("sssp-fp64 patch already applied; skipping")
+        return "already"
+    if not LAGRAPH_SSSP_FP64_PATCH.exists():
+        print(f"ERROR: patch not found: {LAGRAPH_SSSP_FP64_PATCH}")
+        return "failed"
+    print(f"Applying {LAGRAPH_SSSP_FP64_PATCH.name} to lagraph...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(LAGRAPH_SSSP_FP64_PATCH)],
+        cwd=lagraph_root,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode not in (0, 1):
+        print("Failed to apply sssp-fp64 patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return "failed"
+    print("sssp-fp64 patch applied")
+    return "applied"
+
+
 def build_lagraph(
     graphblas_include: str,
     graphblas_library: str,
@@ -376,6 +413,13 @@ def build_lagraph(
     graphblas_include = os.path.abspath(graphblas_include)
     graphblas_library = os.path.abspath(graphblas_library)
     lagraph_root = os.path.abspath(lagraph_root)
+    patch_state = _apply_sssp_fp64_patch(lagraph_root)
+    if patch_state == "failed":
+        raise SystemExit(1)
+    if patch_state == "applied":
+        # Sources changed under existing binaries; bypass the
+        # existence-only already-built shortcut below.
+        force_rebuild = True
 
     # Named config_summary (not config): a local `config` would shadow the
     # module import used below for the flatten flags.

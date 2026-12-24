@@ -558,7 +558,8 @@
         "9 10 0",
         "10 18 0"
       ],
-      "size": "1138 1138 2916"
+      "size": "1138 1138 2916",
+      "negative-cycle-from-source": true
     },
     {
       "meta-info": "<none>",
@@ -581,7 +582,8 @@
         "14 15 0.024",
         "15 339 0.031"
       ],
-      "size": "1074 1074 11886"
+      "size": "1074 1074 11886",
+      "negative-cycle-from-source": true
     },
     {
       "meta-info": "<none>",

@@ -25,6 +25,12 @@ _OPENCL_ENUM_MARKER = "add_executable(opencl_enum"
 # edited in place).
 SPLA_UNDIRECTED_PATCH = config.ROOT / "patches" / "spla-undirected.patch"
 _UNDIRECTED_MARKER = 'args["undirected"].as<bool>()'
+# Makes `spla convert` write a weighted (real general) .conv with i j w
+# triples instead of dropping weights (pattern). Without this, gunrock and
+# LAGraph benchmark an unweighted graph while spla benchmarks the weighted
+# .mtx, so their sssp answers are not comparable. Applied at build time.
+SPLA_WEIGHTED_CONV_PATCH = config.ROOT / "patches" / "spla-weighted-conv.patch"
+_WEIGHTED_CONV_MARKER = "matrix coordinate real general"
 
 
 def _apply_opencl_enum_patch():
@@ -89,6 +95,34 @@ def _apply_undirected_patch():
     return 0
 
 
+def _apply_weighted_conv_patch():
+    """Write weights into .conv output (real general, i j w). Idempotent."""
+    io_file = SPLA_PATH / "src" / "io.cpp"
+    if not io_file.exists():
+        print(f"WARNING: {io_file} not found; skipping weighted-conv patch")
+        return 0
+    if _WEIGHTED_CONV_MARKER in io_file.read_text():
+        print("weighted-conv patch already applied; skipping")
+        return 0
+    if not SPLA_WEIGHTED_CONV_PATCH.exists():
+        print(f"ERROR: patch not found: {SPLA_WEIGHTED_CONV_PATCH}")
+        return 1
+    print(f"Applying {SPLA_WEIGHTED_CONV_PATCH.name} to spla...")
+    result = subprocess.run(
+        ["patch", "-p1", "--forward", "-i", str(SPLA_WEIGHTED_CONV_PATCH)],
+        cwd=str(SPLA_PATH),
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode not in (0, 1):
+        print("Failed to apply weighted-conv patch:")
+        print(result.stdout)
+        print(result.stderr)
+        return 1
+    print("weighted-conv patch applied")
+    return 0
+
+
 def build(args):
     preflight.check_tools({"cmake": "spla build", "patch": "spla patches"})
     # An uninitialized submodule is an empty dir: without this check the
@@ -103,6 +137,8 @@ def build(args):
     if _apply_opencl_enum_patch() != 0:
         return 1
     if _apply_undirected_patch() != 0:
+        return 1
+    if _apply_weighted_conv_patch() != 0:
         return 1
     try:
         print(f"Build spla inside {SPLA_PATH} directory")

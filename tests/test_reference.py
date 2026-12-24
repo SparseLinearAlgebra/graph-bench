@@ -1,8 +1,7 @@
 """Characterization tests for reference.py's pure computations.
 
 Tiny inline graphs with hand-computed expected values; no files, no
-subprocess. (sssp has no separate function: on these unweighted graphs it
-is bfs itself.)
+subprocess.
 """
 
 import random
@@ -179,7 +178,49 @@ def test_compare_pr_accepts_gunrock_redistribution_variant(tmp_path):
     assert reference.compare("pr", str(conv), str(dump)) == 0
 
 
-def test_triangle_count_single_triangle():
+def test_sssp_weighted_negative_weights_no_cycle():
+    # Directed negative weights without a negative cycle: 0->1 (-2),
+    # 1->2 (1) beats 0->2 (5). (An undirected negative edge would be a
+    # negative 2-cycle, hence the asymmetric adjacency here.)
+    wadj = [[(1, -2.0), (2, 5.0)], [(2, 1.0)], []]
+    dist, neg = reference.sssp_weighted(3, wadj, 0)
+    assert not neg
+    assert dist == [0.0, -2.0, -1.0]
+
+
+def test_sssp_weighted_negative_cycle_detected():
+    # Undirected negative edge = 2-cycle of total weight -4.
+    wadj = [[(1, -2.0)], [(0, -2.0)]]
+    dist, neg = reference.sssp_weighted(2, wadj, 0)
+    assert neg
+
+
+def test_sssp_weighted_unreachable():
+    wadj = [[(1, 3.0)], [(0, 3.0)], []]
+    dist, neg = reference.sssp_weighted(3, wadj, 0)
+    assert not neg
+    assert dist == [0.0, 3.0, None]
+
+
+def test_compare_sssp_weighted(tmp_path):
+    conv = tmp_path / "g.conv"
+    conv.write_text(
+        "%%MatrixMarket matrix coordinate real general\n"
+        "3 3 6\n1 2 2.0\n2 1 2.0\n1 3 5.0\n3 1 5.0\n2 3 1.0\n3 2 1.0\n"
+    )
+    dump = tmp_path / "dump.txt"
+    dump.write_text("0.0\n2.0\n3.0\n")
+    assert reference.compare("sssp", str(conv), str(dump), 0, "spla") == 0
+    dump.write_text("0.0\n2.0\n2.0\n")
+    assert reference.compare("sssp", str(conv), str(dump), 0, "spla") == 1
+
+
+def test_compare_sssp_negative_cycle(tmp_path):
+    conv = tmp_path / "g.conv"
+    conv.write_text("2 2 2\n1 2 -1.0\n2 1 -1.0\n")
+    dump = tmp_path / "dump.txt"
+    dump.write_text("0.0\n-1.0\n")
+    assert reference.compare("sssp", str(conv), str(dump), 0, "spla") == 1
     adj = _adj(3, [(0, 1), (1, 2), (2, 0)])
     total, per = reference.triangle_count(3, adj)
     assert total == 1

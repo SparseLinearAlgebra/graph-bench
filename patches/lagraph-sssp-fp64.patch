@@ -1,0 +1,51 @@
+diff --git a/src/benchmark/sssp_demo.c b/src/benchmark/sssp_demo.c
+index cba3d8b..2772089 100644
+--- a/src/benchmark/sssp_demo.c
++++ b/src/benchmark/sssp_demo.c
+@@ -89,7 +89,7 @@ int main (int argc, char **argv)
+ 
+     char *matrix_name = (argc > 1) ? argv [1] : "stdin" ;
+     LAGRAPH_TRY (readproblem (&G, &SourceNodes,
+-        false, false, false, GrB_INT32, false, argc, argv)) ;
++        false, false, false, GrB_FP64, false, argc, argv)) ;
+     GrB_Index n, nvals ;
+     GRB_TRY (GrB_Matrix_nrows (&n, G->A)) ;
+     GRB_TRY (GrB_Matrix_nvals (&nvals, G->A)) ;
+@@ -100,11 +100,11 @@ int main (int argc, char **argv)
+     // get delta
+     //--------------------------------------------------------------------------
+ 
+-    int32_t delta ;
++    double delta ;
+     if (argc > 3)
+     {
+         // usage:  ./test_sssp matrix sourcenodes delta
+-        delta = atoi (argv [3]) ;
++        delta = atof (argv [3]) ;
+     }
+     else
+     {
+@@ -112,9 +112,9 @@ int main (int argc, char **argv)
+         // or:     ./test_sssp < matrix
+         delta = 2 ;
+     }
+-    printf ("delta: %d\n", delta) ;
++    printf ("delta: %g\n", delta) ;
+     GrB_Scalar Delta = NULL ;
+-    GRB_TRY (GrB_Scalar_new (&Delta, GrB_INT32)) ;
++    GRB_TRY (GrB_Scalar_new (&Delta, GrB_FP64)) ;
+     GRB_TRY (GrB_Scalar_setElement (Delta, delta)) ;
+ 
+     //--------------------------------------------------------------------------
+@@ -201,9 +201,9 @@ int main (int argc, char **argv)
+         double e = (double) nvals ;
+         total_time = total_time / ntrials ;
+ 
+-        printf (         "Avg: SSSP threads %3d: %10.3f sec (delta: %d), graph: %s\n",
++        printf (         "Avg: SSSP threads %3d: %10.3f sec (delta: %g), graph: %s\n",
+             nthreads, total_time, delta, matrix_name) ;
+-        fprintf (stderr, "Avg: SSSP threads %3d: %10.3f sec (delta: %d), graph: %s\n",
++        fprintf (stderr, "Avg: SSSP threads %3d: %10.3f sec (delta: %g), graph: %s\n",
+             nthreads, total_time, delta, matrix_name) ;
+         fflush (stdout) ; fflush (stderr) ;
+     }

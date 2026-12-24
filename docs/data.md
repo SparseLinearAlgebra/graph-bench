@@ -101,6 +101,20 @@ The tools do not all read the same file:
 
   Building spla is therefore a prerequisite for dataset preparation.
 
+The `.conv` is a **weighted** `real general` edge list (`i j w`, 1-based,
+undirected closure, self-loops removed) — the same weights spla reads from
+the `.mtx` (pattern files get weight 1.0), so all three tools solve the
+same weighted problem. `spla convert` writes weights via
+`patches/spla-weighted-conv.patch`; Gunrock's driver preserves them when
+rewriting the `.conv` as a symmetric temp file, and LAGraph's `sssp_demo`
+keeps FP64 weights via `patches/lagraph-sssp-fp64.patch`.
+
+Two graphs (`1138_bus`, `bcsstk08`) have negative weights and a negative
+cycle reachable from the default source (vertex 0): shortest paths are
+then undefined and every relaxation-based tool loops forever. Their `sssp`
+cells are skipped for all tools (flagged `negative-cycle-from-source` in
+`metafiles/dataset.json`); other algorithms on them run normally.
+
 ## Legacy zip path
 
 The pre-Zenodo single-archive flow still works: download the ~8.7 GB

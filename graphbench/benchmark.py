@@ -267,6 +267,19 @@ def run_bench(
                         print(f"  Skip (excluded): {device['id']} {tool} {algorithm} {g.id}")
                         continue
 
+                    # sssp on a graph with a negative cycle reachable from
+                    # the (default) source has no finite answer: every
+                    # relaxation-based tool (spla, gunrock, LAGraph
+                    # delta-stepping) loops forever. Skip for all tools;
+                    # the flag is only valid for source 0.
+                    if (
+                        algorithm == "sssp"
+                        and int(params.get("source", 0)) == 0
+                        and g.json.get("negative-cycle-from-source")
+                    ):
+                        print(f"  Skip (negative cycle): {device['id']} {tool} {algorithm} {g.id}")
+                        continue
+
                     cell = (host["id"], device["id"], tool, algorithm, g.id)
                     if cell in completed:
                         print(f"  Skip (done): {device['id']} {tool} {algorithm} {g.id}")
