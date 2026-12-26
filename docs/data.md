@@ -107,7 +107,9 @@ the `.mtx` (pattern files get weight 1.0), so all three tools solve the
 same weighted problem. `spla convert` writes weights via
 `patches/spla-weighted-conv.patch`; Gunrock's driver preserves them when
 rewriting the `.conv` as a symmetric temp file, and LAGraph's `sssp_demo`
-keeps FP64 weights via `patches/lagraph-sssp-fp64.patch`.
+keeps FP64 weights via `patches/lagraph-sssp-fp64.patch`. A `.conv` left
+over from the old unweighted format (`pattern` banner) is treated as stale
+and regenerated automatically by `run`/`smoke`/`data convert`.
 
 Two graphs (`1138_bus`, `bcsstk08`) have negative weights and a negative
 cycle reachable from the default source (vertex 0): shortest paths are

@@ -28,12 +28,29 @@ def require_tool():
         )
 
 
+def _is_weighted_conv(path):
+    """True if *path* is a weighted ``real`` .conv (the current format).
+
+    Pre-weighted-format .conv files carry a ``pattern`` banner and silently
+    drop edge weights; they must be regenerated, not reused.
+    """
+    try:
+        with open(path, "rb") as f:
+            banner = f.readline().decode(errors="replace")
+    except OSError:
+        return False
+    return " real " in banner
+
+
 def convert_graph(graph, statsonly=None, skip_existing=False, quiet=False):
     """Convert one graph's .mtx to .conv via spla's convert tool.
 
     statsonly: None omits the flag (spla's default); True/False passes
     ``--stats_only=<bool>`` explicitly.
-    skip_existing: treat an already-present .conv as a no-op.
+    skip_existing: treat an already-present *weighted* .conv as a no-op.
+    A present but stale (``pattern``-banner or unreadable) .conv is
+    regenerated instead, so hosts upgrading from the unweighted format
+    do not silently keep benchmarking weights-as-1.0.
     quiet: suppress the tool's stdout.
 
     Returns "converted", "skipped-no-mtx", or "skipped-exists".
@@ -43,7 +60,7 @@ def convert_graph(graph, statsonly=None, skip_existing=False, quiet=False):
     dst = graph.path()
     if not src.exists():
         return "skipped-no-mtx"
-    if skip_existing and dst.exists():
+    if skip_existing and dst.exists() and _is_weighted_conv(dst):
         return "skipped-exists"
     cmd = [str(SPLA_DATA_TOOL), f"--in={src}", f"--out={dst}"]
     if statsonly is not None:

@@ -95,10 +95,37 @@ def test_convert_graph_statsonly_flag_is_explicit(fake_tool):
 def test_convert_graph_skips_existing_conv(fake_tool):
     _, log = fake_tool
     conv = config.DATASET / "bcsstk08.mtx.conv"
-    conv.write_bytes(b"sentinel")
+    weighted = b"%%MatrixMarket matrix coordinate real general\n4 4 3\n1 2 1.0\n"
+    conv.write_bytes(weighted)
     assert convert.convert_graph(dataset.GRAPH_bcsstk08, skip_existing=True) == "skipped-exists"
-    assert conv.read_bytes() == b"sentinel"  # untouched
+    assert conv.read_bytes() == weighted  # untouched
     assert log.read_text() == ""  # tool never invoked
+
+
+def test_convert_graph_regenerates_pattern_conv(fake_tool):
+    _, log = fake_tool
+    conv = config.DATASET / "bcsstk08.mtx.conv"
+    # Stale pre-weighted-format .conv: pattern banner, weights dropped.
+    conv.write_bytes(b"%%MatrixMarket matrix coordinate pattern general\n4 4 3\n1 2\n2 3\n3 4\n")
+    assert convert.convert_graph(dataset.GRAPH_bcsstk08, skip_existing=True) == "converted"
+    assert conv.read_bytes() == EXPECTED_CONV
+    assert len(_argv_lines(log)) == 1  # tool invoked despite existing file
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (b"%%MatrixMarket matrix coordinate real general\n", True),
+        (b"%%MatrixMarket matrix coordinate pattern general\n", False),
+        (b"", False),
+        (b"sentinel", False),
+    ],
+)
+def test_is_weighted_conv(tmp_path, content, expected):
+    p = tmp_path / "x.conv"
+    p.write_bytes(content)
+    assert convert._is_weighted_conv(p) is expected
+    assert convert._is_weighted_conv(tmp_path / "missing.conv") is False
 
 
 def test_convert_graph_missing_mtx(fake_tool):
@@ -163,12 +190,13 @@ def test_data_convert_routes_through_single_path(fake_tool, capsys):
 
 
 def test_data_convert_skips_existing_and_missing(fake_tool, capsys):
-    (config.DATASET / "bcsstk08.mtx.conv").write_bytes(b"sentinel")
+    weighted = b"%%MatrixMarket matrix coordinate real general\n4 4 3\n1 2 1.0\n"
+    (config.DATASET / "bcsstk08.mtx.conv").write_bytes(weighted)
     prepare_dataset.cmd_convert([dataset.GRAPH_bcsstk08, dataset.GRAPH_twitter7])
     out = capsys.readouterr().out
     assert "skip (exists): bcsstk08" in out
     assert "SKIP (no .mtx): twitter7" in out
-    assert (config.DATASET / "bcsstk08.mtx.conv").read_bytes() == b"sentinel"
+    assert (config.DATASET / "bcsstk08.mtx.conv").read_bytes() == weighted
 
 
 def test_data_convert_failure_exits_cleanly(fake_tool, tmp_path, monkeypatch, capsys):
