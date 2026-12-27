@@ -360,9 +360,12 @@ def derive_id(name: str, is_pocl_cpu: bool = False) -> str:
 
 def vendor_of(name: str, dev_type: str) -> str:
     nl = name.lower()
-    if "nvidia" in nl:
+    # Product-family names carry no brand word: clinfo reports
+    # "Tesla V100-SXM2-32GB" / "GeForce RTX 4090", not "NVIDIA ...".
+    if "nvidia" in nl or any(m in nl for m in ("tesla", "geforce", "rtx", "gtx", "quadro")):
         return "nvidia"
-    if "amd" in nl or "radeon" in nl or "radv" in nl:
+    # Bare AMD GPU targets ("gfx90c:xnack+") likewise lack "amd"/"radeon".
+    if "amd" in nl or "radeon" in nl or "radv" in nl or re.match(r"gfx[0-9a-f]+", nl):
         return "amd"
     if "intel" in nl:
         return "intel"
