@@ -53,6 +53,16 @@ def test_vendor_of():
     assert collect.vendor_of("Mystery Accelerator 9000", "gpu") == "unknown"
 
 
+def test_vendor_of_product_names_without_brand():
+    # clinfo reports product names with no brand word; these must still
+    # resolve, or doctor dedupes/evaluates the GPU twice (zhigul V100).
+    assert collect.vendor_of("Tesla V100-SXM2-32GB", "gpu") == "nvidia"
+    assert collect.vendor_of("GeForce RTX 4090", "gpu") == "nvidia"
+    assert collect.vendor_of("Quadro RTX 8000", "gpu") == "nvidia"
+    assert collect.vendor_of("gfx90c:xnack+", "gpu") == "amd"
+    assert collect.vendor_of("gfx1031", "gpu") == "amd"
+
+
 def test_device_attrs_cpu_is_empty():
     assert collect.device_attrs("Intel Core i5", "cpu") == {}
 

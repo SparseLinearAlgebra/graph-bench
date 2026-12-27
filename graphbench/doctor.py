@@ -97,19 +97,31 @@ def _amd_gpus() -> list[dict]:
     if not out:
         return []
     gpus: list[dict] = []
-    current_is_gpu = False
+    marker: str | None = None  # <...> tag of the current agent, if any
     for line in out.splitlines():
-        m = re.match(r"\s*Agent \d+:\s*<([^>]*)>", line)
+        m = re.match(r"\s*Agent \d+(?::\s*<([^>]*)>)?", line)
         if m:
-            current_is_gpu = m.group(1).startswith("gfx")
+            marker = m.group(1)
             continue
         m = re.match(r"\s*Name:\s*(.+)", line)
-        if m and current_is_gpu:
-            name = m.group(1).strip()
+        if not m:
+            continue
+        name = m.group(1).strip()
+        if marker and marker.startswith("gfx"):
+            # Classic layout: Agent N: <gfx1031> followed by the marketing
+            # name ("AMD Radeon RX 6750 XT").
             gpus.append(
                 {"id": collect.derive_id(name), "vendor": "amd", "type": "gpu", "name": name}
             )
-            current_is_gpu = False
+            marker = None
+        elif marker is None and re.match(r"gfx[0-9a-f]+", name):
+            # Newer layout: bare "Agent N" whose Name: line is the gfx
+            # target itself ("gfx90c"); the following "Marketing Name:" is
+            # generic ("AMD Radeon Graphics") and would not dedupe with
+            # clinfo's gfx listing, so keep the target as the identity.
+            gpus.append(
+                {"id": collect.derive_id(name), "vendor": "amd", "type": "gpu", "name": name}
+            )
     return gpus
 
 
@@ -256,7 +268,11 @@ def _clinfo_gpu_rows(rows: list[ClinfoRow]) -> list[ClinfoRow]:
         return bool(_BARE_GFX.fullmatch(d["name"].strip()))
 
     def amd(d: ClinfoRow) -> bool:
-        return collect.vendor_of(d["name"], "gpu") == "amd" or "radeon" in d["name"].lower()
+        # Rich (non-bare) AMD listing only: a bare gfx target now also
+        # resolves to vendor "amd", which must not count as its own sibling.
+        return not bare(d) and (
+            collect.vendor_of(d["name"], "gpu") == "amd" or "radeon" in d["name"].lower()
+        )
 
     if not any(bare(d) for d in gpus):
         return gpus
@@ -278,7 +294,20 @@ def _detect_devices() -> list[dict]:
     order: list[tuple[str, str]] = []
 
     def add(dev: dict) -> None:
-        key = (dev.get("vendor", ""), collect.derive_id(dev.get("name", "")))
+        # Merge by derive_id(name) + identity, not by (vendor, id): a clinfo
+        # row whose vendor is unrecognized ("unknown") must still merge into
+        # the vendor-tool row for the same GPU, gaining its OpenCL mapping.
+        # (derive_id, not dev["id"]: vendor tools may use curated ids such
+        # as "gb10" while clinfo rows only carry the raw name.)
+        dev_key = collect.derive_id(dev.get("name", ""))
+        for existing in by_key.values():
+            if collect.derive_id(existing.get("name", "")) == dev_key and hostmatch._identity_match(
+                existing.get("name", ""), dev.get("name", "")
+            ):
+                if "opencl" in dev and "opencl" not in existing:
+                    existing["opencl"] = dev["opencl"]
+                return
+        key = (dev.get("vendor", ""), dev.get("id") or dev_key)
         if key in by_key:
             if "opencl" in dev and "opencl" not in by_key[key]:
                 by_key[key]["opencl"] = dev["opencl"]
@@ -378,7 +407,15 @@ def _eval_spla(device: dict, ctx: dict) -> tuple[bool | None, str]:
     for d in oc["devices"]:
         if d["type"] != "gpu":
             continue
-        if collect.vendor_of(d["name"], "gpu") != vendor:
+        # Vendor is a hint only: when either side is unrecognized, fall
+        # through to the identity match instead of rejecting outright.
+        clinfo_vendor = collect.vendor_of(d["name"], "gpu")
+        if (
+            vendor
+            and vendor != "unknown"
+            and clinfo_vendor != "unknown"
+            and clinfo_vendor != vendor
+        ):
             continue
         if not name or hostmatch._identity_match(name, d["name"]):
             return True, f"OpenCL GPU present (clinfo: {d['name']})"

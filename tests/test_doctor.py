@@ -107,6 +107,22 @@ def test_spla_gpu_matched_via_clinfo():
     assert ok is True
 
 
+def test_spla_gpu_tesla_matched_via_clinfo():
+    # zhigul regression: clinfo names the V100 "Tesla V100-SXM2-32GB"
+    # (no "NVIDIA" substring); the nvidia-smi row must still match it.
+    dev = {"id": "v100", "vendor": "nvidia", "type": "gpu", "name": "Tesla V100-SXM2-32GB"}
+    ctx = {
+        "opencl": {
+            "source": "clinfo",
+            "available": True,
+            "devices": [{"name": "Tesla V100-SXM2-32GB", "type": "gpu"}],
+            "note": "x",
+        }
+    }
+    ok, _ = doctor._eval_spla(dev, ctx)
+    assert ok is True
+
+
 def test_spla_gpu_no_matching_clinfo():
     dev = {"id": "gb10", "vendor": "nvidia", "type": "gpu", "name": "NVIDIA GB10"}
     ctx = {
@@ -207,6 +223,22 @@ def test_amd_gpus_parses_rocminfo(monkeypatch):
     gpus = doctor._amd_gpus()
     assert [g["name"] for g in gpus] == ["AMD Radeon RX 6750 XT"]  # CPU agent excluded
     assert gpus[0]["vendor"] == "amd"
+
+
+def test_amd_gpus_parses_bare_agent_gfx_name(monkeypatch):
+    # Newer rocminfo: bare "Agent N" whose Name: line is the gfx target.
+    rocminfo = (
+        "HSA Agents\n"
+        "Agent 1\n  Name:                    AMD Ryzen 7 PRO 5755G with Radeon Graphics\n"
+        "Agent 2\n  Name:                    gfx90c\n"
+        "  Marketing Name:          AMD Radeon Graphics\n"
+    )
+    monkeypatch.setattr(
+        doctor.collect, "run_cmd", lambda cmd, **kw: rocminfo if cmd[0] == "rocminfo" else None
+    )
+    gpus = doctor._amd_gpus()
+    assert [g["name"] for g in gpus] == ["gfx90c"]  # CPU agent excluded
+    assert gpus[0]["vendor"] == "amd" and gpus[0]["id"] == "vega8"
 
 
 # --- clinfo_bin (prefer distro clinfo over a vendor one) ---------------------
@@ -341,6 +373,28 @@ def test_detect_devices_merges_opencl_into_gpu(monkeypatch):
     assert gpu["opencl"] == {"platform": 0, "device": 0}  # merged in
     assert sum(1 for d in devices if d["id"] == "gb10") == 1  # deduped
     assert any(d["id"] == "host-cpu" for d in devices)
+
+
+def test_detect_devices_merges_tesla_clinfo_into_nvidia_row(monkeypatch):
+    # zhigul regression: nvidia-smi and clinfo both see the V100, but the
+    # clinfo name has no brand word. Must yield ONE v100 entry carrying
+    # the OpenCL mapping, not a duplicate "unknown" entry.
+    monkeypatch.setattr(
+        doctor,
+        "_nvidia_gpus",
+        lambda: [{"id": "v100", "vendor": "nvidia", "type": "gpu", "name": "Tesla V100-SXM2-32GB"}],
+    )
+    monkeypatch.setattr(doctor, "_amd_gpus", lambda: [])
+    monkeypatch.setattr(
+        doctor.collect,
+        "detect_opencl_clinfo",
+        lambda: [{"platform": 1, "device": 0, "name": "Tesla V100-SXM2-32GB", "type": "gpu"}],
+    )
+    devices = doctor._detect_devices()
+    v100s = [d for d in devices if d["id"] == "v100"]
+    assert len(v100s) == 1
+    assert v100s[0]["vendor"] == "nvidia"
+    assert v100s[0]["opencl"] == {"platform": 1, "device": 0}
 
 
 def test_detect_devices_no_opencl_keeps_gpu_without_mapping(monkeypatch):
