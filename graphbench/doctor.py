@@ -286,9 +286,9 @@ def _detect_devices() -> list[dict]:
 
     GPUs come from the vendor tools (nvidia-smi / rocminfo) for clean names;
     clinfo contributes OpenCL mappings for those GPUs plus any CPU devices
-    (PoCL). Entries are deduped by (vendor, device-id) so the same GPU seen by
-    two sources merges into one (keeping the vendor tool's id/name and gaining
-    the OpenCL mapping).
+    (PoCL). Entries are deduped by derive_id(name) + identity match so the
+    same GPU seen by two sources merges into one (keeping the vendor tool's
+    id/name and gaining the OpenCL mapping).
     """
     by_key: dict[tuple[str, str], dict] = {}
     order: list[tuple[str, str]] = []
